@@ -1,8 +1,3 @@
-// Server-side session lifecycle: creating sessions, issuing/validating access
-// tokens, rotating refresh tokens and revoking. Every login method (email,
-// OTP-verify, phone, Google) goes through startSession()/completeHandoff() so
-// there is exactly ONE token strategy. Pure decisions live in
-// utils/refreshTokenLogic.js.
 const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const JWT_SECRET = require("../config/jwtSecret");
@@ -28,13 +23,18 @@ function clientMeta(req) {
 // Access-token lifetime, never outliving the session itself.
 function accessLifetimeSeconds(sessionExpiresAt, now = Date.now()) {
   const remaining = new Date(sessionExpiresAt).getTime() - now;
-  return Math.max(1, Math.floor(Math.min(policy.ACCESS_TOKEN_TTL_MS, remaining) / 1000));
+  return Math.max(
+    1,
+    Math.floor(Math.min(policy.ACCESS_TOKEN_TTL_MS, remaining) / 1000),
+  );
 }
 
 function signAccessToken(claims, sessionId, sessionExpiresAt) {
   const seconds = accessLifetimeSeconds(sessionExpiresAt);
   return {
-    token: jwt.sign({ ...claims, sid: String(sessionId) }, JWT_SECRET, { expiresIn: seconds }),
+    token: jwt.sign({ ...claims, sid: String(sessionId) }, JWT_SECRET, {
+      expiresIn: seconds,
+    }),
     accessExpiresAt: new Date(Date.now() + seconds * 1000),
   };
 }
@@ -47,7 +47,12 @@ function claimsFor(user) {
   return claims;
 }
 
-function tokenBundle({ token, accessExpiresAt, refreshToken, sessionExpiresAt }) {
+function tokenBundle({
+  token,
+  accessExpiresAt,
+  refreshToken,
+  sessionExpiresAt,
+}) {
   return {
     token,
     refreshToken,
@@ -68,7 +73,11 @@ async function startSession(user, req, claims = claimsFor(user)) {
     expiresAt: sessionExpiresAt,
     ...clientMeta(req),
   });
-  const { token, accessExpiresAt } = signAccessToken(claims, sessionId, sessionExpiresAt);
+  const { token, accessExpiresAt } = signAccessToken(
+    claims,
+    sessionId,
+    sessionExpiresAt,
+  );
   return tokenBundle({
     token,
     accessExpiresAt,
@@ -94,14 +103,25 @@ async function startPendingSession(user, req) {
 
 /** Exchange the one-time code for real tokens. Atomic => single use. */
 async function completeHandoff(code, req) {
-  if (typeof code !== "string" || code.length < 20 || code.length > 200) return null;
+  if (typeof code !== "string" || code.length < 20 || code.length > 200)
+    return null;
   const now = new Date();
   const sessionExpiresAt = new Date(now.getTime() + policy.SESSION_MAX_AGE_MS);
   const secret = newOpaqueSecret();
   const session = await Session.findOneAndUpdate(
-    { handoffHash: hashSecret(code), handoffExpiresAt: { $gt: now }, refreshTokenHash: null, revokedAt: null },
     {
-      $set: { refreshTokenHash: hashSecret(secret), expiresAt: sessionExpiresAt, lastUsedAt: now, ...clientMeta(req) },
+      handoffHash: hashSecret(code),
+      handoffExpiresAt: { $gt: now },
+      refreshTokenHash: null,
+      revokedAt: null,
+    },
+    {
+      $set: {
+        refreshTokenHash: hashSecret(secret),
+        expiresAt: sessionExpiresAt,
+        lastUsedAt: now,
+        ...clientMeta(req),
+      },
       $unset: { handoffHash: "", handoffExpiresAt: "" },
     },
     { new: true },
@@ -112,7 +132,11 @@ async function completeHandoff(code, req) {
     await revokeSession(session._id, "user_missing");
     return null;
   }
-  const { token, accessExpiresAt } = signAccessToken(claimsFor(user), session._id, sessionExpiresAt);
+  const { token, accessExpiresAt } = signAccessToken(
+    claimsFor(user),
+    session._id,
+    sessionExpiresAt,
+  );
   return {
     user,
     ...tokenBundle({
@@ -143,21 +167,40 @@ async function authenticateAccessToken(token) {
 
   if (decoded.sid) {
     if (!mongoose.isValidObjectId(decoded.sid) || !decoded.id) {
-      return { ok: false, code: "TOKEN_INVALID", message: "Token is not valid" };
+      return {
+        ok: false,
+        code: "TOKEN_INVALID",
+        message: "Token is not valid",
+      };
     }
     const [session, user] = await Promise.all([
-      Session.findById(decoded.sid).select("userId expiresAt revokedAt refreshTokenHash"),
+      Session.findById(decoded.sid).select(
+        "userId expiresAt revokedAt refreshTokenHash",
+      ),
       userModel.findById(decoded.id),
     ]);
-    if (!session || !user || String(session.userId) !== String(user._id) || session.revokedAt) {
-      return { ok: false, code: "SESSION_REVOKED", message: "Session invalid or expired" };
+    if (
+      !session ||
+      !user ||
+      String(session.userId) !== String(user._id) ||
+      session.revokedAt
+    ) {
+      return {
+        ok: false,
+        code: "SESSION_REVOKED",
+        message: "Session invalid or expired",
+      };
     }
     if (session.expiresAt.getTime() <= Date.now()) {
       return { ok: false, code: "SESSION_EXPIRED", message: "Session expired" };
     }
     // Admin-banned accounts (admin dashboard > Users) are cut off on their very next request.
     if (user.isBanned) {
-      return { ok: false, code: "ACCOUNT_SUSPENDED", message: "This account has been suspended. Contact support." };
+      return {
+        ok: false,
+        code: "ACCOUNT_SUSPENDED",
+        message: "This account has been suspended. Contact support.",
+      };
     }
     return { ok: true, user, session };
   }
@@ -166,10 +209,18 @@ async function authenticateAccessToken(token) {
   // them until they expire naturally; they die within 24h of deployment.
   const user = decoded.id ? await userModel.findById(decoded.id) : null;
   if (!user || user.token !== token) {
-    return { ok: false, code: "SESSION_REVOKED", message: "Session invalid or expired" };
+    return {
+      ok: false,
+      code: "SESSION_REVOKED",
+      message: "Session invalid or expired",
+    };
   }
   if (user.isBanned) {
-    return { ok: false, code: "ACCOUNT_SUSPENDED", message: "This account has been suspended. Contact support." };
+    return {
+      ok: false,
+      code: "ACCOUNT_SUSPENDED",
+      message: "This account has been suspended. Contact support.",
+    };
   }
   return { ok: true, user, session: null };
 }
@@ -183,11 +234,19 @@ async function revokeSession(sessionId, reason = "logout") {
 }
 
 /** Revoke every live session of a user (optionally keeping one) + legacy token. */
-async function revokeAllForUser(userId, reason, exceptSessionId = null, { clearLegacy = true } = {}) {
+async function revokeAllForUser(
+  userId,
+  reason,
+  exceptSessionId = null,
+  { clearLegacy = true } = {},
+) {
   const filter = { userId, revokedAt: null };
   if (exceptSessionId) filter._id = { $ne: exceptSessionId };
-  await Session.updateMany(filter, { $set: { revokedAt: new Date(), revokedReason: reason } });
-  if (clearLegacy && !exceptSessionId) await userModel.updateOne({ _id: userId }, { $set: { token: null } });
+  await Session.updateMany(filter, {
+    $set: { revokedAt: new Date(), revokedReason: reason },
+  });
+  if (clearLegacy && !exceptSessionId)
+    await userModel.updateOne({ _id: userId }, { $set: { token: null } });
 }
 
 /** Delete all sessions of a deleted account. */
@@ -204,14 +263,22 @@ async function rotateRefreshToken(refreshToken, req) {
   if (!parsed) return { ok: false, status: 401, code: "REFRESH_INVALID" };
 
   const session = await Session.findById(parsed.sid);
-  const verdict = evaluateRefresh(session, parsed.secret, new Date(), policy.REFRESH_REUSE_GRACE_MS);
+  const verdict = evaluateRefresh(
+    session,
+    parsed.secret,
+    new Date(),
+    policy.REFRESH_REUSE_GRACE_MS,
+  );
 
   if (!verdict.ok) {
-    if (verdict.reason === "reuse") await revokeSession(session._id, "refresh_token_reuse");
+    if (verdict.reason === "reuse")
+      await revokeSession(session._id, "refresh_token_reuse");
     const code =
-      verdict.reason === "expired" ? "SESSION_EXPIRED"
-      : verdict.reason === "revoked" || verdict.reason === "reuse" ? "SESSION_REVOKED"
-      : "REFRESH_INVALID";
+      verdict.reason === "expired"
+        ? "SESSION_EXPIRED"
+        : verdict.reason === "revoked" || verdict.reason === "reuse"
+          ? "SESSION_REVOKED"
+          : "REFRESH_INVALID";
     return { ok: false, status: 401, code };
   }
 
@@ -240,7 +307,11 @@ async function rotateRefreshToken(refreshToken, req) {
   );
   if (!updated) return { ok: false, status: 409, code: "REFRESH_CONFLICT" };
 
-  const { token, accessExpiresAt } = signAccessToken(claimsFor(user), session._id, session.expiresAt);
+  const { token, accessExpiresAt } = signAccessToken(
+    claimsFor(user),
+    session._id,
+    session.expiresAt,
+  );
   return {
     ok: true,
     user,
@@ -257,7 +328,9 @@ async function rotateRefreshToken(refreshToken, req) {
 async function revokeByRefreshToken(refreshToken) {
   const parsed = parseRefreshToken(refreshToken);
   if (!parsed) return false;
-  const session = await Session.findById(parsed.sid).select("refreshTokenHash previousRefreshTokenHash");
+  const session = await Session.findById(parsed.sid).select(
+    "refreshTokenHash previousRefreshTokenHash",
+  );
   if (!session) return false;
   const h = hashSecret(parsed.secret);
   if (
