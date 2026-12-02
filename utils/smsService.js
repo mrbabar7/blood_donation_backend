@@ -42,29 +42,100 @@
 
 const DEFAULT_API_URL = "https://sendpk.com/api/sms.php";
 
-function isConfigured() {
-  const apiKey = process.env.SENDPK_API_KEY;
-  const sender = process.env.SENDPK_SENDER;
-  const templateId = process.env.SENDPK_TEMPLATE_ID;
-  const hashSecret = process.env.OTP_HASH_SECRET;
+function hasRealValue(value) {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    !value.includes("YOUR_") &&
+    !value.includes("REPLACE_") &&
+    !value.includes("__SET_ME__")
+  );
+}
 
-  return Boolean(
-    apiKey &&
-    !apiKey.includes("YOUR_") &&
-    sender &&
-    !sender.includes("REPLACE_") &&
-    templateId &&
-    hashSecret &&
-    !hashSecret.includes("YOUR_"),
+function isConfigured() {
+  return (
+    hasRealValue(process.env.SENDPK_API_KEY) &&
+    hasRealValue(process.env.SENDPK_SENDER) &&
+    hasRealValue(process.env.SENDPK_TEMPLATE_ID)
+  );
+}
+
+function isOtpHashConfigured() {
+  const secret = process.env.OTP_HASH_SECRET;
+
+  return (
+    typeof secret === "string" &&
+    secret.trim().length >= 32 &&
+    !secret.includes("YOUR_") &&
+    !secret.includes("REPLACE_") &&
+    !secret.includes("__SET_ME__")
   );
 }
 
 function configurationError() {
   const error = new Error(
-    "SendPK is not configured. Check SENDPK_API_KEY, SENDPK_SENDER, SENDPK_TEMPLATE_ID and OTP_HASH_SECRET.",
+    "SendPK SMS credentials are not configured. Please contact support.",
   );
+
   error.notConfigured = true;
+  error.code = "SMS_NOT_CONFIGURED";
+
   return error;
+}
+
+function classifyProviderError(responseText, status) {
+  const text = String(responseText || "").toLowerCase();
+
+  if (/balance|credit|insufficient|low balance/.test(text)) {
+    return {
+      code: "SMS_INSUFFICIENT_BALANCE",
+      safeMessage:
+        "The SMS could not be sent because the SMS account has insufficient balance.",
+    };
+  }
+
+  if (
+    /api.?key|unauthori[sz]ed|authentication|invalid credential|access denied/.test(
+      text,
+    )
+  ) {
+    return {
+      code: "SMS_INVALID_CREDENTIALS",
+      safeMessage: "SMS service authentication failed. Please contact support.",
+    };
+  }
+
+  if (/sender|mask|brand/.test(text)) {
+    return {
+      code: "SMS_INVALID_SENDER",
+      safeMessage:
+        "The configured SMS sender was rejected. Please contact support.",
+    };
+  }
+
+  if (/template|approval|approved/.test(text)) {
+    return {
+      code: "SMS_TEMPLATE_ERROR",
+      safeMessage:
+        "The SMS template was rejected. Please check its approval and configuration.",
+    };
+  }
+
+  if (/mobile|phone|number|recipient/.test(text)) {
+    return {
+      code: "SMS_INVALID_RECIPIENT",
+      safeMessage:
+        "The recipient mobile number was rejected by the SMS provider.",
+    };
+  }
+
+  return {
+    code: "SMS_PROVIDER_REJECTED",
+    safeMessage:
+      status >= 500
+        ? "The SMS provider is temporarily unavailable. Please try again later."
+        : "The SMS provider could not accept this message. Please try again or contact support.",
+  };
 }
 
 async function sendOtp(phone, code) {
@@ -72,21 +143,29 @@ async function sendOtp(phone, code) {
     throw configurationError();
   }
 
-  if (typeof phone !== "string" || typeof code !== "string") {
-    throw new Error("Invalid SMS parameters.");
+  if (
+    typeof phone !== "string" ||
+    !/^923\d{9}$/.test(phone) ||
+    typeof code !== "string" ||
+    !/^\d{6}$/.test(code)
+  ) {
+    const error = new Error("Invalid SMS parameters.");
+    error.code = "SMS_INVALID_PARAMETERS";
+    throw error;
   }
 
   const apiUrl = process.env.SENDPK_API_URL || DEFAULT_API_URL;
 
   const params = new URLSearchParams({
-    api_key: process.env.SENDPK_API_KEY,
-    sender: process.env.SENDPK_SENDER,
+    api_key: process.env.SENDPK_API_KEY.trim(),
+    sender: process.env.SENDPK_SENDER.trim(),
     mobile: phone,
-    template_id: process.env.SENDPK_TEMPLATE_ID,
+    template_id: process.env.SENDPK_TEMPLATE_ID.trim(),
     message: JSON.stringify({ code }),
   });
 
   let response;
+  let responseText = "";
 
   try {
     response = await fetch(apiUrl, {
@@ -98,32 +177,44 @@ async function sendOtp(phone, code) {
       body: params.toString(),
       signal: AbortSignal.timeout(15000),
     });
+
+    responseText = (await response.text()).trim();
   } catch (cause) {
-    const error = new Error("Could not connect to SendPK.");
-    error.cause = cause;
+    const error = new Error(
+      "Could not connect to the SMS provider. Please check your internet connection or try again later.",
+    );
+
     error.providerUnavailable = true;
+    error.code = "SMS_PROVIDER_UNAVAILABLE";
+    error.cause = cause;
+
     throw error;
   }
 
-  const responseText = (await response.text()).trim();
+  // SendPK's documented success response starts with "OK".
+  if (response.ok && /^OK(?:\s|$)/i.test(responseText)) {
+    const messageId = responseText.match(/\bID\s*:\s*([A-Za-z0-9_-]+)/i);
 
-  if (!response.ok || !/^OK(?:\s|$)/i.test(responseText)) {
-    const error = new Error("SendPK rejected the SMS request.");
-    error.providerResponse = responseText.slice(0, 500);
-    error.providerStatus = response.status;
-    throw error;
+    return {
+      accepted: true,
+      messageId: messageId?.[1] || null,
+      response: responseText,
+    };
   }
 
-  const messageId = responseText.match(/\bID\s*:\s*([A-Za-z0-9_-]+)/i);
+  const classification = classifyProviderError(responseText, response.status);
 
-  return {
-    accepted: true,
-    messageId: messageId?.[1] || null,
-    response: responseText,
-  };
+  const error = new Error(classification.safeMessage);
+
+  error.code = classification.code;
+  error.providerStatus = response.status;
+  error.providerResponse = responseText.slice(0, 500);
+
+  throw error;
 }
 
 module.exports = {
   isConfigured,
+  isOtpHashConfigured,
   sendOtp,
 };

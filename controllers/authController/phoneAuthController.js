@@ -1,91 +1,3 @@
-// const { startSession } = require("../../utils/sessionService");
-// const userModel = require("../../models/userMode");
-// const smsService = require("../../utils/smsService");
-// const { localize } = require("../../utils/localizedMessages");
-// const { createNotification } = require("../notificationController");
-
-// // Basic E.164-ish sanity check — real validation happens on Twilio's side.
-// function isValidPhone(phone) {
-//   return typeof phone === "string" && /^\+?[1-9]\d{7,14}$/.test(phone.replace(/[\s-]/g, ""));
-// }
-
-// // POST /auth/phone/request-otp
-// exports.requestPhoneOtp = async (req, res) => {
-//   try {
-//     const { phone } = req.body;
-//     if (!isValidPhone(phone)) {
-//       return res.status(400).json({ success: false, message: localize(req, "enterValidPhone") });
-//     }
-
-//     await smsService.sendOtp(phone);
-//     res.status(200).json({ success: true, message: localize(req, "smsCodeSent") });
-//   } catch (error) {
-//     if (error.notConfigured) {
-//       return res.status(501).json({ success: false, message: error.message });
-//     }
-//     console.error("Twilio send OTP error:", error.message);
-//     res.status(500).json({ success: false, message: localize(req, "couldntSendSmsCode") });
-//   }
-// };
-
-// // POST /auth/phone/verify-otp — finds or creates a User by phone number, then
-// // signs them in exactly like email login (same JWT shape, same client contract).
-// exports.verifyPhoneOtp = async (req, res) => {
-//   try {
-//     const { phone, otp, name } = req.body;
-//     if (!isValidPhone(phone) || !otp) {
-//       return res.status(400).json({ success: false, message: localize(req, "phoneAndCodeRequired") });
-//     }
-
-//     const approved = await smsService.checkOtp(phone, otp);
-//     if (!approved) {
-//       return res.status(401).json({ success: false, message: localize(req, "incorrectOrExpiredCode") });
-//     }
-
-//     let user = await userModel.findOne({ phone });
-//     let isNewUser = false;
-
-//     if (!user) {
-//       // First time signing in with this number — create a phone-only account.
-//       // No email is collected here; anything in the app that emails the user
-//       // (contact replies, receipts) won't apply until they add one later.
-//       user = await userModel.create({
-//         name: name || "New User",
-//         phone,
-//         authProvider: "phone",
-//         isVerified: true,
-//       });
-//       isNewUser = true;
-//       createNotification({
-//         userId: user._id,
-//         title: "Welcome to Blood Donation",
-//         message: "Your account is ready. Find donors, post an emergency request, or register as a donor to help save lives.",
-//         link: "/(tabs)/home",
-//       });
-//     }
-
-//     user.isOnline = true;
-//     await user.save();
-
-//     const session = await startSession(user, req, { id: user._id, phone: user.phone });
-
-//     res.status(200).json({
-//       success: true,
-//       token: session.token,
-//       refreshToken: session.refreshToken,
-//       sessionExpiresAt: session.sessionExpiresAt,
-//       user: { userId: user._id, name: user.name, email: user.email || "", phone: user.phone, profilePicture: user.profilePicture || "" },
-//       isNewUser,
-//     });
-//   } catch (error) {
-//     if (error.notConfigured) {
-//       return res.status(501).json({ success: false, message: error.message });
-//     }
-//     console.error("Twilio verify OTP error:", error.message);
-//     res.status(500).json({ success: false, message: localize(req, "couldntVerifyCode") });
-//   }
-// };
-
 const crypto = require("crypto");
 
 const { startSession } = require("../../utils/sessionService");
@@ -94,8 +6,6 @@ const phoneOtpModel = require("../../models/phoneOtpModel");
 const smsService = require("../../utils/smsService");
 const { localize } = require("../../utils/localizedMessages");
 const { createNotification } = require("../notificationController");
-
-const OTP_LENGTH = 6;
 
 function getNumberFromEnv(name, fallback, min, max) {
   const value = Number.parseInt(process.env[name], 10);
@@ -106,7 +16,6 @@ function getNumberFromEnv(name, fallback, min, max) {
 }
 
 const OTP_EXPIRY_MINUTES = getNumberFromEnv("OTP_EXPIRY_MINUTES", 5, 1, 10);
-
 const OTP_MAX_ATTEMPTS = getNumberFromEnv("OTP_MAX_ATTEMPTS", 5, 1, 10);
 
 const OTP_RESEND_COOLDOWN_SECONDS = getNumberFromEnv(
@@ -119,6 +28,13 @@ const OTP_RESEND_COOLDOWN_SECONDS = getNumberFromEnv(
 /**
  * Normalize Pakistani mobile numbers to SendPK's expected format:
  * 923001234567 (without the leading +).
+ *
+ * Accepted examples:
+ * +923001234567
+ * 923001234567
+ * 03001234567
+ * 3001234567
+ * 00923001234567
  */
 function normalizePhone(phone) {
   if (typeof phone !== "string") return null;
@@ -153,9 +69,14 @@ function generateOtp() {
 function hashOtp(phone, otp) {
   const secret = process.env.OTP_HASH_SECRET;
 
-  if (!secret || secret.includes("YOUR_") || secret.length < 32) {
-    const error = new Error("OTP_HASH_SECRET is missing or too short.");
+  if (!smsService.isOtpHashConfigured()) {
+    const error = new Error(
+      "OTP_HASH_SECRET is missing or invalid. Configure a secure secret of at least 32 characters.",
+    );
+
     error.notConfigured = true;
+    error.code = "OTP_HASH_NOT_CONFIGURED";
+
     throw error;
   }
 
@@ -169,23 +90,38 @@ function safeHashCompare(first, second) {
   if (
     typeof first !== "string" ||
     typeof second !== "string" ||
-    first.length !== second.length
+    !/^[a-f0-9]{64}$/i.test(first) ||
+    !/^[a-f0-9]{64}$/i.test(second)
   ) {
     return false;
   }
 
-  return crypto.timingSafeEqual(
-    Buffer.from(first, "hex"),
-    Buffer.from(second, "hex"),
-  );
+  const firstBuffer = Buffer.from(first, "hex");
+  const secondBuffer = Buffer.from(second, "hex");
+
+  if (firstBuffer.length !== secondBuffer.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(firstBuffer, secondBuffer);
 }
 
 function retryAfterSeconds(lastSentAt) {
-  const elapsed = Math.floor(
-    (Date.now() - new Date(lastSentAt).getTime()) / 1000,
-  );
+  const sentAt = new Date(lastSentAt).getTime();
+
+  if (!Number.isFinite(sentAt)) return 0;
+
+  const elapsed = Math.floor((Date.now() - sentAt) / 1000);
 
   return Math.max(0, OTP_RESEND_COOLDOWN_SECONDS - elapsed);
+}
+
+function sendConfigurationError(res, code, message) {
+  return res.status(503).json({
+    success: false,
+    code,
+    message,
+  });
 }
 
 // POST /auth/phone/request-otp
@@ -196,16 +132,28 @@ exports.requestPhoneOtp = async (req, res) => {
     if (!phone) {
       return res.status(400).json({
         success: false,
+        code: "INVALID_PHONE",
         message: localize(req, "enterValidPhone"),
       });
     }
 
+    // Check security configuration before creating or updating an OTP record.
+    if (!smsService.isOtpHashConfigured()) {
+      return sendConfigurationError(
+        res,
+        "OTP_HASH_NOT_CONFIGURED",
+        "Phone verification security is not configured on this server. Please contact support.",
+      );
+    }
+
+    // Check provider configuration separately so the client can show the
+    // correct error rather than treating every failure as a generic SMS issue.
     if (!smsService.isConfigured()) {
-      return res.status(503).json({
-        success: false,
-        code: "SMS_NOT_CONFIGURED",
-        message: "Phone verification is not configured on this server.",
-      });
+      return sendConfigurationError(
+        res,
+        "SMS_NOT_CONFIGURED",
+        "The SMS provider is not configured on this server. Please contact support.",
+      );
     }
 
     const existingOtp = await phoneOtpModel.findOne({ phone });
@@ -225,10 +173,11 @@ exports.requestPhoneOtp = async (req, res) => {
 
     const otp = generateOtp();
     const otpHash = hashOtp(phone, otp);
+
     const now = new Date();
     const expiresAt = new Date(now.getTime() + OTP_EXPIRY_MINUTES * 60 * 1000);
 
-    // Store only the hash, never the actual OTP.
+    // Store only the HMAC hash. Never store the plain OTP.
     const otpRecord = await phoneOtpModel.findOneAndUpdate(
       { phone },
       {
@@ -257,21 +206,27 @@ exports.requestPhoneOtp = async (req, res) => {
         messageId: result.messageId,
       });
     } catch (error) {
-      // Remove only the OTP created by this request.
-      await phoneOtpModel.deleteOne({
-        _id: otpRecord._id,
-        otpHash,
-      });
+      // Delete only this request's OTP. Do not accidentally delete a newer
+      // OTP record if another request has replaced it.
+      await phoneOtpModel
+        .deleteOne({
+          _id: otpRecord._id,
+          otpHash,
+        })
+        .catch((cleanupError) => {
+          console.error("OTP cleanup error:", cleanupError.message);
+        });
 
       if (error.notConfigured) {
         return res.status(503).json({
           success: false,
-          code: "SMS_NOT_CONFIGURED",
+          code: error.code || "SMS_NOT_CONFIGURED",
           message: error.message,
         });
       }
 
       console.error("SendPK SMS error:", {
+        code: error.code,
         message: error.message,
         providerStatus: error.providerStatus,
         providerResponse: error.providerResponse,
@@ -279,15 +234,29 @@ exports.requestPhoneOtp = async (req, res) => {
 
       return res.status(502).json({
         success: false,
-        code: "SMS_SEND_FAILED",
-        message: localize(req, "couldntSendSmsCode"),
+        code: error.code || "SMS_SEND_FAILED",
+        message:
+          error.message ||
+          "The SMS provider could not send your verification code. Please try again.",
       });
     }
   } catch (error) {
-    console.error("Request phone OTP error:", error.message);
+    console.error("Request phone OTP error:", {
+      code: error.code,
+      message: error.message,
+    });
+
+    if (error.notConfigured) {
+      return sendConfigurationError(
+        res,
+        error.code || "OTP_HASH_NOT_CONFIGURED",
+        error.message,
+      );
+    }
 
     return res.status(500).json({
       success: false,
+      code: "OTP_REQUEST_FAILED",
       message: localize(req, "couldntSendSmsCode"),
     });
   }
@@ -298,6 +267,7 @@ exports.verifyPhoneOtp = async (req, res) => {
   try {
     const phone = normalizePhone(req.body?.phone);
     const otp = String(req.body?.otp ?? "").trim();
+
     const suppliedName =
       typeof req.body?.name === "string"
         ? req.body.name.trim().slice(0, 60)
@@ -306,8 +276,18 @@ exports.verifyPhoneOtp = async (req, res) => {
     if (!phone || !/^\d{6}$/.test(otp)) {
       return res.status(400).json({
         success: false,
+        code: "INVALID_PHONE_OR_OTP",
         message: localize(req, "phoneAndCodeRequired"),
       });
+    }
+
+    // This check must happen BEFORE looking up or consuming the OTP.
+    if (!smsService.isOtpHashConfigured()) {
+      return sendConfigurationError(
+        res,
+        "OTP_HASH_NOT_CONFIGURED",
+        "Phone verification security is not configured on this server. Please contact support.",
+      );
     }
 
     const record = await phoneOtpModel.findOne({ phone });
@@ -320,7 +300,10 @@ exports.verifyPhoneOtp = async (req, res) => {
       });
     }
 
-    if (record.expiresAt.getTime() <= Date.now()) {
+    if (
+      !record.expiresAt ||
+      new Date(record.expiresAt).getTime() <= Date.now()
+    ) {
       await phoneOtpModel.deleteOne({ _id: record._id });
 
       return res.status(401).json({
@@ -330,7 +313,7 @@ exports.verifyPhoneOtp = async (req, res) => {
       });
     }
 
-    if (record.attempts >= OTP_MAX_ATTEMPTS) {
+    if ((record.attempts || 0) >= OTP_MAX_ATTEMPTS) {
       return res.status(429).json({
         success: false,
         code: "OTP_ATTEMPTS_EXCEEDED",
@@ -346,7 +329,9 @@ exports.verifyPhoneOtp = async (req, res) => {
           _id: record._id,
           attempts: { $lt: OTP_MAX_ATTEMPTS },
         },
-        { $inc: { attempts: 1 } },
+        {
+          $inc: { attempts: 1 },
+        },
       );
 
       return res.status(401).json({
@@ -356,7 +341,8 @@ exports.verifyPhoneOtp = async (req, res) => {
       });
     }
 
-    // Atomic consumption prevents the same OTP from being used twice.
+    // Atomically consume the OTP so it cannot be used a second time.
+    // The expiry and attempt conditions are rechecked in the database.
     const consumed = await phoneOtpModel.findOneAndDelete({
       _id: record._id,
       otpHash: submittedHash,
@@ -386,30 +372,33 @@ exports.verifyPhoneOtp = async (req, res) => {
 
         isNewUser = true;
       } catch (error) {
-        // Handle simultaneous first-time verification attempts safely.
-        if (error.code !== 11000) throw error;
+        // Handle simultaneous first-time registrations for the same phone.
+        if (error.code !== 11000) {
+          throw error;
+        }
 
         user = await userModel.findOne({ phone });
 
-        if (!user) throw error;
+        if (!user) {
+          throw error;
+        }
       }
     }
 
     user.isVerified = true;
     user.isOnline = true;
+
     await user.save();
 
     if (isNewUser) {
       try {
-        await Promise.resolve(
-          createNotification({
-            userId: user._id,
-            title: "Welcome to Blood Donation",
-            message:
-              "Your account is ready. Find donors, post an emergency request, or register as a donor to help save lives.",
-            link: "/(tabs)/home",
-          }),
-        );
+        await createNotification({
+          userId: user._id,
+          title: "Welcome to Blood Donation",
+          message:
+            "Your account is ready. Find donors, post an emergency request, or register as a donor to help save lives.",
+          link: "/(tabs)/home",
+        });
       } catch (notificationError) {
         console.error(
           "Phone signup welcome notification error:",
@@ -418,7 +407,7 @@ exports.verifyPhoneOtp = async (req, res) => {
       }
     }
 
-    // Preserve your existing session architecture.
+    // Keep the existing session architecture and phone-based JWT claims.
     const session = await startSession(user, req, {
       id: user._id,
       phone: user.phone,
@@ -439,18 +428,22 @@ exports.verifyPhoneOtp = async (req, res) => {
       isNewUser,
     });
   } catch (error) {
-    console.error("Verify phone OTP error:", error.message);
+    console.error("Verify phone OTP error:", {
+      code: error.code,
+      message: error.message,
+    });
 
     if (error.notConfigured) {
-      return res.status(503).json({
-        success: false,
-        code: "OTP_NOT_CONFIGURED",
-        message: "Phone verification is not configured on this server.",
-      });
+      return sendConfigurationError(
+        res,
+        error.code || "OTP_HASH_NOT_CONFIGURED",
+        error.message,
+      );
     }
 
     return res.status(500).json({
       success: false,
+      code: "OTP_VERIFICATION_FAILED",
       message: localize(req, "couldntVerifyCode"),
     });
   }
