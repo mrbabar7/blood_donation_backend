@@ -225,12 +225,24 @@ async function authenticateAccessToken(token) {
   return { ok: true, user, session: null };
 }
 
+// Live real-time sockets must lose access the moment their session does
+// (logout, revoke, ban, password change, account deletion). Lazy require:
+// socketService is initialised after this module is loaded.
+function realtime() {
+  try {
+    return require("../services/socketService");
+  } catch (_) {
+    return null;
+  }
+}
+
 async function revokeSession(sessionId, reason = "logout") {
   if (!mongoose.isValidObjectId(sessionId)) return;
   await Session.updateOne(
     { _id: sessionId, revokedAt: null },
     { $set: { revokedAt: new Date(), revokedReason: reason } },
   );
+  realtime()?.disconnectSession?.(String(sessionId), reason);
 }
 
 /** Revoke every live session of a user (optionally keeping one) + legacy token. */
@@ -247,11 +259,16 @@ async function revokeAllForUser(
   });
   if (clearLegacy && !exceptSessionId)
     await userModel.updateOne({ _id: userId }, { $set: { token: null } });
+  await realtime()?.disconnectUser?.(String(userId), {
+    exceptSessionId: exceptSessionId ? String(exceptSessionId) : null,
+    reason,
+  });
 }
 
 /** Delete all sessions of a deleted account. */
 async function purgeUserSessions(userId) {
   await Session.deleteMany({ userId });
+  await realtime()?.disconnectUser?.(String(userId), { reason: "account_deleted" });
 }
 
 /**

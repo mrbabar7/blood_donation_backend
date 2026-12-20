@@ -9,7 +9,7 @@ const SEEKER = "s1";
 const DONOR_DOC = "d1";
 const DONOR_USER = "u-d1";
 
-function harness({ status = "accepted", donor = { userId: DONOR_USER } } = {}) {
+function harness({ status = "accepted", donor = { userId: DONOR_USER }, blocked = false } = {}) {
   const reads = { request: 0 };
   const DonationRequest = {
     findById: (id) => ({
@@ -30,7 +30,7 @@ function harness({ status = "accepted", donor = { userId: DONOR_USER } } = {}) {
     if (!store.has(key)) store.set(key, loader());
     return store.get(key);
   };
-  return { auth: createCallAuth({ DonationRequest, Donor, cache }), reads };
+  return { auth: createCallAuth({ DonationRequest, Donor, cache, isBlocked: async () => blocked }), reads };
 }
 
 test("isCallPair: only the request's seeker and donor user, either direction", async () => {
@@ -61,13 +61,13 @@ test("isCallPair: donor without a user account is denied", async () => {
   assert.equal(await auth.isCallPair({ requestId: RID, userA: SEEKER, userB: DONOR_USER }), false);
 });
 
-test("canInvite: participants + chat-open status only", async () => {
-  for (const status of ["accepted", "locked", "on_hold", "donation_started", "seeker_not_yet", "donation_agreed", "completed"]) {
+test("canInvite: participants + chat-WRITABLE status only (final statuses are read-only)", async () => {
+  for (const status of ["accepted", "locked", "on_hold", "donation_started", "seeker_not_yet", "donation_agreed"]) {
     const { auth } = harness({ status });
     assert.equal((await auth.canInvite({ requestId: RID, callerId: SEEKER, calleeId: DONOR_USER })).ok, true, status);
     assert.equal((await auth.canInvite({ requestId: RID, callerId: DONOR_USER, calleeId: SEEKER })).ok, true, status);
   }
-  for (const status of ["pending", "rejected", "expired", "released", "auto_released", "donor_unable", "reported"]) {
+  for (const status of ["pending", "rejected", "expired", "completed", "released", "auto_released", "donor_unable", "reported"]) {
     const { auth } = harness({ status });
     const r = await auth.canInvite({ requestId: RID, callerId: SEEKER, calleeId: DONOR_USER });
     assert.deepEqual([r.ok, r.reason], [false, "request_not_open"], status);
@@ -111,4 +111,28 @@ test("ice config: static fallback, bad ttl falls back to 1 h, TURN needs a user 
   assert.equal(buildIceConfig({ env: { TURN_URLS: "turn:t:3478", TURN_STATIC_AUTH_SECRET: "x", TURN_CREDENTIAL_TTL_SEC: "5" }, userId: "u" }).ttlSec, 3600);
   assert.equal(buildIceConfig({ env: { TURN_URLS: "turn:t:3478", TURN_STATIC_AUTH_SECRET: "x" } }).mode, "stun-only");
   assert.equal(buildIceConfig({ env: { TURN_STATIC_AUTH_SECRET: "x" }, userId: "u" }).mode, "stun-only", "no URLs, no TURN");
+});
+
+test("canInvite: a blocked pair cannot call", async () => {
+  const { auth } = harness({ blocked: true });
+  const r = await auth.canInvite({ requestId: RID, callerId: SEEKER, calleeId: DONOR_USER });
+  assert.deepEqual([r.ok, r.reason], [false, "blocked"]);
+});
+
+test("canJoinChat: only participants, readable statuses, not blocked", async () => {
+  for (const status of ["accepted", "donation_agreed", "completed", "released", "donor_unable", "reported", "auto_released"]) {
+    const { auth } = harness({ status });
+    assert.equal(await auth.canJoinChat({ requestId: RID, userId: SEEKER }), true, status);
+    assert.equal(await auth.canJoinChat({ requestId: RID, userId: DONOR_USER }), true, status);
+  }
+  for (const status of ["pending", "rejected", "expired"]) {
+    const { auth } = harness({ status });
+    assert.equal(await auth.canJoinChat({ requestId: RID, userId: SEEKER }), false, status);
+  }
+  const { auth } = harness();
+  assert.equal(await auth.canJoinChat({ requestId: RID, userId: "stranger" }), false);
+  assert.equal(await auth.canJoinChat({ requestId: "b".repeat(24), userId: SEEKER }), false);
+  assert.equal(await auth.canJoinChat({ requestId: RID, userId: "" }), false);
+  const blocked = harness({ blocked: true });
+  assert.equal(await blocked.auth.canJoinChat({ requestId: RID, userId: SEEKER }), false);
 });

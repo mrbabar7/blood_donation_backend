@@ -1,5 +1,44 @@
 const mongoose = require("mongoose");
-const { CHAT_STATUSES } = require("../services/donationLifecycle/constants");
+const {
+  CHAT_READABLE_STATUSES,
+  CHAT_WRITABLE_STATUSES,
+} = require("../services/donationLifecycle/constants");
+
+// Final lifecycle statuses keep the conversation readable but closed for new
+// messages (Request Lifecycle baseline §5.3). Old app builds show `message`;
+// new builds switch to a read-only view on `code`.
+const CHAT_READ_ONLY = "CHAT_READ_ONLY";
+const isWritableStatus = (status) => CHAT_WRITABLE_STATUSES.includes(status);
+const readOnlyResponse = (res) =>
+  res.status(403).json({
+    success: false,
+    code: CHAT_READ_ONLY,
+    message:
+      "This conversation has ended. You can still read it, but new messages can't be sent.",
+  });
+// Gate for anything that changes a conversation (send, react, live location).
+// -> true when a response was sent.
+const rejectUnlessWritable = (res, status) => {
+  if (isWritableStatus(status)) return false;
+  if (CHAT_READABLE_STATUSES.includes(status)) {
+    readOnlyResponse(res);
+    return true;
+  }
+  res.status(403).json({
+    success: false,
+    message: "Chat unlocks once this request is accepted.",
+  });
+  return true;
+};
+// Of the requests two people share, new messages go to the most recently
+// updated WRITABLE one. If none is writable the whole thread is read-only.
+const pickActiveRow = (rows) => {
+  const byRecent = [...rows].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  );
+  const writable = byRecent.find((r) => isWritableStatus(r.status));
+  return { row: writable || byRecent[0], readOnly: !writable };
+};
 const Message = require("../models/messageModel");
 const ChatDeletion = require("../models/chatDeletionModel");
 const { DonationRequest, Donor } = require("../models/formModel");
@@ -19,10 +58,8 @@ const { isBlockedBetween } = require("../utils/blocks");
 const {
   isDataUri,
   saveBase64Image,
-  deleteStoredImage,
   ImageUploadError,
 } = require("../utils/imageUpload");
-const { purgeMessagesForRequests } = require("../services/chatCleanupService");
 const {
   CONVERSATION_PAGE,
   MESSAGE_PAGE,
@@ -231,7 +268,7 @@ exports.getMessages = async (req, res) => {
           message: "You are not part of this conversation.",
         });
     }
-    if (!CHAT_STATUSES.includes(ctx.request.status)) {
+    if (!CHAT_READABLE_STATUSES.includes(ctx.request.status)) {
       return res
         .status(403)
         .json({
@@ -244,6 +281,7 @@ exports.getMessages = async (req, res) => {
         .status(403)
         .json({ success: false, message: "This conversation is unavailable." });
     }
+    let readOnly = !isWritableStatus(ctx.request.status);
 
     // Paginated mode (?limit=N[&before=cursor][&merged=1]). Without `limit`
     // everything below behaves exactly as before.
@@ -267,10 +305,9 @@ exports.getMessages = async (req, res) => {
         );
         if (shared.length > 0) {
           requestIds = shared.map((r) => r.requestId);
-          activeRequestId = [...shared].sort(
-            (a, b) =>
-              new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-          )[0].requestId;
+          const active = pickActiveRow(shared);
+          activeRequestId = active.row.requestId;
+          readOnly = active.readOnly;
         }
       }
 
@@ -309,6 +346,7 @@ exports.getMessages = async (req, res) => {
         otherProfilePicture: ctx.otherProfilePicture,
         requestIds,
         activeRequestId,
+        readOnly,
         chatDeletedAt: ctx.request.chatDeletedAt,
         chatDeletedReason: ctx.request.chatDeletedReason,
         ...presence,
@@ -342,6 +380,7 @@ exports.getMessages = async (req, res) => {
       otherProfilePicture: ctx.otherProfilePicture,
       // Lets the chat screen tell "nobody's said anything yet" apart from
       // "this history was deleted" — see services/chatCleanupService.js.
+      readOnly,
       chatDeletedAt: ctx.request.chatDeletedAt,
       chatDeletedReason: ctx.request.chatDeletedReason,
       ...presence,
@@ -372,14 +411,7 @@ exports.sendMessage = async (req, res) => {
           message: "You are not part of this conversation.",
         });
     }
-    if (!CHAT_STATUSES.includes(ctx.request.status)) {
-      return res
-        .status(403)
-        .json({
-          success: false,
-          message: "Chat unlocks once this request is accepted.",
-        });
-    }
+    if (rejectUnlessWritable(res, ctx.request.status)) return;
     if (await isBlockedBetween(userId, ctx.otherUserId)) {
       return res
         .status(403)
@@ -563,7 +595,7 @@ const getRequestRows = async (userId) => {
   const [asSeeker, donorDoc] = await Promise.all([
     DonationRequest.find({
       seekerId: userId,
-      status: { $in: CHAT_STATUSES },
+      status: { $in: CHAT_READABLE_STATUSES },
     })
       .populate({
         path: "donorId",
@@ -575,7 +607,7 @@ const getRequestRows = async (userId) => {
   const asDonor = donorDoc
     ? await DonationRequest.find({
         donorId: donorDoc._id,
-        status: { $in: CHAT_STATUSES },
+        status: { $in: CHAT_READABLE_STATUSES },
       })
         .populate("seekerId", "name profilePicture")
         .lean()
@@ -624,14 +656,14 @@ const buildConversationRow = async (userId, otherUserId, group, cutoff) => {
       isRead: false,
     }),
   ]);
-  // The most recently updated request stands in for the group — it's
-  // what the "Chats" list navigates to / sends new messages through.
-  const activeRow = [...group].sort(
-    (a, b) =>
-      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-  )[0];
+  // The most recently updated WRITABLE request stands in for the group (else
+  // the most recent one) — it's what the "Chats" list navigates to / sends
+  // new messages through.
+  const { row: activeRow, readOnly } = pickActiveRow(group);
 
   if (cutoff && !lastMessage) return null;
+  // Ended (read-only) and never used: nothing to show in the Chats list.
+  if (readOnly && !lastMessage) return null;
 
   return {
     requestId: activeRow.requestId,
@@ -639,6 +671,7 @@ const buildConversationRow = async (userId, otherUserId, group, cutoff) => {
     otherName: activeRow.otherName,
     otherProfilePicture: activeRow.otherProfilePicture || "",
     status: activeRow.status,
+    readOnly,
     lastMessage: lastMessage?.deletedForEveryone
       ? "🚫 This message was deleted"
       : lastMessage?.image
@@ -697,6 +730,9 @@ const getConversationsPage = async ({
     // conversation only reappears once something newer than the cutoff exists.
     if (cutoff && (newest === null || newest <= new Date(cutoff).getTime()))
       continue;
+    // A conversation that ended (read-only) without a single message has no
+    // history to show: keep it out of the Chats list.
+    if (newest === null && pickActiveRow(group).readOnly) continue;
     const activeRow = [...group].sort(
       (a, b) =>
         new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
@@ -833,15 +869,14 @@ exports.getUserMessages = async (req, res) => {
     }
 
     const requestIds = shared.map((r) => r.requestId);
-    // New messages sent from this merged view go through whichever shared
-    // request was updated most recently.
-    const sortedShared = [...shared].sort(
-      (a, b) =>
-        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-    );
-    const activeRequestId = sortedShared[0].requestId;
-    const otherName = sortedShared[0].otherName;
-    const otherProfilePicture = sortedShared[0].otherProfilePicture || "";
+    // New messages sent from this merged view go through the most recently
+    // updated shared request that is still writable; if none is, the whole
+    // thread is read-only.
+    const active = pickActiveRow(shared);
+    const activeRequestId = active.row.requestId;
+    const readOnly = active.readOnly;
+    const otherName = active.row.otherName;
+    const otherProfilePicture = active.row.otherProfilePicture || "";
 
     // Paginated mode (?limit=N[&before=cursor]); without `limit` the legacy
     // full-history response below is unchanged.
@@ -879,6 +914,7 @@ exports.getUserMessages = async (req, res) => {
         otherProfilePicture,
         requestIds,
         activeRequestId,
+        readOnly,
         ...presence,
       });
     }
@@ -917,6 +953,7 @@ exports.getUserMessages = async (req, res) => {
         otherProfilePicture,
         requestIds,
         activeRequestId,
+        readOnly,
         ...presence,
       });
   } catch (error) {
@@ -948,6 +985,8 @@ exports.updateLiveLocation = async (req, res) => {
           message: "You are not part of this conversation.",
         });
     }
+
+    if (rejectUnlessWritable(res, ctx.request.status)) return;
 
     const message = await Message.findOne({
       _id: messageId,
@@ -1046,29 +1085,30 @@ exports.deleteConversation = async (req, res) => {
 
     const requestIds = shared.map((r) => r.requestId);
 
+    // "Delete for everyone" used to hard-delete every message (and image) the
+    // two people ever exchanged, for both of them. That permanently destroyed
+    // history the other participant (and support / moderation) relies on, so
+    // it is disabled: both options now hide the conversation for the
+    // requester only (the existing per-user cutoff). The other participant's
+    // history is untouched. Data retention is a separate, policy-driven job.
+    await ChatDeletion.findOneAndUpdate(
+      { userId, otherUserId },
+      { deletedAt: new Date() },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
     if (forEveryone) {
-      await purgeMessagesForRequests(requestIds);
-      // Also clear any lingering "deleted for me" cutoffs on both sides —
-      // nothing is left for either of them to hide anymore.
-      await ChatDeletion.deleteMany({
-        $or: [
-          { userId, otherUserId },
-          { userId: otherUserId, otherUserId: userId },
-        ],
-      });
-      emitToUser(otherUserId, "chat_deleted", {
-        otherUserId: userId,
-        forEveryone: true,
-      });
-    } else {
-      await ChatDeletion.findOneAndUpdate(
-        { userId, otherUserId },
-        { deletedAt: new Date() },
-        { upsert: true, new: true, setDefaultsOnInsert: true },
+      console.log(
+        JSON.stringify({
+          evt: "chat_delete_for_everyone_downgraded",
+          at: new Date().toISOString(),
+          userId,
+          otherUserId,
+          requestCount: requestIds.length,
+        }),
       );
     }
 
-    res.status(200).json({ success: true });
+    res.status(200).json({ success: true, forEveryone: false, hiddenForMeOnly: true });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -1132,28 +1172,25 @@ exports.deleteMessage = async (req, res) => {
       });
     }
 
-    // Image messages: hard-delete the document, then free the file on disk.
-    // The document goes first so a failed unlink can only ever leave an
-    // orphaned file (harmless), never a message pointing at a missing file.
+    // Image messages used to be hard-deleted (document + stored file). They
+    // now become a tombstone like any other message, and the original image
+    // is KEPT in storage and in the document: serializeMessage() never sends
+    // the content of a deletedForEveryone message to either participant, so
+    // it is hidden from both, but history is not destroyed.
     if (message.image?.url) {
-      const imageUrl = message.image.url;
-      await Message.deleteOne({ _id: message._id });
-      try {
-        await deleteStoredImage(imageUrl);
-      } catch (err) {
-        console.error("Error removing chat image from disk:", err.message);
-      }
+      message.deletedForEveryone = true;
+      message.deletedAt = new Date();
+      await message.save();
 
       emitToUser(ctx.otherUserId, "chat_message_deleted", {
         requestId: String(message.requestId),
         messageId,
         forEveryone: true,
-        removed: true,
       });
 
       return res
         .status(200)
-        .json({ success: true, forEveryone: true, messageId, removed: true });
+        .json({ success: true, forEveryone: true, messageId });
     }
 
     message.text = "";
@@ -1211,14 +1248,7 @@ exports.reactToMessage = async (req, res) => {
           message: "You are not part of this conversation.",
         });
     }
-    if (!CHAT_STATUSES.includes(ctx.request.status)) {
-      return res
-        .status(403)
-        .json({
-          success: false,
-          message: "Chat unlocks once this request is accepted.",
-        });
-    }
+    if (rejectUnlessWritable(res, ctx.request.status)) return;
 
     const message = await Message.findOne({ _id: messageId, requestId }).select(
       "reactions deletedForEveryone",

@@ -1,7 +1,6 @@
 const { DonationRequest, Donor } = require("../../models/formModel");
 const DonationLog = require("../../models/donationLogModel");
 const { createNotification, markRequestNotificationsRead } = require("../notificationController");
-const { deleteChatForRequest } = require("../../services/chatCleanupService");
 const { getRecoveryDays } = require("../../config/recoveryPolicy");
 const { computeNextAvailableDate } = require("../../utils/donorAvailability");
 const lifecycle = require("../../services/donationLifecycle");
@@ -97,22 +96,11 @@ exports.completeDonation = async (req, res) => {
     // Dated log entry — one row per completed donation (feeds the public monthly stats).
     await DonationLog.create({ donorId: donor._id, requestId: request._id, date: today });
 
-    // Donation is confirmed done — its chat has served its purpose (arranging
-    // the handoff) and there's no ongoing reason to keep it, so it's deleted
-    // now rather than sitting in the DB indefinitely. Both sides are told
-    // explicitly why, so this never reads as data loss/a bug to either of
-    // them. See services/chatCleanupService.js.
-    try {
-      await deleteChatForRequest(request, "completed", {
-        seekerId: request.seekerId,
-        donorUserId: donor.userId?._id || donor.userId,
-      });
-    } catch (err) {
-      // Best-effort: a storage-cleanup failure must never block the donation
-      // itself from being recorded as completed — the request above has
-      // already saved successfully by this point.
-      console.error("Error purging chat after donation completion:", err.message);
-    }
+    // The chat is NOT deleted on completion any more (Request Lifecycle
+    // baseline §5.3: a final status makes the chat read-only, history kept).
+    // `completed` is outside CHAT_WRITABLE_STATUSES, so new messages, calls,
+    // reactions and live-location updates are refused from now on, while
+    // both participants can still read the conversation.
 
     // 4. Notify Donor (In-App Database Notification)
     if (donor.userId) {

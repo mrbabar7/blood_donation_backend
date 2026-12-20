@@ -50,8 +50,25 @@ const ACCEPTED_FAMILY = Object.freeze([
   STATUS.DONATION_AGREED,
 ]);
 
-// Statuses in which the existing chat (/chat/:requestId) works.
-const CHAT_STATUSES = Object.freeze([...ACCEPTED_FAMILY, STATUS.COMPLETED]);
+// Chat by stage (Request Lifecycle baseline §5.3, OWD Q-BTN-8): the chat is
+// open while the donor has accepted, and READ-ONLY in any final status the
+// conversation can reach. History is kept; only sending stops.
+//
+// Writable: new messages, reactions, live-location updates, typing, calls.
+const CHAT_WRITABLE_STATUSES = Object.freeze([...ACCEPTED_FAMILY]);
+// Readable: history can be opened and listed. Final statuses reachable after
+// acceptance only (rejected / expired / cancelled come straight from Pending,
+// where chat never opened).
+const CHAT_READ_ONLY_STATUSES = Object.freeze([
+  STATUS.COMPLETED,
+  STATUS.RELEASED,
+  STATUS.AUTO_RELEASED,
+  STATUS.DONOR_UNABLE,
+  STATUS.REPORTED,
+]);
+const CHAT_READABLE_STATUSES = Object.freeze([...CHAT_WRITABLE_STATUSES, ...CHAT_READ_ONLY_STATUSES]);
+// Legacy name, kept for existing imports: the statuses in which chat is readable.
+const CHAT_STATUSES = CHAT_READABLE_STATUSES;
 
 // Statuses that count as the donor's "current donation process" for the seeker's Active tab.
 const FAILED_STATUSES = Object.freeze([STATUS.DONOR_UNABLE, STATUS.REPORTED]);
@@ -151,6 +168,9 @@ module.exports = {
   ACTIVE_STATUSES,
   ACCEPTED_FAMILY,
   CHAT_STATUSES,
+  CHAT_WRITABLE_STATUSES,
+  CHAT_READ_ONLY_STATUSES,
+  CHAT_READABLE_STATUSES,
   FAILED_STATUSES,
   TERMINAL_STATUSES,
   TRANSITIONS,
