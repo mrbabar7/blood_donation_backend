@@ -257,6 +257,23 @@ test("only the addressed donor can accept / reject", async () => {
   assert.equal(h.DonationRequest.get(r._id).status, STATUS.PENDING);
 });
 
+test("a newly declined request gets no automatic deletion date (history is kept)", async () => {
+  const h = harness();
+  h.donor("d1");
+  const r = h.request("s1", "d1");
+  // Even a caller that still passes the old 7-day retention cannot schedule deletion.
+  const res = await h.svc.rejectRequest({ donorUserId: "u-d1", requestId: r._id, retainUntil: new Date(new Date(h.state.now).getTime() + 7 * 24 * H) });
+  assert.ok(res.ok);
+  const stored = h.DonationRequest.get(r._id);
+  assert.equal(stored.status, STATUS.REJECTED);
+  assert.equal(stored.expireAt ?? null, null);
+  // The startup backfill and a worker tick leave it in place.
+  await h.svc.backfill();
+  await h.svc.expireDue();
+  assert.ok(h.DonationRequest.get(r._id), "still stored");
+  assert.equal(h.DonationRequest.get(r._id).status, STATUS.REJECTED);
+});
+
 // ============================================================ lock / release ======
 const accepted = (h, seeker, donorId, extra = {}) => h.request(seeker, donorId, { status: STATUS.ACCEPTED, ...extra });
 

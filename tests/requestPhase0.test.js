@@ -710,3 +710,50 @@ test("chat and in-app calls do not depend on contact reveal (they keep working)"
     assert.doesNotMatch(code, /contactRevealedAt|requestPrivacy|mobileNumber|seekerPhone/, f);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Final Phase 0 review: request history is never deleted automatically, and the
+// recovery audit script is read-only.
+// ---------------------------------------------------------------------------
+
+const walkJs = (dir, out = []) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === "node_modules" || e.name === "tests" || e.name.startsWith(".")) continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walkJs(p, out);
+    else if (e.name.endsWith(".js")) out.push(p);
+  }
+  return out;
+};
+const codeOnly = (f) =>
+  fs.readFileSync(f, "utf8").split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*")).join("\n");
+
+test("no code anywhere in the backend deletes request rows or the requests collection", () => {
+  const bad = /(DonationRequest|collection\(\s*["']donationrequests["']\s*\))\s*\.\s*(findByIdAndDelete|findOneAndDelete|deleteMany|deleteOne|remove|drop|bulkWrite)\s*\(/;
+  for (const f of walkJs(root)) assert.ok(!bad.test(codeOnly(f)), `${path.relative(root, f)} deletes request rows`);
+});
+
+test("no code gives a request a TTL deletion date; the only TTL index is the legacy one", () => {
+  for (const f of walkJs(root)) {
+    const code = codeOnly(f);
+    // Any `expireAt: <value>` must be null (filters like `expireAt: { $ne: null }` are reads).
+    for (const m of code.matchAll(/expireAt\s*:\s*([^,}\n]+)/g)) {
+      const v = m[1].trim();
+      assert.ok(v === "null" || v.startsWith("{") || v.startsWith("1") || /type:\s*Date/.test(m[0] + code.slice(m.index, m.index + 40)),
+        `${path.relative(root, f)} sets expireAt to ${v}`);
+    }
+  }
+  const model = codeOnly(abs("models/formModel.js"));
+  assert.equal((model.match(/requestSchema\.index\([^)]*expireAfterSeconds/g) || []).length, 1);
+  assert.match(codeOnly(abs("services/donationLifecycle/service.js")), /updateMany\(\s*\{\s*expireAt:\s*\{\s*\$ne:\s*null\s*\}\s*\},\s*\{\s*\$set:\s*\{\s*expireAt:\s*null\s*\}\s*\}/,
+    "startup backfill clears the TTL date on every request");
+});
+
+test("scripts/auditDeletedRequests.js is read-only", () => {
+  const code = codeOnly(abs("scripts/auditDeletedRequests.js"));
+  assert.doesNotMatch(code, /\b(insert(One|Many)?|update(One|Many)?|replaceOne|delete(One|Many)?|findOneAnd(Update|Delete|Replace)|bulkWrite|drop|create(Index|Collection)?|save|rename)\s*\(/);
+  assert.doesNotMatch(code, /\$out|\$merge/);
+  assert.doesNotMatch(code, /require\(["']\.\.\/models/, "uses raw reads only, so no model hooks or index builds run");
+  const ops = [...code.matchAll(/\.(find|aggregate|toArray|connect|disconnect|collection)\s*\(/g)].map((m) => m[1]);
+  assert.ok(ops.includes("find") && ops.includes("aggregate"));
+});

@@ -218,11 +218,13 @@ function createLifecycleService(deps) {
   }
 
   /** Donor declines (only while pending and not expired). */
-  async function rejectRequest({ donorUserId, requestId, retainUntil }) {
+  // Declined requests are kept in history (owner decision D-3, Phase 0 review):
+  // they never get a TTL deletion date, whatever the caller passes.
+  async function rejectRequest({ donorUserId, requestId }) {
     const donor = await donorByUser(donorUserId);
     if (!donor) return fail(404, "DONOR_NOT_FOUND");
     const now = clock();
-    const set = { status: STATUS.REJECTED, expireAt: retainUntil || null };
+    const set = { status: STATUS.REJECTED, expireAt: null };
     const prev = await claim(
       { _id: requestId, donorId: donor._id, status: STATUS.PENDING, expiresAt: { $gt: now } },
       set,
