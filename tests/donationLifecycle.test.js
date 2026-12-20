@@ -815,12 +815,13 @@ test("completion rejects non-owners and wrong states", async () => {
   assert.equal((await h.svc.claimCompletion({ seekerId: "sA", requestId: P._id, rating: 5 })).code, "INVALID_STATE");
 });
 
-test("backfill clears legacy TTL on live requests (they must never be purged mid-lifecycle)", async () => {
+test("backfill clears the legacy TTL on every request, declined ones included (history is kept)", async () => {
   const h = harness();
   h.donor("d1");
   const A = h.request("sA", "d1", { status: STATUS.ACCEPTED, expireAt: new Date(T0.getTime() + 7 * 24 * H) });
   const R = h.request("sA", "d2", { status: STATUS.REJECTED, expireAt: new Date(T0.getTime() + 7 * 24 * H) });
   await h.svc.backfill();
   assert.equal(h.DonationRequest.get(A._id).expireAt, null);
-  assert.ok(h.DonationRequest.get(R._id).expireAt, "rejected rows keep their 7-day retention");
+  assert.equal(h.DonationRequest.get(R._id).expireAt, null, "declined requests are no longer purged");
+  assert.equal(h.DonationRequest.get(R._id).status, STATUS.REJECTED, "only the TTL date changes");
 });

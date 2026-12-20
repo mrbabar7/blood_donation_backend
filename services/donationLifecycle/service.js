@@ -758,9 +758,13 @@ function createLifecycleService(deps) {
         ],
       );
     }
-    // Live requests must never be removed by the legacy 7-day TTL index.
+    // Request history is never deleted automatically (owner decision D-3 and the
+    // Phase 0 review of 20 Dec 2026): clear the legacy 7-day TTL date from EVERY
+    // request that still has one, including declined requests that have not been
+    // purged yet. Only `expireAt` changes; status, timestamps and ownership stay as
+    // they are. Idempotent: rows already at null are not touched.
     await DonationRequest.updateMany(
-      { status: { $in: [...C.ACTIVE_STATUSES, STATUS.COMPLETED] }, expireAt: { $ne: null } },
+      { expireAt: { $ne: null } },
       { $set: { expireAt: null } },
     );
   }

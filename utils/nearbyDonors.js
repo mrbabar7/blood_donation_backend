@@ -1,5 +1,4 @@
 // Pure helpers behind GET /seeker/nearby-donors (controllers/seekerController/
-const { ACCEPTED_FAMILY } = require("../services/donationLifecycle/constants");
 // nearbyDonors.js). Nothing here touches the database, so every rule that
 // decides *which* donors a page contains can be unit-tested without MongoDB
 // (see tests/nearbyDonors.test.js).
@@ -14,6 +13,7 @@ const crypto = require("crypto");
 const { validCoord } = require("./geo");
 const { effectiveAvailability } = require("./donorAvailability");
 const { escapeRegex, exactAreaRegex, NEARBY_RADIUS_KM } = require("./donorMatching");
+const { donorPhoneForSeeker } = require("../services/requestPrivacy");
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 50;
@@ -288,7 +288,8 @@ function shapeNearbyDonor(donor, { request, now, distanceKmValue }) {
     totalRatings: donor.totalRatings || 0,
     requestStatus: request ? request.status : null,
     requestId: request ? String(request._id) : null,
-    mobileNumber: request && ACCEPTED_FAMILY.includes(request.status) ? donor.mobileNumber : null,
+    // Hidden until Arrangement Confirmed (both directions).
+    mobileNumber: donorPhoneForSeeker(request, donor),
     distanceKm: distanceKmValue == null ? null : distanceKmValue,
     distanceBand: null,
     ...donorTypeFields(donor),

@@ -1,5 +1,5 @@
 const { Donor, DonationRequest } = require("../../models/formModel");
-const { ACCEPTED_FAMILY } = require("../../services/donationLifecycle/constants");
+const { donorPhoneForSeeker } = require("../../services/requestPrivacy");
 
 exports.showLandingPageDonors = async (req, res) => {
   try {
@@ -43,7 +43,7 @@ exports.showLandingPageDonors = async (req, res) => {
         donorId: { $in: donors.map((d) => d._id) },
       })
         .sort({ createdAt: -1 })
-        .select("status donorId")
+        .select("status donorId contactRevealedAt")
         .lean();
       for (const r of myRequests) {
         const key = String(r.donorId);
@@ -72,10 +72,8 @@ exports.showLandingPageDonors = async (req, res) => {
         return {
           ...donor.toObject(),
           daysRemaining: daysRemaining,
-          mobileNumber:
-            request && ACCEPTED_FAMILY.includes(request.status)
-              ? donor.mobileNumber
-              : null,
+          // Hidden until Arrangement Confirmed (both directions).
+          mobileNumber: donorPhoneForSeeker(request, donor),
           requestStatus: request ? request.status : null,
           requestId: request ? request._id : null,
         };

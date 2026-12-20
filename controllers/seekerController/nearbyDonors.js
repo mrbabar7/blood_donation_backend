@@ -43,7 +43,7 @@ async function requestMapFor(seekerId, donorIds) {
   if (!donorIds.length) return new Map();
   const rows = await DonationRequest.find({ seekerId, donorId: { $in: donorIds } })
     .sort({ createdAt: -1 })
-    .select("donorId status")
+    .select("donorId status contactRevealedAt")
     .lean();
   const map = new Map();
   const seen = new Set();

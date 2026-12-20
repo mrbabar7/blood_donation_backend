@@ -13,6 +13,12 @@
 //
 // Every endpoint, socket event or e-mail that shows a request to its donor must pass
 // it through `donorViewOfRequest` / `seekerCardForDonor`.
+//
+// The rule is symmetric (owner decision of 20 Dec 2026, Phase 0 review): the
+// DONOR's phone number is also hidden from the seeker until Arrangement Confirmed.
+// Every seeker-facing donor card or request goes through `donorPhoneForSeeker` /
+// `seekerViewOfRequest`. Chat and in-app calls do not use phone numbers and keep
+// working at every stage they are allowed today.
 
 const canDonorSeeSeekerContact = (request) => {
   if (!request) return false;
@@ -76,4 +82,42 @@ const donorViewOfRequest = (request, seekerUser) => {
   return out;
 };
 
-module.exports = { canDonorSeeSeekerContact, seekerCardForDonor, donorViewOfRequest };
+// Same rule in the other direction: has the arrangement been confirmed?
+const isContactRevealed = canDonorSeeSeekerContact;
+const canSeekerSeeDonorContact = canDonorSeeSeekerContact;
+
+/**
+ * The donor's phone number as a seeker may receive it on a donor card: only when
+ * this seeker's request with the donor records `contactRevealedAt`, else null.
+ */
+const donorPhoneForSeeker = (request, donor) => {
+  if (!canSeekerSeeDonorContact(request) || !donor) return null;
+  return donor.mobileNumber || null;
+};
+
+/**
+ * A request as its SEEKER may receive it: a populated `donorId` loses its
+ * `mobileNumber` until the arrangement is confirmed. Accepts a document or a
+ * plain object; never mutates the input.
+ */
+const seekerViewOfRequest = (request) => {
+  const obj = request && typeof request.toObject === "function" ? request.toObject() : { ...(request || {}) };
+  const reveal = canSeekerSeeDonorContact(obj);
+  const d = obj.donorId;
+  if (d && typeof d === "object" && !(d instanceof Date) && d._id) {
+    const donor = { ...d, mobileNumber: reveal ? d.mobileNumber || null : null };
+    obj.donorId = donor;
+  }
+  obj.contactShared = reveal;
+  return obj;
+};
+
+module.exports = {
+  canDonorSeeSeekerContact,
+  canSeekerSeeDonorContact,
+  isContactRevealed,
+  seekerCardForDonor,
+  donorViewOfRequest,
+  donorPhoneForSeeker,
+  seekerViewOfRequest,
+};

@@ -625,3 +625,88 @@ test("history preservation: declining a request no longer schedules it for TTL d
     assert.doesNotMatch(code, /expireAt\s*:\s*(?!null)/, `${f} must not set a TTL`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Phase 0 review, decision 3: the DONOR's phone is hidden from the SEEKER until
+// Arrangement Confirmed too (both directions).
+// ---------------------------------------------------------------------------
+
+const ALL_LEGACY_STATUSES = Object.values(STATUS);
+
+test("seeker never receives the donor's phone for any legacy status", () => {
+  const donor = { _id: "d1", mobileNumber: "03001234567" };
+  assert.equal(ALL_LEGACY_STATUSES.length, 15);
+  for (const status of ALL_LEGACY_STATUSES) {
+    assert.equal(privacy.donorPhoneForSeeker({ status }, donor), null, status);
+    const view = privacy.seekerViewOfRequest({ _id: "r", status, donorId: { _id: "d1", fullName: "D", mobileNumber: "03001234567" } });
+    assert.equal(view.donorId.mobileNumber, null, status);
+    assert.equal(view.contactShared, false);
+    assert.equal(view.donorId.fullName, "D", "the donor's name is still shown");
+  }
+  assert.equal(privacy.donorPhoneForSeeker(null, donor), null, "no request, no phone");
+});
+
+test("seeker receives the donor's phone only once the arrangement is confirmed", () => {
+  const donor = { _id: "d1", mobileNumber: "03001234567" };
+  const confirmed = { status: "accepted", contactRevealedAt: new Date() };
+  assert.equal(privacy.donorPhoneForSeeker(confirmed, donor), "03001234567");
+  const raw = { _id: "r", ...confirmed, donorId: { _id: "d1", mobileNumber: "03001234567" } };
+  const view = privacy.seekerViewOfRequest(raw);
+  assert.equal(view.donorId.mobileNumber, "03001234567");
+  assert.equal(view.contactShared, true);
+  assert.equal(privacy.donorPhoneForSeeker({ status: "accepted", contactRevealedAt: "not a date" }, donor), null);
+});
+
+test("seekerViewOfRequest does not mutate the stored request", () => {
+  const raw = { _id: "r", status: "accepted", donorId: { _id: "d1", mobileNumber: "0300" } };
+  privacy.seekerViewOfRequest(raw);
+  assert.equal(raw.donorId.mobileNumber, "0300");
+  const doc = { toObject: () => ({ _id: "r", status: "locked", donorId: { _id: "d1", mobileNumber: "0300" } }) };
+  assert.equal(privacy.seekerViewOfRequest(doc).donorId.mobileNumber, null);
+});
+
+test("nearby-donor cards hide the phone even when the seeker's request is accepted", () => {
+  const { shapeNearbyDonor } = require("../utils/nearbyDonors");
+  const donor = { _id: "d1", userId: "u1", fullName: "D", bloodType: "A+", mobileNumber: "0300", isAvailable: true };
+  for (const status of ["accepted", "locked", "on_hold", "donation_started", "donation_agreed"]) {
+    const card = shapeNearbyDonor(donor, { request: { _id: "r", status }, now: new Date(), distanceKmValue: 1 });
+    assert.equal(card.mobileNumber, null, status);
+  }
+  const revealed = shapeNearbyDonor(donor, {
+    request: { _id: "r", status: "accepted", contactRevealedAt: new Date() },
+    now: new Date(),
+    distanceKmValue: 1,
+  });
+  assert.equal(revealed.mobileNumber, "0300");
+});
+
+test("every seeker-facing path builds the donor phone through the privacy rule", () => {
+  const files = [
+    "controllers/seekerController/seekerSearchDonor.js",
+    "controllers/seekerController/showLandingPageDonors.js",
+    "controllers/seekerController/getDonorDetailsForSeeker.js",
+    "utils/nearbyDonors.js",
+  ];
+  for (const f of files) {
+    const code = fs.readFileSync(abs(f), "utf8");
+    assert.doesNotMatch(code, /\?\s*donor\.mobileNumber/, `${f} must not reveal the phone by status`);
+    const outputs = code.match(/mobileNumber\s*:/g) || [];
+    const guarded = code.match(/mobileNumber\s*:\s*donorPhoneForSeeker\(/g) || [];
+    assert.ok(outputs.length > 0 && outputs.length === guarded.length, `${f}: every mobileNumber output is guarded`);
+  }
+  const myRequests = fs.readFileSync(abs("controllers/seekerController/getMyRequests.js"), "utf8");
+  assert.match(myRequests, /const obj = seekerViewOfRequest\(r\)/);
+  // The request lookups behind the cards must carry contactRevealedAt (or select everything).
+  for (const f of ["controllers/seekerController/nearbyDonors.js", "controllers/seekerController/showLandingPageDonors.js"]) {
+    const code = fs.readFileSync(abs(f), "utf8");
+    for (const sel of code.match(/\.select\("[^"]*donorId[^"]*"\)/g) || [])
+      assert.match(sel, /contactRevealedAt/, `${f}: ${sel}`);
+  }
+});
+
+test("chat and in-app calls do not depend on contact reveal (they keep working)", () => {
+  for (const f of ["controllers/chatController.js", "services/callAuthService.js"]) {
+    const code = fs.readFileSync(abs(f), "utf8");
+    assert.doesNotMatch(code, /contactRevealedAt|requestPrivacy|mobileNumber|seekerPhone/, f);
+  }
+});

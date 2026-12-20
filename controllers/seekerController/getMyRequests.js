@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const { DonationRequest } = require("../../models/formModel");
 const lifecycle = require("../../services/donationLifecycle");
+const { seekerViewOfRequest } = require("../../services/requestPrivacy");
 const { ACTIVE_STATUSES, STATUS } = require("../../services/donationLifecycle/constants");
 const { parseLimit, olderThanFilter } = require("../../utils/chatPagination");
 const {
@@ -22,9 +23,11 @@ const DONOR_POPULATE = {
 };
 
 // Surface the donor's canonical photo (linked User) on the donor object.
+// The donor's phone number stays hidden until Arrangement Confirmed
+// (seekerViewOfRequest, services/requestPrivacy.js).
 const shapeRequest = (r) => {
-  const obj = r.toObject();
-  if (obj.donorId) {
+  const obj = seekerViewOfRequest(r);
+  if (obj.donorId && typeof obj.donorId === "object") {
     obj.donorId.profilePicture =
       obj.donorId.userId?.profilePicture || obj.donorId.profilePicture || "";
   }
