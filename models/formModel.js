@@ -35,6 +35,11 @@ const donorSchema = new mongoose.Schema(
     },
     profilePicture: { type: String, default: "" },
     isAvailable: { type: Boolean, default: true },
+    // The donor's own Availability switch (new Request Lifecycle, blocker TB-4).
+    // null = never set since Phase 1: derived from isAvailable and the rest window
+    // by utils/availabilitySwitch.js, so no donor document has to be migrated.
+    // `isAvailable` stays the field old app builds read.
+    availabilitySwitch: { type: Boolean, default: null },
     isOnline: { type: Boolean, default: false },
     lastSeen: { type: Date, default: Date.now },
     livesSaved: { type: Number, default: 0 },
@@ -241,6 +246,9 @@ const requestSchema = new mongoose.Schema(
         "donor_unable",
         "reported",
         "cancelled_by_seeker",
+        // Every card of the new Request Lifecycle engine (engine "v2") carries this
+        // single value here; its real state lives in `lc`. No legacy query matches it.
+        "lifecycle_v2",
       ],
       default: "pending",
     },
@@ -344,6 +352,68 @@ const requestSchema = new mongoose.Schema(
       enum: [null, "completed", "unconfirmed_timeout"],
       default: null,
     },
+
+    // ---- New Request Lifecycle (engine "v2", Phase 1) ----
+    // Absent on every legacy request. Set to "v2" only by services/requestLifecycle.
+    engine: { type: String, enum: ["v2"], default: undefined },
+    // The card's state in the new engine (FD sections 4-9). Legacy requests have none.
+    lc: {
+      type: new mongoose.Schema(
+        {
+          method: { type: String, enum: ["simple", "appointment", "streak"], required: true },
+          parentRequestId: { type: mongoose.Schema.Types.ObjectId, ref: "BloodRequest", required: true },
+          unitId: { type: mongoose.Schema.Types.ObjectId, ref: "RequestUnit", required: true },
+          // Non-final stage; null once the card has a final status.
+          stage: {
+            type: String,
+            enum: [null, "pending", "accepted", "seeker_selected", "arrangement_confirmed", "donation_started", "needs_attention"],
+            default: "pending",
+          },
+          label: {
+            type: String,
+            enum: [null, "waiting_for_seeker_decision", "committed_elsewhere", "failure_reported", "frozen_campaign"],
+            default: null,
+          },
+          // On Hold is an overlay with separately tracked reasons (D-41).
+          holdReasons: { type: [{ type: String, enum: ["donor_busy", "unit_being_arranged"] }], default: [] },
+          heldAt: { type: Date, default: null },
+          // The single running countdown of the card (D-11 (3)).
+          deadline: {
+            kind: { type: String, default: null },
+            at: { type: Date, default: null },
+            pausedRemainingMs: { type: Number, default: null },
+          },
+          // When the worker must look at this card next (indexed; null when nothing is due).
+          nextDeadlineAt: { type: Date, default: null },
+          validity: {
+            hours: { type: Number, default: null },
+            unlimited: { type: Boolean, default: false },
+          },
+          t1ExpiresAt: { type: Date, default: null },
+          // Active (non-Hold) lifetime used by the 7-day rule (Simple).
+          lifetimeMs: { type: Number, default: 0 },
+          lifetimeSince: { type: Date, default: null },
+          acceptedAt: { type: Date, default: null },
+          selectedAt: { type: Date, default: null },
+          confirmedAt: { type: Date, default: null },
+          donationStartedAt: { type: Date, default: null },
+          needsAttentionAt: { type: Date, default: null },
+          t3Extensions: { type: Number, default: 0 },
+          reminders: { type: Map, of: Date, default: undefined },
+          final: {
+            status: { type: String, default: null },
+            at: { type: Date, default: null },
+            byUserId: { type: mongoose.Schema.Types.ObjectId, default: null },
+            byKind: { type: String, enum: [null, "seeker", "donor", "system", "admin"], default: null },
+            cause: { type: String, default: null },
+          },
+          // Optimistic concurrency: every transition is a compare-and-set on this.
+          version: { type: Number, default: 0 },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
   },
   { timestamps: true },
 );
@@ -404,6 +474,43 @@ requestSchema.index({ createdAt: -1 });
 requestSchema.index({ status: 1, createdAt: -1 });
 requestSchema.index({ status: 1, requestedAt: 1 });
 requestSchema.index({ status: 1, completedAt: -1 });
+
+// ---- New-engine cards are invisible to legacy code (Phase 1, blocker TB-1) ----
+// Every query on DonationRequest that neither names a specific `_id`, nor filters on
+// `status` or `engine`, nor opts in with the query option { includeLifecycleV2: true }
+// gets `status != "lifecycle_v2"` added. Legacy controllers, the legacy worker and
+// the admin pages therefore keep seeing exactly the requests they see today.
+const V2_STATUS = "lifecycle_v2";
+const LEGACY_GUARDED_QUERIES = [
+  "find", "findOne", "countDocuments", "count", "distinct",
+  "updateOne", "updateMany", "findOneAndUpdate", "replaceOne",
+  "deleteOne", "deleteMany", "findOneAndDelete", "findOneAndReplace",
+];
+const needsLegacyGuard = (filter, options) => {
+  if (options && options.includeLifecycleV2) return false;
+  if (!filter || typeof filter !== "object") return true;
+  const named = (k) => k in filter && filter[k] !== undefined;
+  return !named("_id") && !named("status") && !named("engine");
+};
+requestSchema.pre(LEGACY_GUARDED_QUERIES, function legacyGuard() {
+  if (needsLegacyGuard(this.getFilter(), this.getOptions())) {
+    this.where({ status: { $ne: V2_STATUS } });
+  }
+});
+requestSchema.pre("aggregate", function legacyAggregateGuard() {
+  if (this.options && this.options.includeLifecycleV2) return;
+  this.pipeline().unshift({ $match: { status: { $ne: V2_STATUS } } });
+});
+requestSchema.statics.needsLegacyGuard = needsLegacyGuard;
+
+// New-engine indexes (partial: legacy rows are not indexed).
+requestSchema.index(
+  { "lc.nextDeadlineAt": 1 },
+  { partialFilterExpression: { engine: "v2", "lc.nextDeadlineAt": { $type: "date" } } },
+);
+requestSchema.index({ "lc.unitId": 1, createdAt: 1 }, { partialFilterExpression: { engine: "v2" } });
+requestSchema.index({ donorId: 1, "lc.stage": 1 }, { partialFilterExpression: { engine: "v2" } });
+requestSchema.index({ seekerId: 1, donorId: 1, "lc.stage": 1 }, { partialFilterExpression: { engine: "v2" } });
 
 const Donor = mongoose.model("Donor", donorSchema);
 const DonationRequest = mongoose.model("DonationRequest", requestSchema);

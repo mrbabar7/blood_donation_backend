@@ -9,6 +9,12 @@ const notificationSchema = new mongoose.Schema({
   // When it was first marked read (tap, opening the request, or acting on it).
   readAt: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now },
+  // New Request Lifecycle (Phase 1, blocker TB-6). Optional, so every existing
+  // notification stays valid. `eventKey` makes a lifecycle notification exactly-once
+  // per recipient (D-55 C, Q-SYS-2); `category: "lifecycle"` is always recorded In-App.
+  eventKey: { type: String, default: undefined },
+  title: { type: String, default: undefined },
+  category: { type: String, default: undefined },
 });
 
 // Matches notificationController.js's Notification.find({ userId })
@@ -21,5 +27,10 @@ notificationSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 notificationSchema.index({ userId: 1, isRead: 1 });
 // Powers "mark every unread notification for this request as read".
 notificationSchema.index({ userId: 1, "data.requestId": 1, isRead: 1 });
+// Exactly-once lifecycle notifications: one row per (recipient, event key).
+notificationSchema.index(
+  { userId: 1, eventKey: 1 },
+  { unique: true, partialFilterExpression: { eventKey: { $type: "string" } } },
+);
 
 module.exports = mongoose.model("Notification", notificationSchema);

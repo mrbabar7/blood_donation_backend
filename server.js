@@ -27,6 +27,7 @@ const userRouter = require("./routes/userRouter");
 const donorRoutes = require("./routes/donorRoutes");
 const seekerRouter = require("./routes/seekerRouter");
 const historyRouter = require("./routes/historyRouter");
+const requestLifecycleRouter = require("./routes/requestLifecycleRouter");
 const googleSignup = require("./routes/googleSignup");
 const formRoutes = require("./routes/formRouter");
 
@@ -151,6 +152,8 @@ app.use("/user", userRouter);
 app.use("/donors", donorRoutes);
 app.use("/seeker", seekerRouter);
 app.use("/history", historyRouter);
+// New Request Lifecycle (Phase 1). Behind the REQUEST_LIFECYCLE_V2 switch, OFF by default.
+app.use("/v2", requestLifecycleRouter);
 app.use("/notifications", donorRoutes);
 app.use("/forms", formRoutes);
 app.use("/chat", require("./routes/chatRouter"));
