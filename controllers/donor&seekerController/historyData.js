@@ -8,7 +8,8 @@ exports.getActivityHistory = async (req, res) => {
 
     // Newest first, capped: a very active account must not pull its whole lifetime
     // history on every open. 500 is far beyond what the screen ever shows.
-    const seekerRequests = await DonationRequest.find({ seekerId: userId })
+    // Hidden rows ("Hide from My List") stay in the database but not in this list.
+    const seekerRequests = await DonationRequest.find({ seekerId: userId, seekerHiddenAt: null })
       .populate("donorId", "fullName bloodType")
       .sort({ createdAt: -1 })
       .limit(500)
@@ -19,6 +20,7 @@ exports.getActivityHistory = async (req, res) => {
     if (donorProfile) {
       donorRequests = await DonationRequest.find({
         donorId: donorProfile._id,
+        donorDismissedAt: null,
         status: { $in: DONOR_HISTORY_STATUSES },
       })
         .populate("seekerId", "name")

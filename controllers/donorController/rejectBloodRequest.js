@@ -9,14 +9,14 @@ exports.rejectRequest = async (req, res) => {
     if (!require("mongoose").Types.ObjectId.isValid(requestId)) {
       return res.status(400).json({ success: false, message: "Invalid request id" });
     }
-    const expiryDate = new Date();
-    expiryDate.setDate(expiryDate.getDate() + 7); // declined rows are purged after 7 days
-
     // Atomic pending -> rejected (owner only, not after the 12-hour deadline).
+    // Owner decision D-3 (Phase 0): request history is kept. Declined requests
+    // are no longer given a 7-day `expireAt`, so the legacy TTL index does not
+    // purge them. Rows declined before this change keep their old value until
+    // the separately approved legacy migration decides (no data is migrated here).
     const result = await lifecycle.rejectRequest({
       donorUserId: req.user.id || req.user._id,
       requestId,
-      retainUntil: expiryDate,
     });
     if (!result.ok) {
       return res.status(result.status).json({

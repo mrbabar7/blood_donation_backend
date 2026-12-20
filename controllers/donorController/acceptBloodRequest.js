@@ -1,4 +1,6 @@
 const { Donor } = require("../../models/formModel");
+// The donor's copy of the request: seeker contact withheld until Arrangement Confirmed.
+const { donorViewOfRequest } = require("../../services/requestPrivacy");
 const userModel = require("../../models/userMode");
 const { createNotification, markRequestNotificationsRead } = require("../notificationController");
 const lifecycle = require("../../services/donationLifecycle");
@@ -60,7 +62,7 @@ exports.acceptRequest = async (req, res) => {
     res.status(200).json({
       success: true,
       message: "Request accepted and seeker notified via Socket, Push & Email.",
-      request,
+      request: donorViewOfRequest(request),
     });
   } catch (error) {
     console.error("Accept Request Error:", error);

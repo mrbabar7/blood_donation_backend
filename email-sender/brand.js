@@ -35,6 +35,13 @@ const COLORS = {
 // visible in the link itself.
 const APP_URL = process.env.PUBLIC_APP_URL || "https://app.example.com";
 const API_URL = process.env.PUBLIC_API_URL || "https://api.example.com";
+// Request links in e-mails open the app (owner decision D-4): the app's verified
+// link domain (app.json intentFilters) and the /requests/<id> route, which needs a
+// signed-in user and checks access with the server before showing anything. An
+// e-mail link never changes a request's status.
+const REQUEST_LINK_BASE = (process.env.PUBLIC_REQUEST_LINK_BASE || "https://blooddonation.pk").replace(/\/+$/, "");
+const OBJECT_ID = /^[a-f0-9]{24}$/i;
+const requestLink = (requestId) => (OBJECT_ID.test(String(requestId || "")) ? `${REQUEST_LINK_BASE}/requests/${String(requestId).toLowerCase()}` : "");
 const SUPPORT_EMAIL = () => process.env.SUPPORT_EMAIL || process.env.EMAIL_USER || "";
 
 const FONT_LATIN = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -197,6 +204,8 @@ module.exports = {
   APP_TAGLINE,
   COLORS,
   APP_URL,
+  REQUEST_LINK_BASE,
+  requestLink,
   API_URL,
   SUPPORT_EMAIL,
   wrap,

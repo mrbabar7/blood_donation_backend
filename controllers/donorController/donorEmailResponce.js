@@ -1,118 +1,38 @@
-const { sendingEmail } = require("../../email-sender/emailService");
-const {
-  seekerUpdateTemplate,
-} = require("../../email-sender/seekerResponceEmailTemplate");
-const { COLORS, APP_NAME, APP_URL } = require("../../email-sender/brand");
-const { DonationRequest, Donor } = require("../../models/formModel");
-const userModel = require("../../models/userMode");
-const lifecycle = require("../../services/donationLifecycle");
+// GET /donors/respond-email/:requestId/:action
+//
+// Older request e-mails carried "Accept" / "Decline" links to this URL. It used to
+// accept or reject the request right here, with no sign-in (anyone holding the link,
+// or a mail scanner pre-fetching it, could change the request).
+//
+// Owner decision D-4 (20 Dec 2026): an e-mail link never changes a request. This
+// page now only sends the user to the app, where they must be signed in and where
+// the server checks their identity, their access to the request and its current
+// state before any action. It does not read or write the database at all, so it
+// reveals nothing about the request either.
+const { COLORS, APP_NAME, requestLink } = require("../../email-sender/brand");
+
+const esc = (v) =>
+  String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 exports.respondFromEmail = async (req, res) => {
-  try {
-    const { requestId, action } = req.params;
-    const statusUpdate = action === "accept" ? "accepted" : "rejected";
-
-    const request = await DonationRequest.findById(requestId);
-
-    if (!request) {
-      return res.send(
-        "<h1 style='text-align:center; margin-top:50px;'>Error: Request not found.</h1>",
-      );
+  const link = requestLink(req.params.requestId);
+  res.set("Cache-Control", "no-store");
+  res.set("X-Robots-Tag", "noindex");
+  res.status(200).type("html").send(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(APP_NAME)}</title></head>
+<body style="margin:0; font-family:Arial, sans-serif; background:#F5F7F8; color:#10261F;">
+  <div style="max-width:480px; margin:48px auto; padding:32px 24px; background:#fff; border-radius:16px; text-align:center;">
+    <h1 style="font-size:22px; margin:0 0 12px;">Open the app to respond</h1>
+    <p style="font-size:15px; line-height:1.6; margin:0 0 24px;">
+      For your safety, blood requests can only be answered inside the ${esc(APP_NAME)} app, after you sign in.
+      Nothing has been changed by opening this link.
+    </p>
+    ${
+      link
+        ? `<a href="${esc(link)}" style="display:inline-block; background:${esc(COLORS.teal)}; color:#fff; padding:14px 26px; border-radius:12px; font-weight:700; text-decoration:none;">Open the request in the app</a>`
+        : ""
     }
-
-    if (request.status !== "pending") {
-      return res.send(
-        `<h1 style='text-align:center; margin-top:50px;'>Notice: This request has already been ${request.status}.</h1>`,
-      );
-    }
-
-    // Same rules as the in-app accept/reject: not after the 12-hour deadline, not while the
-    // donor is restricted, and atomic so a double click / app+email race has one winner.
-    const now = new Date();
-    if (request.expiresAt && new Date(request.expiresAt) <= now) {
-      await lifecycle.expireDue({ seekerId: request.seekerId, donorId: request.donorId });
-      return res.send(
-        "<h1 style='text-align:center; margin-top:50px;'>Notice: This request has expired.</h1>",
-      );
-    }
-    if (statusUpdate === "accepted") {
-      const restricted = await Donor.findById(request.donorId).select("acceptBlockedUntil").lean();
-      if (restricted && restricted.acceptBlockedUntil && new Date(restricted.acceptBlockedUntil) > now) {
-        return res.send(
-          "<h1 style='text-align:center; margin-top:50px;'>Notice: You can't accept new requests right now.</h1>",
-        );
-      }
-    }
-    const claimed = await lifecycle.claim(
-      { _id: request._id, status: "pending", expiresAt: { $gt: now } },
-      statusUpdate === "accepted" ? { status: "accepted", expireAt: null } : { status: "rejected" },
-    );
-    if (!claimed) {
-      return res.send(
-        "<h1 style='text-align:center; margin-top:50px;'>Notice: This request can no longer be answered.</h1>",
-      );
-    }
-
-    const donor = await Donor.findById(request.donorId).populate("userId");
-    const seeker = await userModel.findById(request.seekerId);
-
-    let emailSubject = "";
-    let emailHtml = "";
-
-    if (statusUpdate === "accepted") {
-      emailSubject = "🩸 Good News: Your Blood Request was Accepted!";
-
-      const donorDetailsHtml = `
-        <div style="background:#f1f5f9; border-radius:16px; padding:20px; text-align:left; margin-top:20px; border-left: 5px solid ${COLORS.success};">
-          <div style="font-weight:bold; margin-bottom:12px; color:#1e293b; font-size:16px;">DONOR CONTACT DETAILS:</div>
-          <div style="margin-bottom:8px; font-size:14px;"><b>👤 Name:</b> ${donor.fullName}</div>
-          <div style="margin-bottom:8px; font-size:14px;"><b>📞 Phone:</b> ${donor.mobileNumber}</div>
-          <div style="margin-bottom:8px; font-size:14px;"><b>📧 Email:</b> ${donor.userId.email}</div>
-        </div>
-      `;
-
-      emailHtml = seekerUpdateTemplate
-        .replace("{badgeColor}", COLORS.success)
-        .replace("{statusText}", "REQUEST ACCEPTED")
-        .replace("{seekerName}", seeker.name)
-        .replace(
-          "{mainMessage}",
-          `Great news! <b>${donor.fullName}</b> has accepted your request via email. Contact them as soon as possible.`,
-        )
-        .replace("{donorDetailsHtml}", donorDetailsHtml);
-    } else {
-      emailSubject = "Update: Your Blood Request Status";
-      emailHtml = seekerUpdateTemplate
-        .replace("{badgeColor}", COLORS.slate)
-        .replace("{statusText}", "REQUEST DECLINED")
-        .replace("{seekerName}", seeker.name)
-        .replace(
-          "{mainMessage}",
-          `We regret to inform you that the donor has declined your request via email. Please check the dashboard for other donors.`,
-        )
-        .replace("{donorDetailsHtml}", "");
-    }
-
-    // Seeker may be a phone-only account (no email) — skip the email send
-    // rather than crash; the in-app notification below still reaches them.
-    if (seeker.email) {
-      await sendingEmail(seeker.email, emailSubject, emailHtml);
-    }
-
-    res.send(`
-      <div style="text-align:center; padding:50px; font-family:Arial;">
-        <h1 style="color:${statusUpdate === "accepted" ? COLORS.success : COLORS.slate};">
-          Response Recorded: ${statusUpdate.toUpperCase()}
-        </h1>
-        <p>Thank you for your response. The seeker has been notified.</p>
-        <p>Redirecting to ${APP_NAME}...</p>
-        <script>
-          setTimeout(() => { window.location.href = "${APP_URL}"; }, 3000);
-        </script>
-      </div>
-    `);
-  } catch (error) {
-    console.error("Email Response Logic Error:", error);
-    res.status(500).send("<h1>Internal Server Error</h1>");
-  }
+  </div>
+</body></html>`);
 };

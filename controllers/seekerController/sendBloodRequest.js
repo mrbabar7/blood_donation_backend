@@ -8,6 +8,7 @@ const { localize } = require("../../utils/localizedMessages");
 const { emitToUser } = require("../../services/socketService");
 const { reconcileDonorAvailability } = require("../../services/donorAvailabilityService");
 const lifecycle = require("../../services/donationLifecycle");
+const { donorViewOfRequest } = require("../../services/requestPrivacy");
 
 require("dotenv").config();
 
@@ -128,7 +129,6 @@ exports.sendBloodRequest = async (req, res) => {
     }
 
     // 4. Create New Donation Request
-    const seekerLocationString = `${activeAddress.addressLine}, ${activeAddress.city}, ${activeAddress.province}`;
 
     // requestedAt / expiresAt come from the SERVER clock only (never the client):
     // expiresAt is exactly requestedAt + 12 h and is enforced by the lifecycle worker.
@@ -176,22 +176,14 @@ exports.sendBloodRequest = async (req, res) => {
     // screens just prepend it to their existing list with no refetch needed.
     const seekerUser = await userModel
       .findById(seekerId)
-      .select("email profilePicture");
+      .select("profilePicture");
 
-    const formattedRequestForSocket = {
-      ...savedRequest.toObject(),
-      seekerId: {
-        _id: seekerId,
-        fullName: activeAddress.fullName,
-        phone: activeAddress.phone,
-        email: seekerUser?.email || "",
-        profilePicture: seekerUser?.profilePicture || "",
-        location: seekerLocationString,
-        city: activeAddress.city,
-        province: activeAddress.province,
-        addressLine: activeAddress.addressLine,
-      },
-    };
+    // The donor's copy: no seeker phone, e-mail or full address before
+    // Arrangement Confirmed (services/requestPrivacy.js).
+    const formattedRequestForSocket = donorViewOfRequest(savedRequest, {
+      _id: seekerId,
+      profilePicture: seekerUser?.profilePicture || "",
+    });
 
     emitToUser(targetUserId, "new_blood_request_received", formattedRequestForSocket);
 

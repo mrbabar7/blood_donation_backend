@@ -1,6 +1,7 @@
 const { Donor, DonationRequest } = require("../../models/formModel");
 const mongoose = require("mongoose");
 const lifecycle = require("../../services/donationLifecycle");
+const { donorViewOfRequest } = require("../../services/requestPrivacy");
 const { parseLimit, olderThanFilter } = require("../../utils/chatPagination");
 const {
   REQUEST_PAGE,
@@ -9,27 +10,9 @@ const {
   fetchRankedPage,
 } = require("../../utils/requestPagination");
 
-// One request as the donor's app renders it: the seeker's details flattened onto `seekerId`.
-const formatRequest = (reqItem) => {
-  const itemObj = reqItem.toObject();
-
-  return {
-    ...itemObj,
-    seekerId: {
-      _id: itemObj.seekerId?._id,
-      fullName: itemObj.seekerName || "Blood Seeker",
-      phone: itemObj.seekerPhone || "",
-      email: itemObj.seekerId?.email || "",
-      profilePicture: itemObj.seekerId?.profilePicture || "",
-      location: itemObj.seekerLocation
-        ? `${itemObj.seekerLocation.addressLine}, ${itemObj.seekerLocation.city}, ${itemObj.seekerLocation.province}`
-        : "Location details unavailable",
-      city: itemObj.seekerLocation?.city || "",
-      province: itemObj.seekerLocation?.province || "",
-      addressLine: itemObj.seekerLocation?.addressLine || "",
-    },
-  };
-};
+// The donor's view of a request: the seeker's phone, e-mail and full address are
+// withheld until Arrangement Confirmed (services/requestPrivacy.js).
+const formatRequest = (reqItem) => donorViewOfRequest(reqItem);
 
 // GET /donors/my-requests?tab=waiting|accepted|history&limit=10[&cursor=...]
 // One server-side page of ONE tab (cards this donor dismissed stay hidden, as before). The first

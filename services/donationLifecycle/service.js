@@ -813,22 +813,14 @@ const getService = () => {
       // re-notified request instantly.
       const { emitToUser } = require("../socketService");
       const userModel = require("../../models/userMode");
-      const seeker = await userModel.findById(request.seekerId).select("email profilePicture").lean();
-      const loc = request.seekerLocation || {};
-      emitToUser(donorUserId, "new_blood_request_received", {
-        ...request,
-        seekerId: {
-          _id: request.seekerId,
-          fullName: request.seekerName,
-          phone: request.seekerPhone,
-          email: (seeker && seeker.email) || "",
-          profilePicture: (seeker && seeker.profilePicture) || "",
-          location: `${loc.addressLine || ""}, ${loc.city || ""}, ${loc.province || ""}`,
-          city: loc.city || "",
-          province: loc.province || "",
-          addressLine: loc.addressLine || "",
-        },
-      });
+      const seeker = await userModel.findById(request.seekerId).select("profilePicture").lean();
+      // No seeker phone, e-mail or full address before Arrangement Confirmed.
+      const { donorViewOfRequest } = require("../requestPrivacy");
+      emitToUser(
+        donorUserId,
+        "new_blood_request_received",
+        donorViewOfRequest(request, { _id: request.seekerId, profilePicture: (seeker && seeker.profilePicture) || "" }),
+      );
     },
   });
   return defaultInstance;

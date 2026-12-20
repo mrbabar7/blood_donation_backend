@@ -19,7 +19,7 @@ const STATUS = Object.freeze({
   AUTO_RELEASED: "auto_released", // donor donated to another seeker; permanent
   DONOR_UNABLE: "donor_unable", // donor: "I can't donate at this time" (NOT an allegation)
   REPORTED: "reported", // seeker allegation (delay); never bulk re-notified
-  CANCELLED_BY_SEEKER: "cancelled_by_seeker", // legacy (removed emergency broadcast)
+  CANCELLED_BY_SEEKER: "cancelled_by_seeker", // the seeker cancelled a Pending request (kept in history)
 });
 
 const RELEASE_REASON = Object.freeze({
@@ -88,7 +88,9 @@ const TERMINAL_STATUSES = Object.freeze([
 // Legal transitions. Every state change in the system must be one of these; the service
 // layer additionally performs each one as a conditional (compare-and-set) update.
 const TRANSITIONS = Object.freeze({
-  [STATUS.PENDING]: [STATUS.ACCEPTED, STATUS.REJECTED, STATUS.EXPIRED],
+  // CANCELLED_BY_SEEKER: the seeker's Cancel Request on a Pending request (FD §9, T-04);
+  // the request is kept, never deleted (owner decision D-3).
+  [STATUS.PENDING]: [STATUS.ACCEPTED, STATUS.REJECTED, STATUS.EXPIRED, STATUS.CANCELLED_BY_SEEKER],
   [STATUS.ACCEPTED]: [STATUS.LOCKED, STATUS.RELEASED],
   [STATUS.LOCKED]: [
     STATUS.DONATION_STARTED,

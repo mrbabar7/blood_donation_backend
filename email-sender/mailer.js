@@ -115,7 +115,7 @@ const emailActivity = async ({ userId, title, message, type = null, category = n
     if (!enabled() || !userId || !message) return false;
     if (category && SKIP_CATEGORIES.has(category)) return false;
     if (seenRecently(`${userId}|${type || title}|${requestId || ""}`)) return false;
-    return await sendToUser(userId, "activity", { type, title, message });
+    return await sendToUser(userId, "activity", { type, title, message, requestId });
   } catch (err) {
     console.error("[mailer] activity email failed:", err && err.message);
     return false;
