@@ -380,9 +380,17 @@ const requestSchema = new mongoose.Schema(
           // The single running countdown of the card (D-11 (3)).
           deadline: {
             kind: { type: String, default: null },
+            startedAt: { type: Date, default: null },
             at: { type: Date, default: null },
             pausedRemainingMs: { type: Number, default: null },
           },
+          // Unlimited Simple Pending cards: the 72h check-in (Q-SIM-7).
+          checkIn: {
+            nextAt: { type: Date, default: null },
+            promptedAt: { type: Date, default: null },
+            prompts: { type: Number, default: 0 },
+          },
+          lastRemindSeekerAt: { type: Date, default: null },
           // When the worker must look at this card next (indexed; null when nothing is due).
           nextDeadlineAt: { type: Date, default: null },
           validity: {

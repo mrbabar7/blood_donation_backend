@@ -1,0 +1,142 @@
+// Timer formulas of the new Request Lifecycle, Simple method (FD 6.1, 6.4, 7).
+// Pure functions of server-recorded times (D-47, D-52, D-53). No I/O.
+// Every result is a Date; `null` means "no expiry" (Unlimited).
+const H = 60 * 60 * 1000;
+const DAY = 24 * H;
+
+const T = Object.freeze({
+  DECISION_WINDOW: 12 * H, // Pending-expiry window and A2 (D-44, D-53)
+  EXTEND: 24 * H, // +24h choice (Q-SIM-3) and Extend Start Time (Q-T3X-1)
+  MIN_RESUME: 12 * H, // reactivation keeps at least 12h (D-11 (1))
+  T2: 12 * H, // arrangement confirmation (D-4)
+  T3_MIN: 24 * H, // T3 is at least Confirm + 24h (D-6)
+  T3_UNLIMITED: 48 * H, // Unlimited: Confirm + 48h (D-20)
+  T3_MAX_EXTENSIONS: 2, // Q-T3X-2
+  D9_REMINDER: 24 * H, // D-9 reminder and Remind Seeker from 24h
+  D9_NEEDS_ATTENTION: 72 * H, // D-9
+  REMIND_SEEKER_GAP: 12 * H, // REM-RS
+  LIFETIME: 7 * DAY, // 7-day non-Hold lifetime (D-53 A2-5, A2-7; Q-SIM-5)
+  CHECKIN_EVERY: 72 * H, // Unlimited check-in (Q-SIM-7)
+  CHECKIN_ANSWER: 24 * H, // second prompt after 24h, Expired after another 24h
+  A2_REMINDER: 6 * H, // D-54
+  T2_REMINDER_BEFORE: 3 * H, // REM-T2
+  T3_REMINDER_BEFORE: 6 * H, // REM-T3
+  REJECTION_BLOCK: 24 * H, // D-21
+  NOT_ELIGIBLE: 90 * DAY, // D-24
+});
+
+const ms = (d) => (d == null ? null : new Date(d).getTime());
+const at = (t) => (t == null ? null : new Date(t));
+const minT = (a, b) => (a == null ? b : b == null ? a : Math.min(a, b));
+
+/** T1: validity expiry, chosen at send. Unlimited -> null. */
+function t1Expiry(sentAt, validity = {}) {
+  if (validity.unlimited) return null;
+  const hours = validity.hours || 24;
+  return at(ms(sentAt) + hours * H);
+}
+
+/**
+ * Post-Accept window (D-47): max(A + 12h, min(A + 24h, T1)).
+ * With no T1 (Unlimited) this is A + 24h (DR-8).
+ */
+function postAcceptEnd(acceptedAt, t1ExpiresAt) {
+  const a = ms(acceptedAt);
+  const t1 = ms(t1ExpiresAt); // null = no expiry
+  return at(Math.max(a + 12 * H, minT(a + 24 * H, t1)));
+}
+
+/**
+ * After Keep This Donor (D-53): min(K + 24h, max(T1, K + 12h)).
+ * With no T1 (Unlimited) the inner max is unbounded, so the window is K + 24h.
+ */
+function afterKeepEnd(keptAt, t1ExpiresAt) {
+  const k = ms(keptAt);
+  const t1 = ms(t1ExpiresAt);
+  const inner = t1 == null ? null : Math.max(t1, k + 12 * H);
+  return at(minT(k + 24 * H, inner));
+}
+
+/**
+ * After Cancel Selection (D-52): a fresh post-Accept window recalculated from the
+ * cancel time, i.e. the D-47 formula with the cancel time in place of Accept.
+ */
+function afterCancelSelectionEnd(cancelledAt, t1ExpiresAt) {
+  return postAcceptEnd(cancelledAt, t1ExpiresAt);
+}
+
+/** T2: 12h from Seeker Selected (D-4). */
+const t2End = (selectedAt) => at(ms(selectedAt) + T.T2);
+
+/**
+ * T3 (D-6, D-20): Simple = end of validity (T1), at least Confirm + 24h.
+ * Unlimited = Confirm + 48h.
+ */
+function t3End(confirmedAt, t1ExpiresAt, unlimited) {
+  const c = ms(confirmedAt);
+  if (unlimited || t1ExpiresAt == null) return at(c + T.T3_UNLIMITED);
+  return at(Math.max(ms(t1ExpiresAt), c + T.T3_MIN));
+}
+
+/** Extend Start Time: the deadline is replaced by the current deadline + 24h (Q-T3X-1). */
+const t3Extended = (currentDeadline) => at(ms(currentDeadline) + T.EXTEND);
+
+/** Reactivation of a held card (D-11 (1)): remaining time, but at least 12h. */
+const resumeEnd = (now, remainingMs) => at(ms(now) + Math.max(remainingMs || 0, T.MIN_RESUME));
+
+/** Non-Hold lifetime so far (7-day rule; holds since creation do not count, Q-SIM-11). */
+function activeLifetimeMs(lc, now) {
+  const base = lc.lifetimeMs || 0;
+  const held = (lc.holdReasons || []).length > 0;
+  if (held || !lc.lifetimeSince) return base;
+  return base + Math.max(0, ms(now) - ms(lc.lifetimeSince));
+}
+const lifetimeExhausted = (lc, now) => activeLifetimeMs(lc, now) >= T.LIFETIME;
+
+/**
+ * Reminder instants for the card's running deadline (FD 6.4). Each entry is sent
+ * once per deadline value: its `key` includes the deadline's time.
+ */
+function remindersFor(lc) {
+  const d = lc.deadline || {};
+  if (!d.kind || !d.at || d.pausedRemainingMs != null) return [];
+  const start = ms(d.startedAt);
+  const end = ms(d.at);
+  const key = (name) => `${name}:${end}`;
+  switch (d.kind) {
+    case "post_accept": // REM-A1: midpoint of the actual window, to the donor
+      return start == null ? [] : [{ key: key("rem_a1"), at: at(start + (end - start) / 2), to: ["donor"] }];
+    case "a2": // D-54: after 6 active hours, to the seeker
+      return start == null ? [] : [{ key: key("rem_a2"), at: at(start + T.A2_REMINDER), to: ["seeker"] }];
+    case "t2": {
+      // REM-T2: 3h before; if the window is 3h or shorter, at its midpoint
+      if (start == null) return [];
+      const len = end - start;
+      const when = len <= T.T2_REMINDER_BEFORE ? start + len / 2 : end - T.T2_REMINDER_BEFORE;
+      return [{ key: key("rem_t2"), at: at(when), to: ["seeker"] }];
+    }
+    case "t3": // REM-T3: 6h before, both parties; re-armed per deadline if more than 6h remain
+      if (start != null && end - start <= T.T3_REMINDER_BEFORE) return [];
+      return [{ key: key("rem_t3"), at: at(end - T.T3_REMINDER_BEFORE), to: ["donor", "seeker"] }];
+    case "d9": // D-9: 24h after Donation Started, to the seeker
+      return start == null ? [] : [{ key: key("rem_d9"), at: at(start + T.D9_REMINDER), to: ["seeker"] }];
+    default:
+      return [];
+  }
+}
+
+module.exports = {
+  T,
+  H,
+  t1Expiry,
+  postAcceptEnd,
+  afterKeepEnd,
+  afterCancelSelectionEnd,
+  t2End,
+  t3End,
+  t3Extended,
+  resumeEnd,
+  activeLifetimeMs,
+  lifetimeExhausted,
+  remindersFor,
+};
