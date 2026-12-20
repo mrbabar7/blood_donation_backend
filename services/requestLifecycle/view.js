@@ -1,0 +1,74 @@
+// What a participant sees of a new-engine card. The app renders exactly this:
+// buttons come from `allowedActions` (D-22), the countdown from `deadline`, the chat
+// line from `chatState`. Contact details follow services/requestPrivacy.js: the
+// seeker's phone and full address, and the donor's phone, only from Arrangement
+// Confirmed (Q-DISC-2, owner decision of 20 Dec 2026).
+const sm = require("./stateMachine");
+const { formatPktClock, pktDateKey } = require("../../utils/pkt");
+
+// Actions the API serves so far. Later Phase 1 steps add to this list; an action
+// not on it is never offered, so the app never shows a button the server refuses.
+const SERVED_ACTIONS = new Set(["accept", "cant_help_now", "cancel_request"]);
+
+const iso = (d) => (d ? new Date(d).toISOString() : null);
+
+function deadlineView(lc, now) {
+  const d = lc.deadline || {};
+  if (!d.at || d.pausedRemainingMs != null || sm.isHeld(lc) || sm.isFinal(lc)) return null;
+  const at = new Date(d.at);
+  return {
+    kind: d.kind,
+    at: iso(at),
+    pktTime: formatPktClock(at),
+    pktDate: pktDateKey(at),
+    remainingMs: Math.max(0, at.getTime() - new Date(now).getTime()),
+  };
+}
+
+function cardView(card, role, now = new Date(), { donor = null } = {}) {
+  const lc = card.lc || {};
+  const revealed = !!card.contactRevealedAt;
+  const loc = card.seekerLocation || {};
+  const seekerSees = role === "seeker";
+  return {
+    id: String(card._id),
+    engine: "v2",
+    role,
+    method: lc.method,
+    requestId: String(lc.parentRequestId),
+    unitId: String(lc.unitId),
+    bloodGroup: card.requestedBloodType,
+    stage: lc.stage || null,
+    label: lc.label || null,
+    holdReasons: lc.holdReasons || [],
+    final: lc.final && lc.final.status ? { status: lc.final.status, at: iso(lc.final.at), by: lc.final.byKind } : null,
+    deadline: deadlineView(lc, now),
+    validity: lc.validity || null,
+    allowedActions: sm.allowedActions(lc, role, now).filter((a) => SERVED_ACTIONS.has(a.action)),
+    chatState: sm.chatState(lc),
+    version: lc.version || 0,
+    createdAt: iso(card.createdAt),
+    acceptedAt: iso(lc.acceptedAt),
+    contactShared: revealed,
+    seeker: {
+      id: String(card.seekerId),
+      name: card.seekerName || "",
+      phone: seekerSees || revealed ? card.seekerPhone || "" : "",
+    },
+    location: {
+      province: loc.province || "",
+      city: loc.city || "",
+      addressLine: seekerSees || revealed ? loc.addressLine || "" : "",
+    },
+    donor: donor
+      ? {
+          id: String(donor._id),
+          name: donor.fullName || "",
+          bloodType: donor.bloodType || "",
+          phone: !seekerSees || revealed ? donor.mobileNumber || "" : "",
+        }
+      : { id: String(card.donorId) },
+  };
+}
+
+module.exports = { cardView, deadlineView, SERVED_ACTIONS };

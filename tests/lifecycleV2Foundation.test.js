@@ -189,12 +189,14 @@ test("new-engine endpoints answer 404 while the switch is off", async () => {
   assert.equal(res.body.code, "LIFECYCLE_V2_OFF");
 });
 
-test("the /v2 router is mounted and only exposes the engine probe so far", () => {
+test("the /v2 router is mounted; only the engine probe is outside the switch", () => {
   const server = fs.readFileSync(path.join(__dirname, "../server.js"), "utf8");
   assert.match(server, /app\.use\("\/v2", requestLifecycleRouter\)/);
   const router = require("../routes/requestLifecycleRouter");
   const routes = router.stack.filter((l) => l.route).map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`);
-  assert.deepEqual(routes, ["get /engine"]);
+  // Step 3 added create, edit, read and respond (tests/lifecycleV2CreateRespond.test.js
+  // checks that each one is behind sign-in and the switch).
+  assert.deepEqual(routes, ["get /engine", "post /requests", "patch /requests/:id", "get /cards/:id", "post /cards/:id/actions/:action"]);
 });
 
 // ---------------------------------------------------------------- idempotency

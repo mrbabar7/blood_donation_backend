@@ -3,7 +3,9 @@
 // enables it). Endpoints are added step by step in Phase 1.
 const express = require("express");
 const { protect } = require("../middlewares/authMiddleware");
-const { isLifecycleV2Enabled } = require("../services/requestLifecycle/flag");
+const { isLifecycleV2Enabled, requireLifecycleV2 } = require("../services/requestLifecycle/flag");
+const { idempotency } = require("../middlewares/idempotency");
+const controller = require("../controllers/requestLifecycleController");
 
 const router = express.Router();
 
@@ -13,5 +15,11 @@ router.get("/engine", protect, async (req, res) => {
   const on = await isLifecycleV2Enabled();
   res.status(200).json({ success: true, engine: on ? "v2" : "legacy" });
 });
+
+// Phase 1, Step 3: create, edit, read and respond.
+router.post("/requests", protect, requireLifecycleV2, idempotency, controller.createRequest);
+router.patch("/requests/:id", protect, requireLifecycleV2, controller.editRequest);
+router.get("/cards/:id", protect, requireLifecycleV2, controller.getCard);
+router.post("/cards/:id/actions/:action", protect, requireLifecycleV2, idempotency, controller.act);
 
 module.exports = router;

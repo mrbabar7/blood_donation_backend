@@ -100,6 +100,12 @@ const donorSchema = new mongoose.Schema(
     // Temporary "cannot accept new requests" restriction, set when a seeker reports an
     // unreasonable delay. Server-managed.
     acceptBlockedUntil: { type: Date, default: null },
+    // New Request Lifecycle Commitment Lock (FD 8, D-22): the engine-"v2" card the
+    // donor is committed to, from Choose the Seeker until the commitment ends. Claimed
+    // with the same conditional update as activeDonationRequestId (null -> id), so a
+    // donor can never hold two Locks. Requestability checks both fields (TB-3).
+    // Server-managed.
+    commitmentCardId: { type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest", default: null },
   },
   { timestamps: true },
 );
@@ -157,6 +163,7 @@ const SERVER_MANAGED_DONOR_FIELDS = [
   "blacklistedAt",
   "activeDonationRequestId",
   "acceptBlockedUntil",
+  "commitmentCardId",
 ];
 const SERVER_MANAGED_DEFAULTS = {
   badge: null,
@@ -165,6 +172,7 @@ const SERVER_MANAGED_DEFAULTS = {
   blacklistedAt: null,
   activeDonationRequestId: null,
   acceptBlockedUntil: null,
+  commitmentCardId: null,
 };
 
 donorSchema.post("init", function (doc) {
@@ -356,6 +364,10 @@ const requestSchema = new mongoose.Schema(
     // ---- New Request Lifecycle (engine "v2", Phase 1) ----
     // Absent on every legacy request. Set to "v2" only by services/requestLifecycle.
     engine: { type: String, enum: ["v2"], default: undefined },
+    // "<seekerUserId>:<donorId>" while a new-engine card is not final; removed when it
+    // ends. A unique index on it makes D-3 (the same donor is never in two active
+    // requests from the same seeker) hold even when two sends race.
+    v2OpenPair: { type: String, default: undefined },
     // The card's state in the new engine (FD sections 4-9). Legacy requests have none.
     lc: {
       type: new mongoose.Schema(
@@ -518,6 +530,7 @@ requestSchema.index(
 );
 requestSchema.index({ "lc.unitId": 1, createdAt: 1 }, { partialFilterExpression: { engine: "v2" } });
 requestSchema.index({ donorId: 1, "lc.stage": 1 }, { partialFilterExpression: { engine: "v2" } });
+requestSchema.index({ v2OpenPair: 1 }, { unique: true, partialFilterExpression: { v2OpenPair: { $type: "string" } } });
 requestSchema.index({ seekerId: 1, donorId: 1, "lc.stage": 1 }, { partialFilterExpression: { engine: "v2" } });
 
 const Donor = mongoose.model("Donor", donorSchema);

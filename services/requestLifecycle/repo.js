@@ -1,0 +1,103 @@
+// MongoDB access for the new Request Lifecycle (engine "v2"). The service only
+// talks to the database through these functions, so its rules are tested with an
+// in-memory repository of the same shape (tests/lifecycleV2*.test.js).
+//
+// Every card write is a compare-and-set on `lc.version` (no multi-document
+// transactions needed). Every query on DonationRequest names `engine: "v2"` or
+// a legacy `status`, so the legacy-guard hook in models/formModel.js is explicit.
+const { DonationRequest, Donor } = require("../../models/formModel");
+const BloodRequest = require("../../models/bloodRequestModel");
+const RequestUnit = require("../../models/requestUnitModel");
+const RequestEvent = require("../../models/requestEventModel");
+const Address = require("../../models/addressModel");
+const { isBlockedBetween } = require("../../utils/blocks");
+const legacy = require("../donationLifecycle");
+const { ENGINE_V2, LEGACY_STATUS_FOR_V2, FINAL } = require("./statuses");
+
+const V2 = { engine: ENGINE_V2 };
+
+function createMongoRepo() {
+  return {
+    // ---- people
+    getDonor: (donorId) => Donor.findById(donorId).lean(),
+    getDonorByUserId: (userId) => Donor.findOne({ userId }).lean(),
+    isBlockedBetween,
+    seekerCompletionBlock: (seekerUserId, now) => legacy.seekerCompletionBlock(seekerUserId, now),
+    getAddress: (addressId, userId) => Address.findOne({ _id: addressId, user: userId }).lean(),
+    getPrimaryAddress: (userId) => Address.findOne({ user: userId, isPrimary: true }).lean(),
+
+    // ---- requestability facts (TB-3)
+    findOpenLegacyRequest: (seekerUserId, donorId) =>
+      DonationRequest.findOne({ seekerId: seekerUserId, donorId, status: { $in: legacy.constants.ACTIVE_STATUSES } })
+        .select("_id status")
+        .lean(),
+    findOpenV2Card: (seekerUserId, donorId) =>
+      DonationRequest.findOne({ ...V2, seekerId: seekerUserId, donorId, "lc.final.status": null }).select("_id").lean(),
+    lastRejectionAt: async (seekerUserId, donorId, since) => {
+      const r = await DonationRequest.findOne({
+        ...V2,
+        seekerId: seekerUserId,
+        donorId,
+        "lc.final.status": FINAL.REJECTED,
+        "lc.final.at": { $gt: since },
+      })
+        .sort({ "lc.final.at": -1 })
+        .select("lc.final.at")
+        .lean();
+      return r ? r.lc.final.at : null;
+    },
+
+    // ---- request, unit, card
+    createRequest: async (doc) => (await BloodRequest.create(doc)).toObject(),
+    getRequest: (id) => BloodRequest.findById(id).lean(),
+    /** Compare-and-set on the request's version. Returns the new document or null. */
+    casRequest: (id, version, set) =>
+      BloodRequest.findOneAndUpdate({ _id: id, version }, { $set: set, $inc: { version: 1 } }, { new: true }).lean(),
+    createUnit: async (doc) => (await RequestUnit.create(doc)).toObject(),
+    getUnit: (id) => RequestUnit.findById(id).lean(),
+    addUnitAttempt: (unitId, cardId) => RequestUnit.updateOne({ _id: unitId }, { $addToSet: { attemptCardIds: cardId } }),
+
+    /** Creates a card. Throws { code: 11000 } if the pair already has an open card. */
+    createCard: async (doc) =>
+      (
+        await DonationRequest.create({
+          ...doc,
+          ...V2,
+          status: LEGACY_STATUS_FOR_V2,
+          v2OpenPair: `${doc.seekerId}:${doc.donorId}`,
+        })
+      ).toObject(),
+    getCard: (id) => DonationRequest.findOne({ _id: id, ...V2 }).lean(),
+    /**
+     * Compare-and-set of a card's state: succeeds only if `lc.version` is still
+     * `version`. Returns the updated card, or null when another change won.
+     */
+    casCard: (id, version, lc, extraSet = {}) => {
+      const update = { $set: { lc, ...extraSet } };
+      // A final card frees the seeker-donor pair (D-3).
+      if (lc.final && lc.final.status) update.$unset = { v2OpenPair: 1 };
+      return DonationRequest.findOneAndUpdate({ _id: id, ...V2, "lc.version": version }, update, { new: true }).lean();
+    },
+    /** Location edits reach every open card of the request (RL-77). */
+    setOpenCardsLocation: (requestId, seekerLocation) =>
+      DonationRequest.updateMany(
+        { ...V2, "lc.parentRequestId": requestId, "lc.final.status": null },
+        { $set: { seekerLocation } },
+      ),
+    listCardsOfRequest: (requestId) =>
+      DonationRequest.find({ ...V2, "lc.parentRequestId": requestId }).sort({ createdAt: 1 }).lean(),
+
+    // ---- history (append-only; eventKey makes a retry write nothing)
+    appendEvent: async (ev) => {
+      try {
+        await RequestEvent.create(ev);
+        return true;
+      } catch (err) {
+        if (err && err.code === 11000) return false;
+        throw err;
+      }
+    },
+  };
+}
+
+module.exports = { createMongoRepo };
