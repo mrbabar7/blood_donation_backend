@@ -10,6 +10,7 @@ const callAuth = require("./callAuthService");
 const apnsVoip = require("./apnsVoipService");
 const presenceFactory = require("./presence");
 const redisConfig = require("../config/redis");
+const socketAuth = require("./socketAuth");
 
 let io;
 const ADMIN_ROOM = "admins";
@@ -114,6 +115,53 @@ const TYPING_MIN_GAP_MS = Number(process.env.TYPING_MIN_GAP_MS) || 800;
 let clusterMode = false;
 const presence = presenceFactory.create({ getIo: () => io, isCluster: () => clusterMode });
 
+// ---- Handshake authentication (security fix P-1) -------------------------------
+// Structured one-line audit log for every accepted / rejected / ended real-time
+// connection. Goes to stdout so the hosting platform's log retention keeps it.
+// Never logs tokens.
+const auditLog = (event, fields) => {
+  try {
+    console.log(JSON.stringify({ evt: event, at: new Date().toISOString(), ...fields }));
+  } catch (_) {}
+};
+
+const authenticateAdminToken = async (token) => {
+  try {
+    const decoded = jwt.verify(String(token || ""), JWT_SECRET);
+    if (!decoded || !decoded.isAdmin || !decoded.adminId) return { ok: false };
+    const Admin = require("../models/adminModel");
+    const admin = await Admin.findById(decoded.adminId).select("name status").lean();
+    if (!admin || admin.status !== "active") return { ok: false };
+    if (decoded.sessionId) {
+      const AdminSession = require("../models/adminSessionModel");
+      const session = await AdminSession.findById(decoded.sessionId).select("revoked").lean();
+      if (session && session.revoked) return { ok: false };
+    }
+    return { ok: true, adminId: String(admin._id), name: admin.name };
+  } catch (_) {
+    return { ok: false };
+  }
+};
+
+const decodeTokenExp = (token) => {
+  try {
+    const d = jwt.decode(String(token || ""));
+    return d && typeof d.exp === "number" ? d.exp : null;
+  } catch (_) {
+    return null;
+  }
+};
+
+const buildAuthMiddleware = () =>
+  socketAuth.createSocketAuthMiddleware({
+    authenticateUser: (token) => require("../utils/sessionService").authenticateAccessToken(token),
+    authenticateAdmin: authenticateAdminToken,
+    decodeExp: decodeTokenExp,
+    log: auditLog,
+  });
+
+const SESSION_ROOM_PREFIX = "session:";
+
 const initSocket = (server) => {
   io = new Server(server, {
     cors: {
@@ -141,12 +189,34 @@ const initSocket = (server) => {
   // Marks unanswered support calls as missed.
   require("./supportCallService").startSweeper(io);
 
+  // Every connection must authenticate during the handshake. There is no
+  // unauthenticated fallback: a socket without a valid credential never
+  // reaches the "connection" handler below.
+  io.use(buildAuthMiddleware());
+
   io.on("connection", (socket) => {
     if (process.env.SOCKET_DEBUG) console.log("⚡ New Client Connected:", socket.id);
 
-    const handleUserConnect = async (userId) => {
+    // Identity comes ONLY from the verified credential (socket.data.userId,
+    // set by the auth middleware). Never from an event argument.
+    const verifiedUserId = socket.data.kind === "user" ? String(socket.data.userId || "") : "";
+
+    // A socket must never outlive its access token. The app reconnects with a
+    // refreshed token; a revoked session then fails the handshake.
+    const expiryTimer = socketAuth.scheduleTokenExpiry(socket, () => {
+      auditLog("socket_token_expired", { socketId: socket.id, userId: verifiedUserId || undefined, adminId: socket.data.verifiedAdminId || undefined });
+      socket.emit("session_expired", { code: "TOKEN_EXPIRED" });
+      socket.disconnect(true);
+    });
+    socket.on("disconnect", (reason) => {
+      if (expiryTimer) clearTimeout(expiryTimer);
+      auditLog("socket_disconnected", { socketId: socket.id, userId: verifiedUserId || undefined, adminId: socket.data.verifiedAdminId || undefined, reason });
+    });
+
+    const handleUserConnect = async () => {
+      const userId = verifiedUserId;
       if (!userId) return;
-      const userRoom = userId.toString();
+      const userRoom = userId;
       socket.join(userRoom);
       // The app emits both `join_room` and `register_user` on every connect.
       // Both land here — once this socket is registered for the user, the
@@ -169,8 +239,24 @@ const initSocket = (server) => {
       replayRingingCall(socket, userRoom);
     };
 
-    socket.on("join_room", handleUserConnect);
-    socket.on("register_user", handleUserConnect);
+    // Older/current app builds still emit `join_room` / `register_user` with a
+    // user id. The argument is ignored: the socket only ever joins the room of
+    // the verified user. A mismatching id is logged as a possible probe.
+    const onRegister = (claimedId) => {
+      if (claimedId != null && verifiedUserId && String(claimedId) !== verifiedUserId) {
+        auditLog("socket_identity_mismatch", { socketId: socket.id, userId: verifiedUserId, claimedId: String(claimedId).slice(0, 64) });
+      }
+      return handleUserConnect();
+    };
+    socket.on("join_room", onRegister);
+    socket.on("register_user", onRegister);
+
+    if (verifiedUserId) {
+      // Session room: logout / revoke / ban disconnects exactly this session's
+      // sockets on every instance (see disconnectSession / disconnectUser).
+      if (socket.data.sessionId) socket.join(SESSION_ROOM_PREFIX + socket.data.sessionId);
+      handleUserConnect().catch((err) => console.error("Error registering socket user:", err.message));
+    }
 
     // In-app support calls (user -> support team), see services/supportCallService.js
     require("./supportCallService").register(io, socket);
@@ -183,8 +269,12 @@ const initSocket = (server) => {
     // consumer socket can ever receive it.
     socket.on("admin_join", async (token) => {
       try {
+        // Only a socket that authenticated as an admin in the handshake may
+        // join staff rooms, and only as that same admin.
+        if (socket.data.kind !== "admin") return;
         const decoded = jwt.verify(String(token || ""), JWT_SECRET);
         if (!decoded || !decoded.isAdmin || !decoded.adminId) return;
+        if (String(decoded.adminId) !== socket.data.verifiedAdminId) return;
         const Admin = require("../models/adminModel");
         const admin = await Admin.findById(decoded.adminId).select("name status role");
         if (!admin || admin.status !== "active") return;
@@ -234,8 +324,21 @@ const initSocket = (server) => {
     // notification for it, while a backgrounded/closed app (whose socket has
     // dropped, same as the isOnline tracking above) or a different screen still
     // does.
-    socket.on("join_chat", (requestId) => {
-      if (requestId) socket.join(`chat_${requestId}`);
+    // Membership is checked server-side: only the request's seeker or donor
+    // (and not across a Block) may join its chat room.
+    socket.on("join_chat", async (requestId) => {
+      try {
+        if (!verifiedUserId || !requestId) return;
+        const rid = String(requestId);
+        const allowed = await callAuth.canJoinChat({ requestId: rid, userId: verifiedUserId });
+        if (!allowed) {
+          auditLog("socket_join_chat_denied", { socketId: socket.id, userId: verifiedUserId, requestId: rid.slice(0, 64) });
+          return;
+        }
+        socket.join(`chat_${rid}`);
+      } catch (err) {
+        console.error("Error authorizing join_chat:", err.message);
+      }
     });
     socket.on("leave_chat", (requestId) => {
       if (requestId) socket.leave(`chat_${requestId}`);
@@ -262,7 +365,7 @@ const initSocket = (server) => {
       lastTypingRelay.set(key, now);
       return true;
     };
-    const relayTyping = (isTyping) => (payload) => {
+    const relayTyping = (isTyping) => async (payload) => {
       try {
         const p = payload || {};
         const toUserId = p.toUserId;
@@ -270,6 +373,10 @@ const initSocket = (server) => {
           return;
         }
         if (!allowTypingRelay(String(toUserId), isTyping)) return;
+        // Only between the two participants of the named request.
+        if (!p.requestId) return;
+        const pair = await callAuth.isCallPair({ requestId: String(p.requestId), userA: socket.userId, userB: String(toUserId) });
+        if (!pair) return;
         io.to(String(toUserId)).emit("user_typing", {
           fromUserId: socket.userId,
           requestId: p.requestId ? String(p.requestId) : undefined,
@@ -345,7 +452,13 @@ const initSocket = (server) => {
       }
     };
 
-    socket.on("call:invite", async ({ toUserId, requestId, fromName }) => {
+    socket.on("call:invite", async ({ toUserId, requestId } = {}) => {
+      // The caller's display name comes from the database, never from the client.
+      let fromName = "";
+      try {
+        const me = socket.userId ? await getUserModel().findById(socket.userId).select("name").lean() : null;
+        fromName = (me && me.name) || "";
+      } catch (_) {}
       let allowed = false;
       if (canRelaySignal(toUserId)) {
         try {
@@ -887,8 +1000,46 @@ const sendVoipPushNotification = async (voipToken, data = {}) => {
   }
 };
 
+// ---- Revocation: end live sockets when a session or account loses access ----
+// Called from utils/sessionService.js (logout, revoke, password change, ban,
+// account deletion). Works across instances through the Redis adapter.
+const disconnectSession = (sessionId, reason = "session_revoked") => {
+  if (!io || !sessionId) return;
+  try {
+    io.to(SESSION_ROOM_PREFIX + String(sessionId)).emit("session_revoked", { reason });
+    io.in(SESSION_ROOM_PREFIX + String(sessionId)).disconnectSockets(true);
+    auditLog("socket_session_disconnected", { sessionId: String(sessionId), reason });
+  } catch (err) {
+    console.error("Error disconnecting session sockets:", err.message);
+  }
+};
+
+const disconnectUser = async (userId, { exceptSessionId = null, reason = "access_revoked" } = {}) => {
+  if (!io || !userId) return;
+  const room = String(userId);
+  try {
+    if (!exceptSessionId) {
+      io.to(room).emit("session_revoked", { reason });
+      io.in(room).disconnectSockets(true);
+    } else {
+      const sockets = await io.in(room).fetchSockets();
+      sockets
+        .filter((s) => String(s.data && s.data.sessionId) !== String(exceptSessionId))
+        .forEach((s) => {
+          s.emit("session_revoked", { reason });
+          s.disconnect(true);
+        });
+    }
+    auditLog("socket_user_disconnected", { userId: room, reason, keptSessionId: exceptSessionId ? String(exceptSessionId) : undefined });
+  } catch (err) {
+    console.error("Error disconnecting user sockets:", err.message);
+  }
+};
+
 module.exports = {
   initSocket,
+  disconnectSession,
+  disconnectUser,
   getIO,
   emitToUser,
   emitToAdmins,

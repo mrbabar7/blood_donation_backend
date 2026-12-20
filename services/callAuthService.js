@@ -7,13 +7,13 @@
 //
 // Pure + injectable (tests use fakes). The default export is wired to the real models.
 const { cached } = require("../utils/ttlCache");
-const { CHAT_STATUSES } = require("./donationLifecycle/constants");
+const { CHAT_WRITABLE_STATUSES, CHAT_READABLE_STATUSES } = require("./donationLifecycle/constants");
 
 const OBJECT_ID = /^[a-f0-9]{24}$/i;
 const PARTICIPANT_TTL_MS = Number(process.env.CALL_AUTH_CACHE_MS) || 30_000;
 const str = (v) => (v == null ? "" : String(v));
 
-function createCallAuth({ DonationRequest, Donor, cache = cached }) {
+function createCallAuth({ DonationRequest, Donor, cache = cached, isBlocked = async () => false }) {
   // Always a fresh read: status + the two participants' user ids.
   async function fetchRequest(requestId) {
     const id = str(requestId);
@@ -54,18 +54,39 @@ function createCallAuth({ DonationRequest, Donor, cache = cached }) {
     const pair =
       (caller === p.seekerId && callee === p.donorUserId) || (caller === p.donorUserId && callee === p.seekerId);
     if (!pair) return { ok: false, reason: "not_participants" };
-    if (!CHAT_STATUSES.includes(p.status)) return { ok: false, reason: "request_not_open" };
+    // Calls follow the chat rules: only while the chat is writable (a final
+    // status makes the conversation read-only, so no new calls either).
+    if (!CHAT_WRITABLE_STATUSES.includes(p.status)) return { ok: false, reason: "request_not_open" };
+    if (await isBlocked(caller, callee)) return { ok: false, reason: "blocked" };
     return { ok: true };
   }
 
-  return { isCallPair, canInvite, participants, fetchRequest };
+  /**
+   * Joining the socket room `chat_<requestId>`: the user must be the request's
+   * seeker or donor, the chat must be readable, and the pair must not be
+   * blocked. Fresh read (joins are rare; status matters).
+   */
+  async function canJoinChat({ requestId, userId }) {
+    const me = str(userId);
+    if (!me) return false;
+    const p = await fetchRequest(requestId);
+    if (!p) return false;
+    const other = me === p.seekerId ? p.donorUserId : me === p.donorUserId ? p.seekerId : "";
+    if (!other) return false;
+    if (!CHAT_READABLE_STATUSES.includes(p.status)) return false;
+    if (await isBlocked(me, other)) return false;
+    return true;
+  }
+
+  return { isCallPair, canInvite, canJoinChat, participants, fetchRequest };
 }
 
 let instance = null;
 const get = () => {
   if (!instance) {
     const { DonationRequest, Donor } = require("../models/formModel");
-    instance = createCallAuth({ DonationRequest, Donor });
+    const { isBlockedBetween } = require("../utils/blocks");
+    instance = createCallAuth({ DonationRequest, Donor, isBlocked: isBlockedBetween });
   }
   return instance;
 };
@@ -74,4 +95,5 @@ module.exports = {
   createCallAuth,
   isCallPair: (args) => get().isCallPair(args),
   canInvite: (args) => get().canInvite(args),
+  canJoinChat: (args) => get().canJoinChat(args),
 };

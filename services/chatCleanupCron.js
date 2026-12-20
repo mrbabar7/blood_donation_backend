@@ -1,5 +1,6 @@
 const cron = require("node-cron");
 const { DonationRequest, Donor } = require("../models/formModel");
+// deleteChatForRequest is now a no-op that never deletes (see chatCleanupService.js).
 const { deleteChatForRequest } = require("./chatCleanupService");
 
 // REQUIREMENT: "if donor gives blood but the seeker doesn't complete the
@@ -86,20 +87,16 @@ const runDeletionPass = async () => {
   return dueForDeletion.length;
 };
 
+// DISABLED (December 2026, data-integrity fix P-2). This job deleted the chat
+// history of requests that were still ACTIVE (status donation_agreed /
+// accepted) three days after the donor marked the donation, and sent a
+// warning that threatened that deletion. Chat history must not be destroyed
+// automatically: any future deletion belongs to a separate retention job
+// driven by an approved legal/data-retention policy. Nothing is scheduled
+// here any more; the passes above are kept only for reference and are not
+// exported.
 const initChatCleanupCron = () => {
-  // Once a day is enough precision for a 3-day window (a request doesn't need to be
-  // cleaned up to the minute, just reliably within roughly a day of
-  // crossing the threshold).
-  cron.schedule("30 0 * * *", async () => {
-    try {
-      console.log("--- Starting Chat Cleanup Cron ---");
-      const warned = await runWarningPass();
-      const deleted = await runDeletionPass();
-      console.log(`--- Chat Cleanup Cron: ${warned} warned, ${deleted} chat(s) deleted ---`);
-    } catch (error) {
-      console.error("Chat Cleanup Cron Error:", error);
-    }
-  });
+  console.log("Chat Cleanup Cron disabled: chat history is no longer deleted automatically.");
 };
 
 module.exports = initChatCleanupCron;
