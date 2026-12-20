@@ -1,5 +1,5 @@
 const mongoose = require("mongoose");
-const { ACCEPTED_FAMILY } = require("../../services/donationLifecycle/constants");
+const { donorPhoneForSeeker } = require("../../services/requestPrivacy");
 const { Donor, DonationRequest } = require("../../models/formModel");
 const DonationLog = require("../../models/donationLogModel");
 const AvailabilitySubscription = require("../../models/availabilitySubscriptionModel");
@@ -126,10 +126,8 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
       memberSince: donor.createdAt || null,
       requestStatus: activeRequest ? activeRequest.status : null,
       requestId: activeRequest ? String(activeRequest._id) : null,
-      mobileNumber:
-        activeRequest && ACCEPTED_FAMILY.includes(activeRequest.status)
-          ? donor.mobileNumber
-          : null,
+      // Hidden until Arrangement Confirmed (both directions).
+      mobileNumber: donorPhoneForSeeker(activeRequest, donor),
 
       availability,
       distanceKm,

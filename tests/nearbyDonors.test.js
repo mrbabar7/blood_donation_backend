@@ -169,8 +169,12 @@ test("shaping: allow-listed fields only, privacy band, resting window, phone gat
   assert.equal(out.distanceBand, "2–5 km");
   assert.equal(out.mobileNumber, null);
   for (const leaked of ["location", "geo", "email", "showExactDistance"]) assert.equal(leaked in out, false);
+  // Owner rule (Phase 0 review): the donor's phone is hidden from the seeker until
+  // Arrangement Confirmed (contactRevealedAt), not from Accepted.
   const accepted = shapeNearbyDonor(donor, { request: { _id: "r1", status: "accepted" }, now: new Date(), distanceKmValue: null });
-  assert.equal(accepted.mobileNumber, "0300");
+  assert.equal(accepted.mobileNumber, null);
+  const confirmed = shapeNearbyDonor(donor, { request: { _id: "r1", status: "accepted", contactRevealedAt: new Date() }, now: new Date(), distanceKmValue: null });
+  assert.equal(confirmed.mobileNumber, "0300");
   assert.equal(accepted.requestId, "r1");
 });
 

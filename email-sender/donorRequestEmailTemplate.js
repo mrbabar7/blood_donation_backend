@@ -6,8 +6,9 @@ const { COLORS, APP_NAME, wrap } = require("./brand");
 // and the in-app Accept/Decline buttons in the mobile app). Fixed and re-branded
 // anyway since it's clearly meant to be wired up eventually (a direct "email a
 // donor about a specific request with Accept/Decline links" flow) — if you want
-// this live, it needs a controller that generates {acceptLink}/{rejectLink}
-// pointing at GET /donors/respond-email/:requestId/:action and calls sendingEmail.
+// this live, fill {openLink} with requestLink(requestId) from ./brand. Owner decision
+// D-4: e-mails never carry Accept / Decline actions; the button opens the app, where
+// the donor signs in and the server checks access and the request's state.
 const requestTemplate = wrap({
   title: `Urgent Blood Request – ${APP_NAME}`,
   icon: "🩸",
@@ -32,10 +33,9 @@ const requestTemplate = wrap({
       </div>
     </div>
 
-    <a href="{acceptLink}" style="display:inline-block; background:${COLORS.teal}; color:#ffffff; padding:15px 28px; border-radius:12px; font-weight:700; font-size:14px; margin:0 6px 10px;">Accept & Help</a>
-    <a href="{rejectLink}" style="display:inline-block; background:${COLORS.card}; color:${COLORS.slate}; padding:15px 28px; border-radius:12px; font-weight:700; font-size:14px; border:1px solid ${COLORS.border}; margin:0 6px 10px;">Decline</a>
+    <a href="{openLink}" style="display:inline-block; background:${COLORS.teal}; color:#ffffff; padding:15px 28px; border-radius:12px; font-weight:700; font-size:14px; margin:0 6px 10px;">Open the request in the app</a>
 
-    <p style="font-size:12px; color:${COLORS.slateLight}; margin-top:12px;">Clicking accept will share your contact info with the seeker.</p>
+    <p style="font-size:12px; color:${COLORS.slateLight}; margin-top:12px;">Sign in to the app to accept or decline. Nothing changes until you respond in the app.</p>
   `,
   footerExtra: "Helping each other, one drop at a time.",
 });

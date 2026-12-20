@@ -1,4 +1,6 @@
 const { createNotification, markRequestNotificationsRead } = require("../notificationController");
+// The donor's copy of the request: seeker contact withheld until Arrangement Confirmed.
+const { donorViewOfRequest } = require("../../services/requestPrivacy");
 const { emitToUser } = require("../../services/socketService");
 const lifecycle = require("../../services/donationLifecycle");
 const { emitStatus } = require("../../services/donationLifecycle/notify");
@@ -32,7 +34,7 @@ exports.markDonated = async (req, res) => {
     const request = result.request;
     if (result.alreadyMarked) {
       // Idempotent double-tap: no second notification, the reminder clock is untouched.
-      return res.status(200).json({ success: true, request, alreadyMarked: true });
+      return res.status(200).json({ success: true, request: donorViewOfRequest(request), alreadyMarked: true });
     }
 
     const donorName = (result.donor && result.donor.fullName) || "The donor";
@@ -57,7 +59,7 @@ exports.markDonated = async (req, res) => {
     });
     emitStatus({ request, previousStatus: request.status, seekerUserId: request.seekerId, donorUserId: userId });
 
-    res.status(200).json({ success: true, request });
+    res.status(200).json({ success: true, request: donorViewOfRequest(request) });
   } catch (error) {
     console.error("Mark Donated Error:", error);
     res.status(500).json({ success: false, message: error.message });

@@ -21,6 +21,16 @@ const platformSettingsSchema = new mongoose.Schema(
     minAppVersion: { type: String, default: "" },
     latestAppVersion: { type: String, default: "" },
     forceUpdate: { type: Boolean, default: false },
+    // Oldest app version allowed to perform blood-request ACTIONS (send, accept,
+    // cancel, complete, hide…). Empty = no restriction. Older or unidentified builds
+    // can still read their requests but get "update required" for actions
+    // (owner decision D-5; middlewares/requestActionVersionGate.js). Dotted numbers only.
+    minRequestActionVersion: {
+      type: String,
+      default: "",
+      trim: true,
+      match: [/^$|^\d{1,4}(\.\d{1,4}){0,3}$/, "Use a version like 1.2.0, or leave empty."],
+    },
     appStoreUrl: { type: String, default: "" },
     playStoreUrl: { type: String, default: "" },
     // Contact details shown in the app's Help Center.

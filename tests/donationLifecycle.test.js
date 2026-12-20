@@ -257,6 +257,23 @@ test("only the addressed donor can accept / reject", async () => {
   assert.equal(h.DonationRequest.get(r._id).status, STATUS.PENDING);
 });
 
+test("a newly declined request gets no automatic deletion date (history is kept)", async () => {
+  const h = harness();
+  h.donor("d1");
+  const r = h.request("s1", "d1");
+  // Even a caller that still passes the old 7-day retention cannot schedule deletion.
+  const res = await h.svc.rejectRequest({ donorUserId: "u-d1", requestId: r._id, retainUntil: new Date(new Date(h.state.now).getTime() + 7 * 24 * H) });
+  assert.ok(res.ok);
+  const stored = h.DonationRequest.get(r._id);
+  assert.equal(stored.status, STATUS.REJECTED);
+  assert.equal(stored.expireAt ?? null, null);
+  // The startup backfill and a worker tick leave it in place.
+  await h.svc.backfill();
+  await h.svc.expireDue();
+  assert.ok(h.DonationRequest.get(r._id), "still stored");
+  assert.equal(h.DonationRequest.get(r._id).status, STATUS.REJECTED);
+});
+
 // ============================================================ lock / release ======
 const accepted = (h, seeker, donorId, extra = {}) => h.request(seeker, donorId, { status: STATUS.ACCEPTED, ...extra });
 
@@ -815,12 +832,13 @@ test("completion rejects non-owners and wrong states", async () => {
   assert.equal((await h.svc.claimCompletion({ seekerId: "sA", requestId: P._id, rating: 5 })).code, "INVALID_STATE");
 });
 
-test("backfill clears legacy TTL on live requests (they must never be purged mid-lifecycle)", async () => {
+test("backfill clears the legacy TTL on every request, declined ones included (history is kept)", async () => {
   const h = harness();
   h.donor("d1");
   const A = h.request("sA", "d1", { status: STATUS.ACCEPTED, expireAt: new Date(T0.getTime() + 7 * 24 * H) });
   const R = h.request("sA", "d2", { status: STATUS.REJECTED, expireAt: new Date(T0.getTime() + 7 * 24 * H) });
   await h.svc.backfill();
   assert.equal(h.DonationRequest.get(A._id).expireAt, null);
-  assert.ok(h.DonationRequest.get(R._id).expireAt, "rejected rows keep their 7-day retention");
+  assert.equal(h.DonationRequest.get(R._id).expireAt, null, "declined requests are no longer purged");
+  assert.equal(h.DonationRequest.get(R._id).status, STATUS.REJECTED, "only the TTL date changes");
 });

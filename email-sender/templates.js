@@ -8,6 +8,7 @@
 const {
   APP_NAME,
   APP_URL,
+  requestLink,
   COLORS,
   wrap,
   esc,
@@ -437,7 +438,14 @@ const bodyForLang = (message, lang) => {
   return String(message || "");
 };
 
-const activity = ({ name, type, title, message, details }, lang) => {
+// Donation-request activity whose button opens that request in the app (sign-in
+// required there; the app checks access with the server). Reservation and other
+// activity keep the generic "open the app" link.
+const NOT_A_DONATION_REQUEST = new Set(["reservation_update", "chat_history_deleted"]);
+const activityLink = (type, requestId) =>
+  (type && TYPE_MAP[type] && !NOT_A_DONATION_REQUEST.has(type) && requestLink(requestId)) || APP_URL;
+
+const activity = ({ name, type, title, message, details, requestId }, lang) => {
   const look = (type && TYPE_MAP[type]) || { kind: "info", badge: "update" };
   const color = KIND[look.kind] || COLORS.indigo;
   const i = lang === "ur" ? 1 : 0;
@@ -454,7 +462,7 @@ const activity = ({ name, type, title, message, details }, lang) => {
       para(hello(lang, name), lang, `font-weight:700; color:${COLORS.ink};`),
       `<div dir="auto" style="margin:6px 0 20px; padding:16px 18px; background:${COLORS.bg}; border:1px solid ${COLORS.border}; border-${lang === "ur" ? "right" : "left"}:4px solid ${color}; border-radius:10px; font-size:15px; line-height:1.7; color:${COLORS.ink}; text-align:${alignOf(lang)};">${esc(text)}</div>`,
       details ? infoCard(details, lang, color) : "",
-      button(APP_URL, look.cta ? look.cta[i] : openApp(lang), { lang, color: look.kind === "urgent" ? COLORS.coral : COLORS.teal }),
+      button(activityLink(type, requestId), look.cta ? look.cta[i] : openApp(lang), { lang, color: look.kind === "urgent" ? COLORS.coral : COLORS.teal }),
       look.kind === "urgent"
         ? notice(pick(lang, "Every minute counts. Open the app to respond — your quick action can save a life.", "ہر منٹ قیمتی ہے۔ جواب دینے کے لیے ایپ کھولیں — آپ کا فوری ردِعمل زندگی بچا سکتا ہے۔"), "danger", lang)
         : "",

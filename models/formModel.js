@@ -285,6 +285,17 @@ const requestSchema = new mongoose.Schema(
     // The donor dismissed this (expired) card from their own list. Per-request == per-donor
     // (a DonationRequest belongs to one donor), so the seeker's data is never affected.
     donorDismissedAt: { type: Date, default: null },
+    // "Hide from My List" (owner decision D-3, 20 Dec 2026). Request history is never
+    // deleted by users: hiding only removes the card from that user's own list.
+    // donorDismissedAt is the donor's copy of the same flag; seekerHiddenAt is the
+    // seeker's. Neither affects the other participant, Admin views or the audit trail
+    // (models/requestEventModel.js).
+    seekerHiddenAt: { type: Date, default: null },
+    // Contact details (seeker phone and full address) are shared with the donor only
+    // from Arrangement Confirmed (Request Lifecycle FD §15, Q-DISC-2). The redesigned
+    // engine stamps this when the arrangement is confirmed; no legacy status sets it.
+    // See services/requestPrivacy.js.
+    contactRevealedAt: { type: Date, default: null },
 
     // ---- Failure paths ----
     // Set for BOTH failure paths (donor_unable / reported); drives bulk re-notification.
@@ -373,6 +384,8 @@ requestSchema.index({ nextReminderAt: 1 }, { partialFilterExpression: { status: 
 // Bulk re-notify eligibility / one-active-donation lookups per donor.
 requestSchema.index({ seekerId: 1, status: 1, releasedAt: -1 });
 requestSchema.index({ donorId: 1, status: 1, onHoldByRequestId: 1 });
+// Seeker list queries skip rows the seeker hid from their own list.
+requestSchema.index({ seekerId: 1, seekerHiddenAt: 1, createdAt: -1 });
 // Donor / seeker history + request lists sort newest-first per user; without these
 // MongoDB had to sort every one of a user's requests in memory on each load.
 requestSchema.index({ donorId: 1, createdAt: -1 });

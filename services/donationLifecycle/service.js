@@ -218,11 +218,13 @@ function createLifecycleService(deps) {
   }
 
   /** Donor declines (only while pending and not expired). */
-  async function rejectRequest({ donorUserId, requestId, retainUntil }) {
+  // Declined requests are kept in history (owner decision D-3, Phase 0 review):
+  // they never get a TTL deletion date, whatever the caller passes.
+  async function rejectRequest({ donorUserId, requestId }) {
     const donor = await donorByUser(donorUserId);
     if (!donor) return fail(404, "DONOR_NOT_FOUND");
     const now = clock();
-    const set = { status: STATUS.REJECTED, expireAt: retainUntil || null };
+    const set = { status: STATUS.REJECTED, expireAt: null };
     const prev = await claim(
       { _id: requestId, donorId: donor._id, status: STATUS.PENDING, expiresAt: { $gt: now } },
       set,
@@ -758,9 +760,13 @@ function createLifecycleService(deps) {
         ],
       );
     }
-    // Live requests must never be removed by the legacy 7-day TTL index.
+    // Request history is never deleted automatically (owner decision D-3 and the
+    // Phase 0 review of 20 Dec 2026): clear the legacy 7-day TTL date from EVERY
+    // request that still has one, including declined requests that have not been
+    // purged yet. Only `expireAt` changes; status, timestamps and ownership stay as
+    // they are. Idempotent: rows already at null are not touched.
     await DonationRequest.updateMany(
-      { status: { $in: [...C.ACTIVE_STATUSES, STATUS.COMPLETED] }, expireAt: { $ne: null } },
+      { expireAt: { $ne: null } },
       { $set: { expireAt: null } },
     );
   }
@@ -813,22 +819,14 @@ const getService = () => {
       // re-notified request instantly.
       const { emitToUser } = require("../socketService");
       const userModel = require("../../models/userMode");
-      const seeker = await userModel.findById(request.seekerId).select("email profilePicture").lean();
-      const loc = request.seekerLocation || {};
-      emitToUser(donorUserId, "new_blood_request_received", {
-        ...request,
-        seekerId: {
-          _id: request.seekerId,
-          fullName: request.seekerName,
-          phone: request.seekerPhone,
-          email: (seeker && seeker.email) || "",
-          profilePicture: (seeker && seeker.profilePicture) || "",
-          location: `${loc.addressLine || ""}, ${loc.city || ""}, ${loc.province || ""}`,
-          city: loc.city || "",
-          province: loc.province || "",
-          addressLine: loc.addressLine || "",
-        },
-      });
+      const seeker = await userModel.findById(request.seekerId).select("profilePicture").lean();
+      // No seeker phone, e-mail or full address before Arrangement Confirmed.
+      const { donorViewOfRequest } = require("../requestPrivacy");
+      emitToUser(
+        donorUserId,
+        "new_blood_request_received",
+        donorViewOfRequest(request, { _id: request.seekerId, profilePicture: (seeker && seeker.profilePicture) || "" }),
+      );
     },
   });
   return defaultInstance;

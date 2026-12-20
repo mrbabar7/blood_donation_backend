@@ -16,13 +16,9 @@ exports.listRequests = async (req, res) => {
       filter.status = "completed";
       filter.completedAt = { $gte: startOfDay };
     }
-    // Note: "expired" requests are auto-deleted by MongoDB's TTL index on expireAt
-    // (see models/formModel.js) once past due — so this filter only ever catches
-    // ones in the brief window before the TTL sweep runs, not a full history. If
-    // you want a real historical "Expired" archive, that needs an expiry hook that
-    // copies the doc somewhere before Mongo deletes it — flagging honestly rather
-    // than pretending this tab shows more than it can.
-    if (status === "expired") filter.expireAt = { $lt: new Date() };
+    // Expired = requests whose status is "expired" (no answer in time). They are
+    // kept in history (Phase 0, owner decision D-3), so this lists all of them.
+    if (status === "expired") filter.status = "expired";
 
     const [requests, total] = await Promise.all([
       DonationRequest.find(filter)

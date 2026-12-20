@@ -1,6 +1,8 @@
 const express = require("express");
 const router = express.Router();
 const { protect, optionalProtect } = require("../middlewares/authMiddleware");
+// Unsupported app builds may read but not act on requests (owner decision D-5).
+const { requireSupportedAppVersion } = require("../middlewares/requestActionVersionGate");
 const lifecycleController = require("../controllers/lifecycleController");
 const { verifyDonorCard } = require("../controllers/donorController/verifyDonorCard");
 
@@ -56,13 +58,13 @@ router.get("/status", protect, checkDonorProfileRegister);
 router.post("/register", protect, registerAsDonor);
 router.put("/update-profile", protect, updateDonorProfile);
 router.get("/my-requests", protect, urgentBloodRequest);
-router.put("/accept/:requestId", protect, acceptRequest);
+router.put("/accept/:requestId", protect, requireSupportedAppVersion, acceptRequest);
 // Donor confirms they physically gave the blood — starts the seeker's 3-day
 // confirmation window (see markDonated.js / services/chatCleanupCron.js).
-router.put("/mark-donated/:requestId", protect, markDonated);
-router.put("/reject/:requestId", protect, rejectRequest);
-router.put("/start-donation/:requestId", protect, lifecycleController.startDonation);
-router.put("/cannot-donate/:requestId", protect, lifecycleController.cannotDonate);
+router.put("/mark-donated/:requestId", protect, requireSupportedAppVersion, markDonated);
+router.put("/reject/:requestId", protect, requireSupportedAppVersion, rejectRequest);
+router.put("/start-donation/:requestId", protect, requireSupportedAppVersion, lifecycleController.startDonation);
+router.put("/cannot-donate/:requestId", protect, requireSupportedAppVersion, lifecycleController.cannotDonate);
 router.get("/respond-email/:requestId/:action", respondFromEmail);
 router.get("/notifications/get-all", protect, getNotifications);
 router.delete("/notifications/:id/delete", protect, deleteNotification);
@@ -76,8 +78,8 @@ router.post("/notifications/by-request/:requestId/read", protect, markReadByRequ
 router.get("/requests/:requestId/context", protect, getRequestContext);
 // "Send Reminder to Seeker" (server-enforced 10 min cooldown) and per-donor dismissal of an
 // expired card. Both authorise the signed-in donor against the request inside the service.
-router.post("/requests/:requestId/nudge-seeker", protect, lifecycleController.nudgeSeeker);
-router.post("/requests/:requestId/dismiss", protect, lifecycleController.dismissExpired);
+router.post("/requests/:requestId/nudge-seeker", protect, requireSupportedAppVersion, lifecycleController.nudgeSeeker);
+router.post("/requests/:requestId/dismiss", protect, requireSupportedAppVersion, lifecycleController.dismissExpired);
 
 router.get("/verify/:donorId", verifyDonorCard);
 

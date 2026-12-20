@@ -1,5 +1,5 @@
 const mongoose = require("mongoose");
-const { ACCEPTED_FAMILY } = require("../../services/donationLifecycle/constants");
+const { donorPhoneForSeeker } = require("../../services/requestPrivacy");
 const { Donor, DonationRequest } = require("../../models/formModel");
 const { voluntaryFirstStages, donorTypeFields } = require("../../utils/nearbyDonors");
 const { blockedEitherWay } = require("../../utils/blocks");
@@ -191,7 +191,7 @@ exports.searchDonors = async (req, res) => {
         daysRemaining,
         requestStatus: request ? request.status : null,
         requestId: request ? request._id : null,
-        mobileNumber: request && ACCEPTED_FAMILY.includes(request.status) ? donor.mobileNumber : null,
+        mobileNumber: donorPhoneForSeeker(request, donor),
         distanceKm: distanceKmValue,
       };
     };
@@ -411,8 +411,7 @@ exports.searchDonors = async (req, res) => {
         daysRemaining,
         requestStatus: request ? request.status : null,
         requestId: request ? request._id : null,
-        mobileNumber:
-          request && ACCEPTED_FAMILY.includes(request.status) ? donor.mobileNumber : null,
+        mobileNumber: donorPhoneForSeeker(request, donor),
       };
     });
     await attachSubscriptionState(currentUserId, donorsWithStatus);

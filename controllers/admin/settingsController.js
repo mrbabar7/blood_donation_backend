@@ -29,6 +29,7 @@ exports.updateSettings = async (req, res) => {
     try { require("../../utils/adminAuthCache").bustSettings(); } catch (_) {}
     try { require("../ourHeroesController").clearHeroesEnabledCache(); } catch (_) {}
     try { require("../reviewController").clearReviewSettingsCache(); } catch (_) {}
+    try { require("../../middlewares/requestActionVersionGate").clearCache(); } catch (_) {}
     await writeAuditLog({ actorId: req.admin._id, actorName: req.admin.name, action: `Updated platform settings (${Object.keys(patch).join(", ") || "no changes"})`, category: "platform" });
     res.status(200).json({ success: true, settings });
   } catch (error) {

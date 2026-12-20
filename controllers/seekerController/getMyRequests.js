@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const { DonationRequest } = require("../../models/formModel");
 const lifecycle = require("../../services/donationLifecycle");
+const { seekerViewOfRequest } = require("../../services/requestPrivacy");
 const { ACTIVE_STATUSES, STATUS } = require("../../services/donationLifecycle/constants");
 const { parseLimit, olderThanFilter } = require("../../utils/chatPagination");
 const {
@@ -22,9 +23,11 @@ const DONOR_POPULATE = {
 };
 
 // Surface the donor's canonical photo (linked User) on the donor object.
+// The donor's phone number stays hidden until Arrangement Confirmed
+// (seekerViewOfRequest, services/requestPrivacy.js).
 const shapeRequest = (r) => {
-  const obj = r.toObject();
-  if (obj.donorId) {
+  const obj = seekerViewOfRequest(r);
+  if (obj.donorId && typeof obj.donorId === "object") {
     obj.donorId.profilePicture =
       obj.donorId.userId?.profilePicture || obj.donorId.profilePicture || "";
   }
@@ -57,7 +60,7 @@ const getMyRequestsPage = async (req, res, seekerId, limit) => {
     cursor,
     limit,
     findRows: ({ rankFilter, before, limit: n }) => {
-      const filter = { seekerId, ...rankFilter };
+      const filter = { seekerId, seekerHiddenAt: null, ...rankFilter };
       if (before) {
         filter.$and = [olderThanFilter(before, (id) => new mongoose.Types.ObjectId(id))];
       }
@@ -79,8 +82,8 @@ const getMyRequestsPage = async (req, res, seekerId, limit) => {
     const [renotify, blockedBy, active, history, openDonors] = await Promise.all([
       lifecycle.renotifyInfo({ seekerId }),
       lifecycle.seekerCompletionBlock(seekerId),
-      DonationRequest.countDocuments({ seekerId, ...SEEKER_TABS.active.count }),
-      DonationRequest.countDocuments({ seekerId, ...SEEKER_TABS.history.count }),
+      DonationRequest.countDocuments({ seekerId, seekerHiddenAt: null, ...SEEKER_TABS.active.count }),
+      DonationRequest.countDocuments({ seekerId, seekerHiddenAt: null, ...SEEKER_TABS.history.count }),
       DonationRequest.distinct("donorId", { seekerId, status: { $in: [...ACTIVE_STATUSES] } }),
     ]);
     body.counts = { active, history };
@@ -123,7 +126,9 @@ exports.getMyRequests = async (req, res) => {
     // does the same for everyone; this just guarantees a fresh answer if it lags).
     await lifecycle.expireDue({ seekerId });
 
-    const requests = await DonationRequest.find({ seekerId })
+    // Requests the seeker hid from their own list ("Hide from My List") are left out;
+    // they are only ever finished requests, so no active state is affected.
+    const requests = await DonationRequest.find({ seekerId, seekerHiddenAt: null })
       .populate(DONOR_POPULATE)
       .sort({ createdAt: -1 });
 
