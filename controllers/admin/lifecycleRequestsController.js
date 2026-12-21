@@ -84,6 +84,11 @@ exports.getV2RequestDetail = async (req, res) => {
             timeline: timeline(campaignEvents),
           }
         : null,
+      // Appointment (FD 10): the date and its fixed PKT times
+      appointment:
+        parent && parent.appointment
+          ? { date: parent.appointment.date, cutoff: parent.appointment.cutoff, chooseOpensAt: parent.appointment.chooseOpensAt, dateEnd: parent.appointment.dateEnd, multiUnit: (parent.unitsTotal || 1) > 1 }
+          : null,
       units: units.map((u) => ({ id: String(u._id), index: u.index, state: u.state, committedCardId: u.committedCardId ? String(u.committedCardId) : null, attempts: (u.attemptCardIds || []).length, filledAt: u.filledAt || null, removedAt: u.removedAt || null, offerUntil: u.offerUntil || null })),
       cards: siblings.map((c) => ({ ...adminRow(c, donors.get(String(c.donorId))), timeline: timeline(byCard.get(String(c._id)) || []) })),
       timeline: timeline(byCard.get(String(card._id)) || []),

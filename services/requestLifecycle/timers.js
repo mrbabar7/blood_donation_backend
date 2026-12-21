@@ -32,6 +32,10 @@ const T = Object.freeze({
   REPLACEMENT_OFFER: 12 * H, // guided replacement offer (C2 p.39, Q-STK-16 a)
   ADJUST_MIN_BEFORE_CD: 12 * H, // adding Units needs 12h before the CD (Q-STK-14)
   CAMPAIGN_DEFAULT: 24 * H, // no Date chosen: CD = creation + 24h (C2 p.20)
+  // Appointment (FD 10)
+  T4: 24 * H, // Pending deadline, never past the cutoff (D-17, D-40)
+  APPT_MIN_BEFORE_CUTOFF: 6 * H, // create, add or find a donor, and +24h need more than 6h (D-17, Q-APT-3)
+  CHOOSE_OPENS_BEFORE: 48 * H, // Choose opens 48h before the date (D-14)
 });
 
 const ms = (d) => (d == null ? null : new Date(d).getTime());
@@ -200,8 +204,38 @@ const streakResumeEnd = (now, remainingMs, cd) => at(minT(ms(now) + Math.max(rem
 /** Early extension (Q-STK-8): new CD = the later of (CD, tap) + days, at 24:00 PKT granularity kept as is. */
 const extendedDeadline = (cd, tapAt, days) => at(Math.max(ms(cd) || 0, ms(tapAt)) + days * DAY);
 
+// ------------------------------------------------------------------ Appointment (FD 10)
+/**
+ * The fixed times of an appointment date (PKT, Q-APT-4): the cutoff is 00:00 PKT at
+ * the start of the date, Choose opens 48h before it, and the date ends 24h after it.
+ * Null when the key is not a YYYY-MM-DD date.
+ */
+function appointmentTimes(dateKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ""))) return null;
+  const startUtc = Date.parse(`${dateKey}T00:00:00Z`);
+  if (Number.isNaN(startUtc)) return null;
+  const cutoff = startUtc - PKT_OFFSET;
+  return { date: String(dateKey), cutoff: at(cutoff), chooseOpensAt: at(cutoff - T.CHOOSE_OPENS_BEFORE), dateEnd: at(cutoff + DAY) };
+}
+/** More than 6h to the cutoff: create, Add / Find Another Donor and +24h are allowed (D-17, Q-APT-3). */
+const apptOpenFor = (now, cutoff) => ms(cutoff) - ms(now) > T.APPT_MIN_BEFORE_CUTOFF;
+/** T4: 24h, never past the cutoff (D-17, D-40); +24h from the tap, also capped. */
+const t4End = (fromAt, cutoff) => at(minT(ms(fromAt) + T.T4, ms(cutoff)));
+/** The T4 lapse decision window: 12h, capped at the cutoff (DR-10). */
+const apptDecisionEnd = (fromAt, cutoff) => at(minT(ms(fromAt) + T.DECISION_WINDOW, ms(cutoff)));
+/** T2: 12h, capped at the cutoff (D-39). */
+const apptT2End = (selectedAt, cutoff) => at(minT(ms(selectedAt) + T.T2, ms(cutoff)));
+/** Resuming a held Appointment card: at least 12h, never past the cutoff (D-40). */
+const apptResumeEnd = (now, remainingMs, cutoff) => at(minT(ms(now) + Math.max(remainingMs || 0, T.MIN_RESUME), ms(cutoff)));
+
 module.exports = {
   T,
+  appointmentTimes,
+  apptOpenFor,
+  t4End,
+  apptDecisionEnd,
+  apptT2End,
+  apptResumeEnd,
   campaignDeadline,
   streakWindowEnd,
   streakA2End,

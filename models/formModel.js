@@ -416,6 +416,20 @@ const requestSchema = new mongoose.Schema(
             type: new mongoose.Schema({ kind: { type: String, default: null }, at: { type: Date, default: null } }, { _id: false }),
             default: null,
           },
+          // Appointment: the date and its fixed times, which never pause (FD 10, I.4).
+          appt: {
+            type: new mongoose.Schema(
+              {
+                date: { type: String, default: null },
+                cutoff: { type: Date, default: null },
+                chooseOpensAt: { type: Date, default: null },
+                dateEnd: { type: Date, default: null },
+                multiUnit: { type: Boolean, default: false },
+              },
+              { _id: false },
+            ),
+            default: undefined,
+          },
           // Unlimited Simple Pending cards: the 72h check-in (Q-SIM-7).
           checkIn: {
             nextAt: { type: Date, default: null },

@@ -7,7 +7,8 @@
 // 12 completion, 17 transitions T-01 to T-27, T-31, T-41, T-42.
 // Failure reports T-28 to T-30, Needs Attention statements and the Admin outcome
 // T-32 (FD 12, 13) complete the Simple lifecycle.
-// Not in Phase 1 (Phases 4-5): Appointment and Streak transitions.
+// Streak (FD 11) and Appointment (FD 10) cards follow the same stage rules with their
+// own timers: the shared Campaign Deadline, or the appointment cutoff and date end.
 const { STAGE, FINAL, HOLD, LABEL } = require("./statuses");
 const timers = require("./timers");
 
@@ -22,6 +23,9 @@ const inDecisionWindow = (lc) => lc.label === LABEL.WAITING_FOR_SEEKER_DECISION;
 const isStreak = (lc) => lc.method === "streak";
 const isFrozen = (lc) => lc.label === LABEL.FROZEN_CAMPAIGN;
 const cdOf = (lc) => (lc.cd ? new Date(lc.cd) : null);
+const isAppt = (lc) => lc.method === "appointment";
+const apptOf = (lc) => lc.appt || {};
+const cutoffOf = (lc) => (apptOf(lc).cutoff ? new Date(apptOf(lc).cutoff) : null);
 const streakUnlimited = (lc) => !!(lc.validity && lc.validity.unlimited);
 const isFinal = (lc) => !!(lc.final && lc.final.status);
 const isCommitted = (lc) => !isFinal(lc) && COMMITTED_STAGES.includes(lc.stage);
@@ -48,6 +52,16 @@ function setStreakWindow(lc, kind, start, end) {
   const cd = cdOf(lc);
   lc.deadline.capped = !!(cd && end && t(end) >= t(cd));
   if (lc.deadline.capped) lc.nextDeadlineAt = null;
+}
+
+/**
+ * An Appointment card that is Accepted has no post-Accept window (D-49). Before
+ * Choose opens it shows "Choose opens [time]"; then the cutoff, where choosing closes.
+ */
+function setApptAccepted(lc, now) {
+  const a = apptOf(lc);
+  if (t(now) < t(a.chooseOpensAt)) setDeadline(lc, "choose_opens", now, a.chooseOpensAt);
+  else setDeadline(lc, "cutoff", now, a.cutoff);
 }
 
 function settleLifetime(lc, now) {
@@ -226,6 +240,23 @@ function allowedActions(lc, role, now, ctx = {}) {
 
   switch (lc.stage) {
     case STAGE.PENDING:
+      if (isAppt(lc)) {
+        // Appointment Pending (FD 10.1, I.3): the T4 decision has no Unlimited; +24h is
+        // not offered within 6h of the cutoff; Find More Donors on a single-unit only
+        if (seeker) {
+          if (win && !held) {
+            if (timers.apptOpenFor(now, cutoffOf(lc))) out.push(A("extend_24h"));
+            out.push(A("remove"));
+            if (!apptOf(lc).multiUnit) out.push(A("find_more_donors", timers.apptOpenFor(now, cutoffOf(lc)), "APPOINTMENT_TOO_SOON"));
+          } else out.push(A("cancel_request"));
+        }
+        if (donor) {
+          if (!held) out.push(A("accept", !win, "DECISION_WINDOW"));
+          out.push(A("cant_help_now"));
+          if (busy) out.push(A("release"));
+        }
+        break;
+      }
       if (isStreak(lc)) {
         // Streak Pending (K.1): no T1 choices; frozen while the campaign decision is due
         if (seeker) out.push(A("cancel_request"));
@@ -259,6 +290,20 @@ function allowedActions(lc, role, now, ctx = {}) {
       break;
 
     case STAGE.ACCEPTED:
+      if (isAppt(lc)) {
+        // Choose is open from 48h before the date until the cutoff (D-14, D-17)
+        if (seeker) out.push(A("no_longer_need"));
+        if (donor) {
+          if (!held) {
+            const nowT = t(now);
+            const reason = nowT < t(apptOf(lc).chooseOpensAt) ? "CHOOSE_NOT_OPEN" : nowT >= t(cutoffOf(lc)) ? "CHOOSE_CLOSED" : null;
+            out.push(A("choose", reason == null, reason));
+          }
+          if (!busy) out.push(A("cant_help_now"));
+          if (busy) out.push(A("release"));
+        }
+        break;
+      }
       if (isStreak(lc)) {
         // Streak: no 7-day lifetime; Choose and Keep are disabled while frozen (FD 11.5)
         if (seeker) {
@@ -380,7 +425,8 @@ function applyAction(lc, role, action, now, input = {}) {
       out.stage = STAGE.ACCEPTED;
       out.acceptedAt = nowD;
       out.checkIn = { nextAt: null, promptedAt: null, prompts: 0 };
-      if (isStreak(out)) setStreakWindow(out, "post_accept", now, timers.streakWindowEnd(now, cdOf(out)));
+      if (isAppt(out)) setApptAccepted(out, now);
+      else if (isStreak(out)) setStreakWindow(out, "post_accept", now, timers.streakWindowEnd(now, cdOf(out)));
       else setDeadline(out, "post_accept", now, timers.postAcceptEnd(now, out.t1ExpiresAt));
       return ok(bump(out), [{ kind: "notify", event: "accepted", to: "seeker" }]);
     case "cant_help_now":
@@ -403,6 +449,11 @@ function applyAction(lc, role, action, now, input = {}) {
       return ok(finish(lc, FINAL.CANCELLED_BY_SEEKER, now, "seeker", action), [{ kind: "notify", event: "cancelled_by_seeker", to: "donor" }]);
     case "extend_24h": // T-06
       out.label = null;
+      if (isAppt(out)) {
+        // A: T4 = tap + 24h, capped at the cutoff (Q-APT-3)
+        setDeadline(out, "t4", now, timers.t4End(now, cutoffOf(out)));
+        return ok(bump(out), [{ kind: "notify", event: "back_to_pending", to: "donor", push: true }]);
+      }
       out.t1ExpiresAt = new Date(t(now) + T.EXTEND);
       setDeadline(out, "t1", now, out.t1ExpiresAt);
       return ok(bump(out), [{ kind: "notify", event: "back_to_pending", to: "donor", push: true }]);
@@ -436,7 +487,7 @@ function applyAction(lc, role, action, now, input = {}) {
     case "choose": // T-14
       out.stage = STAGE.SEEKER_SELECTED;
       out.selectedAt = nowD;
-      setDeadline(out, "t2", now, timers.t2End(now));
+      setDeadline(out, "t2", now, isAppt(out) ? timers.apptT2End(now, cutoffOf(out)) : timers.t2End(now));
       return ok(bump(out), [
         { kind: "lock_start" },
         { kind: "hold_donor_other_cards", reason: HOLD.DONOR_BUSY },
@@ -448,13 +499,16 @@ function applyAction(lc, role, action, now, input = {}) {
     case "confirm_arrangement": // T-20
       out.stage = STAGE.ARRANGEMENT_CONFIRMED;
       out.confirmedAt = nowD;
-      if (isStreak(out)) setDeadline(out, "t3", now, timers.streakT3End(now, cdOf(out), streakUnlimited(out)));
+      // Appointment T3: the end of the appointment date (D-6)
+      if (isAppt(out)) setDeadline(out, "t3", now, apptOf(out).dateEnd);
+      else if (isStreak(out)) setDeadline(out, "t3", now, timers.streakT3End(now, cdOf(out), streakUnlimited(out)));
       else setDeadline(out, "t3", now, timers.t3End(now, out.t1ExpiresAt, out.validity && out.validity.unlimited));
       return ok(bump(out), [{ kind: "reveal_contact" }, { kind: "notify", event: "arrangement_confirmed", to: "both" }]);
     case "cancel_selection": // T-21: back to Accepted with a fresh window (D-52)
       out.stage = STAGE.ACCEPTED;
       out.selectedAt = null;
-      if (isStreak(out)) setStreakWindow(out, "post_accept", now, timers.streakWindowEnd(now, cdOf(out)));
+      if (isAppt(out)) setApptAccepted(out, now); // A: back to the Choose window up to the cutoff (DR-4)
+      else if (isStreak(out)) setStreakWindow(out, "post_accept", now, timers.streakWindowEnd(now, cdOf(out)));
       else setDeadline(out, "post_accept", now, timers.afterCancelSelectionEnd(now, out.t1ExpiresAt));
       return ok(bump(out), [{ kind: "lock_end" }, { kind: "reactivate_holds" }, { kind: "notify", event: "selection_cancelled", to: "seeker", inAppOnly: true }]);
     case "cant_proceed": // donor: T-22 before Donation Started; a failure report after it
@@ -504,13 +558,23 @@ function applyAction(lc, role, action, now, input = {}) {
 // ------------------------------------------------------------------ system triggers
 /** The trigger due on this card at `now`, if any (used by the worker, Step 6). */
 function dueTrigger(lc, now) {
-  if (isFinal(lc) || isHeld(lc)) return null;
-  const d = lc.deadline || {};
+  if (isFinal(lc)) return null;
   const nowT = t(now);
+  if (isAppt(lc)) {
+    // FD 10.2: a card held at the cutoff stays held; still held when the date ends
+    // (24:00 PKT) it ends as Appointment Date Passed (T-34)
+    if (isHeld(lc)) return nowT >= t(apptOf(lc).dateEnd) ? "appt_date_passed" : null;
+    // Pending or Accepted and not held at the cutoff: Appointment Window Closed (T-33)
+    if ([STAGE.PENDING, STAGE.ACCEPTED].includes(lc.stage) && nowT >= t(cutoffOf(lc))) return "appt_cutoff";
+  }
+  if (isHeld(lc)) return null;
+  const d = lc.deadline || {};
   // Streak: the CD and the campaign decision are run by the campaign (T-35 to T-37)
   if (isStreak(lc) && (d.capped || d.kind === "cd" || d.kind === "campaign_decision" || isFrozen(lc))) return null;
   if (d.at && t(d.at) <= nowT) {
     if (d.kind === "t1") return "t1_lapse";
+    if (d.kind === "t4") return "t4_lapse";
+    if (d.kind === "choose_opens") return "choose_opens";
     if (d.kind === "pending_decision") return "pending_decision_lapse";
     if (d.kind === "post_accept") return "post_accept_lapse";
     if (d.kind === "a2") return "a2_lapse";
@@ -532,6 +596,17 @@ function applyTrigger(lc, trigger, now) {
   if (dueTrigger(lc, now) !== trigger) return fail(409, "NOT_DUE");
   const out = clone(lc);
   switch (trigger) {
+    case "t4_lapse": // T-05 (A): 12h decision, capped at the cutoff (DR-10)
+      out.label = LABEL.WAITING_FOR_SEEKER_DECISION;
+      setDeadline(out, "pending_decision", now, timers.apptDecisionEnd(now, cutoffOf(out)));
+      return ok(bump(out), [{ kind: "notify", event: "appt_pending_decision", to: "seeker" }]);
+    case "choose_opens": // A: the Choose window opens; the countdown now runs to the cutoff
+      setDeadline(out, "cutoff", now, apptOf(out).cutoff);
+      return ok(bump(out), []);
+    case "appt_cutoff": // T-33
+      return ok(finish(lc, FINAL.APPOINTMENT_WINDOW_CLOSED, now, "system", trigger), [{ kind: "notify", event: "appointment_window_closed", to: "both" }]);
+    case "appt_date_passed": // T-34 (held at the date end)
+      return ok(finish(lc, FINAL.APPOINTMENT_DATE_PASSED, now, "system", trigger), [{ kind: "notify", event: "appointment_date_passed", to: "both" }]);
     case "t1_lapse": // T-05
       out.label = LABEL.WAITING_FOR_SEEKER_DECISION;
       setDeadline(out, "pending_decision", now, new Date(t(now) + T.DECISION_WINDOW));
@@ -589,6 +664,8 @@ function addHold(lc, reason, now) {
   }
   out.holdReasons = [...(out.holdReasons || []), reason];
   out.lifetimeSince = null;
+  // Appointment: the cutoff and the date end never pause (I.4); wake at the date end
+  if (isAppt(out)) out.nextDeadlineAt = new Date(apptOf(out).dateEnd);
   // One recorded event when the card goes On Hold; nothing for a second reason (D-55 E).
   const effects = first ? [{ kind: "notify", event: "on_hold", to: reason === HOLD.DONOR_BUSY ? "seeker" : "donor" }] : [];
   return ok(bump(out), effects);
@@ -600,11 +677,21 @@ function clearHold(lc, reason, now) {
   const out = clone(lc);
   out.holdReasons = out.holdReasons.filter((r) => r !== reason);
   if (isHeld(out)) return ok(bump(out), []); // one of two reasons cleared: nothing sent
+  // Appointment after the cutoff: no reactivation; the card ends as Window Closed (T-34, D-35)
+  if (isAppt(out) && t(now) >= t(cutoffOf(out))) {
+    return ok(finish(out, FINAL.APPOINTMENT_WINDOW_CLOSED, now, "system", "hold_cleared_after_cutoff"), [{ kind: "notify", event: "appointment_window_closed", to: "both" }]);
+  }
   out.heldAt = null;
   out.lifetimeSince = new Date(now);
   const d = out.deadline || {};
   const kind = d.kind;
-  if (isStreak(out)) {
+  if (isAppt(out)) {
+    // Remaining time, at least 12h, never past the cutoff; decision windows a fresh 12h (D-40)
+    const cutoff = cutoffOf(out);
+    if (kind === "t4") setDeadline(out, kind, now, timers.apptResumeEnd(now, d.pausedRemainingMs, cutoff));
+    else if (kind === "pending_decision") setDeadline(out, kind, now, timers.apptDecisionEnd(now, cutoff));
+    else setApptAccepted(out, now);
+  } else if (isStreak(out)) {
     // Streak: remaining time, at least 12h, never past the CD (D-50); Pending waits for the CD
     if (kind === "post_accept") setStreakWindow(out, kind, now, timers.streakResumeEnd(now, d.pausedRemainingMs, cdOf(out)));
     else if (kind === "a2") setStreakWindow(out, kind, now, timers.streakA2End(now, cdOf(out)));
@@ -664,6 +751,58 @@ function newSimpleCard({ parentRequestId, unitId, validity = {}, now }) {
     setDeadline(lc, "t1", now, lc.t1ExpiresAt);
   }
   return lc;
+}
+
+// ------------------------------------------------------------------ Appointment (FD 10)
+/** The `lc` of a new Appointment card (T-01, A): Pending with T4 = 24h, capped at the cutoff. */
+function newAppointmentCard({ parentRequestId, unitId, appt, multiUnit = false, now }) {
+  const lc = {
+    method: "appointment",
+    parentRequestId,
+    unitId,
+    appt: { date: appt.date, cutoff: new Date(appt.cutoff), chooseOpensAt: new Date(appt.chooseOpensAt), dateEnd: new Date(appt.dateEnd), multiUnit: !!multiUnit },
+    stage: STAGE.PENDING,
+    label: null,
+    holdReasons: [],
+    heldAt: null,
+    validity: { hours: null, unlimited: false },
+    t1ExpiresAt: null,
+    lifetimeMs: 0,
+    lifetimeSince: new Date(now),
+    acceptedAt: null,
+    selectedAt: null,
+    confirmedAt: null,
+    donationStartedAt: null,
+    needsAttentionAt: null,
+    t3Extensions: 0,
+    lastRemindSeekerAt: null,
+    checkIn: { nextAt: null, promptedAt: null, prompts: 0 },
+    final: { status: null, at: null, byKind: null, cause: null, byUserId: null },
+    version: 0,
+  };
+  setDeadline(lc, "t4", now, timers.t4End(now, appt.cutoff));
+  return lc;
+}
+
+/**
+ * Q-APT-8: the date changes before any Accept. Every open card is still Pending:
+ * it takes the new times, and a running T4 or decision window is recalculated from
+ * its start and capped at the new cutoff. A held card keeps its paused time.
+ */
+function rescheduleAppointment(lc, now, appt) {
+  if (!isAppt(lc) || isFinal(lc)) return ok(lc, []);
+  if (lc.stage !== STAGE.PENDING || lc.acceptedAt) return fail(409, "APPOINTMENT_ACCEPTED");
+  const out = clone(lc);
+  out.appt = { ...out.appt, date: appt.date, cutoff: new Date(appt.cutoff), chooseOpensAt: new Date(appt.chooseOpensAt), dateEnd: new Date(appt.dateEnd) };
+  const d = lc.deadline || {};
+  if (isHeld(lc)) {
+    out.nextDeadlineAt = new Date(appt.dateEnd);
+  } else if (d.kind === "pending_decision") {
+    setDeadline(out, d.kind, d.startedAt || now, timers.apptDecisionEnd(d.startedAt || now, appt.cutoff));
+  } else {
+    setDeadline(out, "t4", d.startedAt || now, timers.t4End(d.startedAt || now, appt.cutoff));
+  }
+  return ok(bump(out), [{ kind: "notify", event: "appointment_date_changed", to: "donor" }]);
 }
 
 // ------------------------------------------------------------------ Streak (FD 11)
@@ -780,6 +919,9 @@ function removeForAdjust(lc, now) {
 
 module.exports = {
   isStreak,
+  isAppt,
+  newAppointmentCard,
+  rescheduleAppointment,
   isFrozen,
   newStreakCard,
   freezeForDecision,

@@ -321,8 +321,9 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
     let city = String(query.city || "").trim();
     let province = String(query.province || "").trim();
     if (query.requestId) {
-      const request = await getOwnCampaign(seekerUserId, query.requestId);
-      if (!request) return err(404, "NOT_FOUND");
+      // A Streak campaign or an Appointment of this seeker (Find Another Donor)
+      const request = await repo.getRequest(query.requestId);
+      if (!request || !sameId(request.seekerId, seekerUserId) || !["streak", "appointment"].includes(request.method)) return err(404, "NOT_FOUND");
       bloodGroup = request.bloodGroup;
       city = city || (request.location && request.location.city) || "";
       province = province || (request.location && request.location.province) || "";

@@ -79,6 +79,17 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
         ? { remainingMs: lc.deadline.pausedRemainingMs }
         : null,
     validity: lc.validity || null,
+    // Appointment (I.1 to I.4): the fixed times on the card; they never pause
+    appointment:
+      lc.method === "appointment" && lc.appt
+        ? {
+            date: lc.appt.date,
+            cutoff: iso(lc.appt.cutoff),
+            chooseOpensAt: iso(lc.appt.chooseOpensAt),
+            dateEnd: iso(lc.appt.dateEnd),
+            multiUnit: !!lc.appt.multiUnit,
+          }
+        : null,
     allowedActions: sm.allowedActions(lc, role, now).filter((a) => SERVED_ACTIONS.has(a.action)),
     chatState: sm.chatState(lc),
     version: lc.version || 0,

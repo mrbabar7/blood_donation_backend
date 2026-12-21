@@ -15,6 +15,7 @@ const notifications = require("./notifications");
 const lists = require("./lists");
 const { createCaseHandlers } = require("./cases");
 const { createCampaignHandlers } = require("./campaign");
+const { createAppointmentHandlers } = require("./appointment");
 
 const BLOOD_GROUPS = Object.freeze(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
 // Simple validity: 24 hours, or 2 to 7 days (C2 p.19, Q-SIM-1), or Unlimited (D-20).
@@ -131,6 +132,8 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     v.case = await cases.partyCaseInfo(card, role, now);
     // Streak: "Unit n of N · campaign", the CD and the campaign status (E, G.5, H)
     v.campaign = card.lc.method === "streak" ? await campaign.cardCampaignInfo(card, request) : null;
+    // Appointment: "Unit n of N" on a multi-unit request, and the request to open (I.3)
+    if (v.appointment) Object.assign(v.appointment, await appointment.cardAppointmentInfo(card, request));
     return v;
   }
 
@@ -148,6 +151,17 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     resolveLocation: (...a) => resolveLocation(...a),
     BLOOD_GROUPS,
   });
+  const appointment = createAppointmentHandlers({
+    repo,
+    clock,
+    notify,
+    record,
+    changeCard: (...a) => changeCard(...a),
+    stamp,
+    view: (...a) => view(...a),
+    resolveLocation: (...a) => resolveLocation(...a),
+    BLOOD_GROUPS,
+  });
   /** Every change to a Streak card is reported to its campaign (offer, freeze, final status). */
   const afterCardChange = async (saved, now) => {
     if (saved && saved.lc && saved.lc.method === "streak") await campaign.onCardChanged(saved, now);
@@ -156,8 +170,9 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
   // ---------------------------------------------------------------- create (T-01)
   async function createSimpleRequest({ seekerUserId, body = {} }) {
     const now = clock();
-    // Streak: one Parent Campaign with 2 to 20 Units (FD 11). Appointment is a later phase.
+    // Streak: one Parent Campaign with 2 to 20 Units (FD 11). Appointment: a set date (FD 10).
     if (body.method === "streak") return campaign.createStreakRequest({ seekerUserId, body });
+    if (body.method === "appointment") return appointment.createAppointmentRequest({ seekerUserId, body });
     if (body.method != null && body.method !== "simple") return err(400, "METHOD_NOT_AVAILABLE");
     // Non-cooperation restriction: a restricted seeker holds at most one active Simple request (FD 13)
     const restriction = await repo.activeRestriction(seekerUserId, "seeker", now);
@@ -637,6 +652,8 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     const now = clock();
     const request = await repo.getRequest(requestId);
     if (!request || !sameId(request.seekerId, seekerUserId)) return err(404, "NOT_FOUND");
+    // Appointment: same Unit, with the 6h block before the cutoff (Q-APT-3, Q-APT-6)
+    if (request.method === "appointment") return appointment.addAppointmentDonor({ seekerUserId, requestId, body });
     if (request.method !== "simple") return err(400, "METHOD_NOT_AVAILABLE");
     if (!body.donorId) return err(400, "DONOR_REQUIRED");
     const cards = await repo.listCardsOfRequest(request._id);
@@ -692,6 +709,10 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     findAnotherDonor: campaign.findAnotherDonor,
     suggestDonors: campaign.suggestDonors,
     runCampaignTrigger: campaign.runCampaignTrigger,
+    // Appointment Request (FD 10)
+    getAppointment: appointment.getAppointment,
+    changeAppointmentDate: appointment.changeDate,
+    findAppointmentDonor: (args) => appointment.addAppointmentDonor(args),
     // Tests drive the effect runner directly for transitions served in later steps.
     // Admin cases, appeals, evidence and restrictions (FD 12, 13)
     ...cases,

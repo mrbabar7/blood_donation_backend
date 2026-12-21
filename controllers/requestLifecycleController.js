@@ -60,6 +60,12 @@ const MESSAGES = {
   INVALID_ADJUSTMENT: "Add units or choose units to remove.",
   UNIT_HAS_CARD: "This unit already has a donor card.",
   METHOD_NOT_AVAILABLE: "This request method is not available yet.",
+  INVALID_APPOINTMENT_DATE: "Choose a valid appointment date.",
+  APPOINTMENT_TOO_SOON: "An appointment must be created at least 6 hours before its date starts (00:00 PKT). Send a Simple Request instead.",
+  APPOINTMENT_ACCEPTED: "A donor has accepted, so the date can't change. Cancel and create a new request instead.",
+  CHOOSE_NOT_OPEN: "Choose opens 48 hours before the appointment date.",
+  CHOOSE_CLOSED: "Choosing closed when the appointment date started.",
+  UNIT_REQUIRED: "Choose the unit for this donor.",
 };
 
 const userIdOf = (req) => String(req.user.id || req.user._id);
@@ -131,6 +137,21 @@ exports.suggestDonors = handle(async (req) => {
   const q = req.query || {};
   if (q.requestId && !validId(q.requestId)) return { ok: false, status: 404, code: "NOT_FOUND" };
   return svc().suggestDonors({ seekerUserId: userIdOf(req), query: q });
+});
+
+// Appointment Request (FD 10)
+exports.getAppointment = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().getAppointment({ userId: userIdOf(req), requestId: req.params.id });
+});
+exports.changeAppointmentDate = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().changeAppointmentDate({ userId: userIdOf(req), requestId: req.params.id, body: req.body || {} });
+});
+exports.findAppointmentDonor = handle(async (req) => {
+  if (!validId(req.params.id) || !validId(req.params.unitId)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  if (req.body && req.body.donorId && !validId(req.body.donorId)) return { ok: false, status: 404, code: "DONOR_NOT_FOUND" };
+  return svc().findAppointmentDonor({ seekerUserId: userIdOf(req), requestId: req.params.id, unitId: req.params.unitId, body: req.body || {} });
 });
 
 // Tests replace the service.

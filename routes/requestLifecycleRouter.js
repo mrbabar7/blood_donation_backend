@@ -46,4 +46,9 @@ router.get("/campaigns/:id", protect, requireLifecycleV2, controller.getCampaign
 router.post("/campaigns/:id/actions/:action", protect, requireLifecycleV2, idempotency, controller.campaignAction);
 router.post("/campaigns/:id/units/:unitId/donor", protect, requireLifecycleV2, idempotency, controller.findAnotherDonor);
 
+// Appointment Request (FD 10; UI/UX I). Created with POST /requests, method "appointment".
+router.get("/appointments/:id", protect, requireLifecycleV2, controller.getAppointment);
+router.post("/appointments/:id/date", protect, requireLifecycleV2, idempotency, controller.changeAppointmentDate);
+router.post("/appointments/:id/units/:unitId/donor", protect, requireLifecycleV2, idempotency, controller.findAppointmentDonor);
+
 module.exports = router;

@@ -1,6 +1,7 @@
 // Parent of the new Request Lifecycle (engine "v2", Phase 1). One per seeker
 // request; its Units and their cards (DonationRequest with engine "v2") hang off it.
-// Simple (one Unit) and Streak (2 to 20 Units under one Parent Campaign, FD 11).
+// Simple (one Unit), Streak (2 to 20 Units under one Parent Campaign, FD 11) and
+// Appointment (one or more Units on a set date, FD 10).
 const mongoose = require("mongoose");
 
 const bloodRequestSchema = new mongoose.Schema(
@@ -49,6 +50,19 @@ const bloodRequestSchema = new mongoose.Schema(
           endedBy: { type: String, default: null }, // seeker | no_answer | checkin
           finalAt: { type: Date, default: null },
           completedUnits: { type: Number, default: 0 },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    // Appointment (FD 10): the date (PKT) and its fixed times. Null for other methods.
+    appointment: {
+      type: new mongoose.Schema(
+        {
+          date: { type: String, default: null }, // YYYY-MM-DD
+          cutoff: { type: Date, default: null }, // 00:00 PKT at the start of the date
+          chooseOpensAt: { type: Date, default: null }, // 48h before the cutoff
+          dateEnd: { type: Date, default: null }, // 24:00 PKT on the date
         },
         { _id: false },
       ),

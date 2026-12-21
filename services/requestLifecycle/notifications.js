@@ -62,6 +62,21 @@ const EVENTS = {
   // ended because the campaign ended (Q-NOT-19). The seeker keeps the In-App record.
   card_renewed: { push: ["donor"], text: { seeker: ["Campaign extended", "The donor's time on this unit was renewed."], donor: ["More time to choose", "The seeker extended the campaign. Your time on this request was renewed."] } },
   campaign_ended: { push: ["donor"], text: { seeker: ["Card ended", "This card ended because the campaign ended."], donor: ["Request ended", "The seeker's campaign ended, so this request closed."] } },
+  // Appointment (FD 10, 14.3): the T4 decision has no Unlimited (Q-NOT-5); Window
+  // Closed and Date Passed push both parties of each card (Q-NOT-13).
+  appt_pending_decision: {
+    push: ["seeker"],
+    text: { seeker: ["Response time ended", "The donor hasn't replied. Add 24 hours, find more donors or remove the request."], donor: ["Waiting for the seeker", "The response time ended. The seeker is deciding."] },
+  },
+  appointment_window_closed: {
+    push: BOTH,
+    text: { seeker: ["Appointment window closed", "Choosing closed when the appointment date started. Create a new request if you still need blood."], donor: ["Appointment window closed", "Choosing closed when the appointment date started."] },
+  },
+  appointment_date_passed: {
+    push: BOTH,
+    text: { seeker: ["Appointment date passed", "The donor was still committed elsewhere when the date ended. Create a new request if you still need blood."], donor: ["Appointment date passed", "The appointment date ended while this request was on hold."] },
+  },
+  appointment_date_changed: { push: ["donor"], text: { seeker: ["Date changed", "You changed the appointment date."], donor: ["Appointment date changed", "The seeker changed the appointment date. Open the request to see it."] } },
   account_closed: { push: BOTH, text: { seeker: ["Request closed", "This request closed because an account was closed."], donor: ["Request closed", "This request closed because an account was closed."] } },
   // Prompts and reminders: only the person addressed, In-App and Push.
   checkin: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Do you still need blood?", "Your Unlimited request is open. Do you still need blood?"] } },

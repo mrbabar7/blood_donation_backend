@@ -80,6 +80,12 @@ const ACTION_TEXT = {
   v2_campaign_renewed: "Renewed by a campaign extension",
   v2_campaign_ended: "Ended: Campaign Ended",
   v2_campaign_unit_removed: "Ended by Adjust Units",
+  // Appointment (FD 10)
+  v2_t4_lapse: "Response time (T4) ended: awaiting the seeker's decision",
+  v2_choose_opens: "Choose window opened (48h before the date)",
+  v2_appt_cutoff: "Cutoff reached: Appointment Window Closed",
+  v2_appt_date_passed: "Date ended while on hold: Appointment Date Passed",
+  v2_appointment_date_changed: "Appointment date changed",
   v2_created: "Request sent",
   v2_request_edited: "Request edited (notes or location)",
   v2_problem_report: "Problem reported to Support",
