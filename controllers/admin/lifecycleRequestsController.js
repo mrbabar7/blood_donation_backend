@@ -8,6 +8,7 @@ const { DonationRequest, Donor } = require("../../models/formModel");
 const BloodRequest = require("../../models/bloodRequestModel");
 const RequestUnit = require("../../models/requestUnitModel");
 const RequestEvent = require("../../models/requestEventModel");
+const AdminCase = require("../../models/adminCaseModel");
 const { ADMIN_FILTERS, adminFilter, adminRow, timeline, counters } = require("../../services/requestLifecycle/adminView");
 
 const V2 = { includeLifecycleV2: true };
@@ -56,12 +57,14 @@ exports.getV2RequestDetail = async (req, res) => {
       lc.parentRequestId ? DonationRequest.find({ engine: "v2", "lc.parentRequestId": lc.parentRequestId }).sort({ createdAt: 1 }).lean() : [card],
     ]);
     const donors = await donorsById(siblings.map((c) => c.donorId));
+    const adminCase = await AdminCase.findOne({ cardId: card._id }).select("_id status").lean();
     const events = await RequestEvent.find({ requestId: { $in: siblings.map((c) => c._id) } }).sort({ at: 1 }).limit(2000).lean();
     const byCard = new Map(siblings.map((c) => [String(c._id), []]));
     for (const e of events) (byCard.get(String(e.requestId)) || []).push(e);
     res.status(200).json({
       success: true,
       request: adminRow(card, donors.get(String(card.donorId))),
+      case: adminCase ? { id: String(adminCase._id), status: adminCase.status } : null,
       parent: parent
         ? { id: String(parent._id), method: parent.method, bloodGroup: parent.bloodGroup, notes: parent.notes || "", status: parent.status || null, createdAt: parent.createdAt }
         : null,
