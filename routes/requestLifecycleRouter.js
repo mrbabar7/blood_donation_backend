@@ -30,4 +30,7 @@ router.post("/donor/release-all", protect, requireLifecycleV2, idempotency, cont
 router.get("/cards", protect, requireLifecycleV2, controller.listCards);
 router.get("/home", protect, requireLifecycleV2, controller.home);
 
+// Phase 1, Step 9: Report a Problem.
+router.post("/cards/:id/problem-report", protect, requireLifecycleV2, idempotency, controller.reportProblem);
+
 module.exports = router;

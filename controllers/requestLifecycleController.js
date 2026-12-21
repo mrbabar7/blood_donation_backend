@@ -9,7 +9,8 @@ const svc = () => {
     const { createMongoRepo } = require("../services/requestLifecycle/repo");
     const inApp = require("../services/requestLifecycle/inApp");
     const { createPush } = require("../services/requestLifecycle/push");
-    service = createRequestLifecycleService({ repo: createMongoRepo(), inApp, push: createPush() });
+    const { createSupportTickets } = require("../services/requestLifecycle/support");
+    service = createRequestLifecycleService({ repo: createMongoRepo(), inApp, push: createPush(), support: createSupportTickets() });
   }
   return service;
 };
@@ -24,6 +25,9 @@ const MESSAGES = {
   DONOR_RESTING: "This donor is not eligible yet.",
   ADDRESS_REQUIRED: "Please add an address for this request.",
   UNIT_CLOSED: "This unit is already filled.",
+  REPORT_NOT_AVAILABLE: "You can report a problem once the request is accepted.",
+  TEXT_REQUIRED: "Please describe the problem.",
+  TEXT_TOO_LONG: "Please keep the description under 2000 characters.",
 };
 
 const userIdOf = (req) => String(req.user.id || req.user._id);
@@ -79,6 +83,12 @@ exports.releaseAll = handle(async (req) => svc().releaseAll({ userId: userIdOf(r
 // Step 8: Requests screens and the Home dock.
 exports.listCards = handle(async (req) => svc().listCards({ userId: userIdOf(req), query: req.query || {} }));
 exports.home = handle(async (req) => svc().home({ userId: userIdOf(req), role: req.query && req.query.role }));
+
+// Step 9: Report a Problem (Support Inbox ticket linked to the card).
+exports.reportProblem = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().reportProblem({ userId: userIdOf(req), userName: req.user.name, cardId: req.params.id, body: req.body || {} });
+});
 
 /** Used by account deletion (RL-51). Exposed for the deletion controller. */
 exports.closeAccountForUser = (userId) => svc().closeAccount({ userId: String(userId) });

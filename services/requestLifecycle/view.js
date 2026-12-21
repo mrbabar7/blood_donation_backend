@@ -86,6 +86,8 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     createdAt: iso(card.createdAt),
     acceptedAt: iso(lc.acceptedAt),
     contactShared: revealed,
+    // Footer: Help on every card; Report a Problem from Accepted onward (RL-95).
+    canReportProblem: !!lc.acceptedAt,
     seeker: {
       id: String(card.seekerId),
       name: card.seekerName || "",

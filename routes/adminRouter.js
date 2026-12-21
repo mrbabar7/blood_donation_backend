@@ -9,6 +9,7 @@ const {
   listDonors, getDonorDetail, updateDonorControls, flagDonor, suspendDonor, reinstateDonor,
 } = require("../controllers/admin/donorsController");
 const { listRequests, getRequestDetail, rebroadcastRequest } = require("../controllers/admin/requestsController");
+const { listV2Requests, getV2RequestDetail, getV2Counters } = require("../controllers/admin/lifecycleRequestsController");
 const { getVerificationQueue, approveVerification, rejectVerification } = require("../controllers/admin/verificationController");
 const { getAdminRegions, createRegion, updateRegion, deleteRegion } = require("../controllers/admin/regionsController");
 const { getAuditLog } = require("../controllers/admin/auditLogController");
@@ -77,6 +78,10 @@ router.post("/donors/:id/reinstate", requirePermission(PERMISSIONS.MANAGE_DONORS
 router.get("/requests", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listRequests);
 router.get("/requests/:id", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getRequestDetail);
 router.post("/requests/:id/rebroadcast", requirePermission(PERMISSIONS.SEND_BROADCASTS), rebroadcastRequest);
+// New Request Lifecycle monitoring (read-only, Phase 1 Step 9)
+router.get("/v2/requests", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listV2Requests);
+router.get("/v2/requests/:id", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getV2RequestDetail);
+router.get("/v2/counters", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getV2Counters);
 
 // Verification
 router.get("/verification-queue", requirePermission(PERMISSIONS.APPROVE_VERIFICATION), getVerificationQueue);

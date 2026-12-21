@@ -32,7 +32,7 @@ function parseValidity(v) {
   return VALIDITY_HOURS.includes(hours) ? { hours, unlimited: false } : null;
 }
 
-function createRequestLifecycleService({ repo, inApp, push = null, clock = () => new Date() }) {
+function createRequestLifecycleService({ repo, inApp, push = null, support = null, clock = () => new Date() }) {
   // ---------------------------------------------------------------- helpers
   async function resolveLocation(seekerUserId, body) {
     if (body.addressId) {
@@ -505,6 +505,38 @@ function createRequestLifecycleService({ repo, inApp, push = null, clock = () =>
     return { ok: true, status: 200, ended };
   }
 
+  // ---------------------------------------------------------------- Report a Problem (Step 9)
+  const PROBLEM_MAX = 2000;
+  /**
+   * Report a Problem (RL-95, Q-BTN-5 to 7): from Accepted onward, either party files
+   * a Support Inbox ticket linked to the card. The card never changes; the report is
+   * kept in the card's history.
+   */
+  async function reportProblem({ userId, userName, cardId, body = {} }) {
+    const now = clock();
+    const card = await repo.getCard(cardId);
+    if (!card) return err(404, "NOT_FOUND");
+    const role = await roleOf(card, userId);
+    if (!role) return err(404, "NOT_FOUND");
+    if (!card.lc.acceptedAt) return err(409, "REPORT_NOT_AVAILABLE");
+    const text = str(body.text);
+    if (!text) return err(400, "TEXT_REQUIRED");
+    if (text.length > PROBLEM_MAX) return err(400, "TEXT_TOO_LONG");
+    if (!support) return err(503, "SUPPORT_UNAVAILABLE");
+    const finalStatus = card.lc.final && card.lc.final.status;
+    const { ticketId } = await support.fileTicket({ userId, userName, cardId: card._id, role, stage: card.lc.stage, finalStatus, text, now });
+    await repo.appendEvent({
+      requestId: card._id,
+      type: "v2_problem_report",
+      actorUserId: userId,
+      actorRole: role,
+      at: now,
+      data: { ticketId, stage: card.lc.stage, final: finalStatus || null },
+      eventKey: `v2:${card._id}:problem:${ticketId}`,
+    });
+    return { ok: true, status: 201, ticketId };
+  }
+
   /** Release All (FD 7): the donor releases every card held as Donor Busy. */
   async function releaseAll({ userId, body = {} }) {
     const donor = await repo.getDonorByUserId(userId);
@@ -573,6 +605,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, clock = () =>
     listCards,
     home,
     closeAccount,
+    reportProblem,
     // Tests drive the effect runner directly for transitions served in later steps.
     __applyEffectsForTest: (saved, effects) => applyEffects(saved, effects, clock()),
   };

@@ -17,6 +17,10 @@ const supportMessageSchema = new mongoose.Schema(
     isInternalNote: { type: Boolean, default: false },
     // When the other side saw it (user -> admin messages: when staff opened the thread).
     readAt: { type: Date, default: null },
+    // New Request Lifecycle "Report a Problem" (RL-95): the card the report is about.
+    // Additive; plain support messages leave these empty.
+    kind: { type: String, enum: ["message", "problem_report"], default: "message" },
+    cardId: { type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest", default: null },
   },
   { timestamps: true }
 );
@@ -42,6 +46,8 @@ const supportConversationSchema = new mongoose.Schema(
     firstResponseAt: { type: Date, default: null },
     resolvedAt: { type: Date, default: null },
     resolvedBy: { type: String, default: "" },
+    // Cards this user reported a problem about (Report a Problem, RL-95). Additive.
+    cardIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
   },
   { timestamps: true }
 );
