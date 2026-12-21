@@ -18,6 +18,14 @@ const SERVED_ACTIONS = new Set([
   "cancel_selection",
   "release",
   "no_longer_need",
+  // Step 5
+  "confirm_arrangement",
+  "cancel_arrangement",
+  "cant_proceed",
+  "extend_start_time",
+  "donation_started",
+  "mark_complete",
+  "remind_seeker",
 ]);
 
 const iso = (d) => (d ? new Date(d).toISOString() : null);
@@ -63,6 +71,8 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     allowedActions: sm.allowedActions(lc, role, now).filter((a) => SERVED_ACTIONS.has(a.action)),
     chatState: sm.chatState(lc),
     version: lc.version || 0,
+    t3ExtensionsLeft: Math.max(0, 2 - (lc.t3Extensions || 0)),
+    needsAttentionAt: iso(lc.needsAttentionAt),
     createdAt: iso(card.createdAt),
     acceptedAt: iso(lc.acceptedAt),
     contactShared: revealed,

@@ -184,7 +184,7 @@ test("authorization: role and stage decide; outsiders get 404", async () => {
   assert.equal((await act(w, w.donorUser, card.id, "cancel_request")).code, "REQUEST_CHANGED");
   assert.equal((await act(w, "stranger", card.id, "accept")).status, 404);
   assert.equal((await w.svc.getCard({ userId: "stranger", cardId: card.id })).status, 404);
-  assert.equal((await act(w, w.donorUser, card.id, "confirm_arrangement")).code, "UNKNOWN_ACTION"); // not served yet
+  assert.equal((await act(w, w.donorUser, card.id, "keep")).code, "UNKNOWN_ACTION"); // not served yet (Step 6)
   assert.equal((await act(w, w.donorUser, "missing", "accept")).status, 404);
 });
 

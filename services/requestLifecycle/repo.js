@@ -10,6 +10,7 @@ const BloodRequest = require("../../models/bloodRequestModel");
 const RequestUnit = require("../../models/requestUnitModel");
 const RequestEvent = require("../../models/requestEventModel");
 const Address = require("../../models/addressModel");
+const DonationLog = require("../../models/donationLogModel");
 const { isBlockedBetween } = require("../../utils/blocks");
 const legacy = require("../donationLifecycle");
 const { ENGINE_V2, LEGACY_STATUS_FOR_V2, FINAL } = require("./statuses");
@@ -121,6 +122,19 @@ function createMongoRepo() {
         { _id: unitId, state: { $in: ["open", "in_progress"] } },
         { $set: { state: "filled", committedCardId: cardId, filledAt: at }, $inc: { version: 1 } },
       ),
+
+    // ---- completion (Mark as Complete, D-24): 90 days Not Eligible from the donation.
+    // The same fields the legacy completion writes, so discovery, the rest-window
+    // job and the stats keep working for both engines.
+    setDonorEligibility: (donorId, from, until) =>
+      Donor.updateOne(
+        { _id: donorId },
+        {
+          $set: { isAvailable: false, lastDonationDate: from, nextAvailableDate: until, availabilityReconciled: false },
+          $inc: { livesSaved: 1 },
+        },
+      ),
+    logDonation: (donorId, cardId, at) => DonationLog.create({ donorId, requestId: cardId, date: at }),
 
     // ---- history (append-only; eventKey makes a retry write nothing)
     appendEvent: async (ev) => {

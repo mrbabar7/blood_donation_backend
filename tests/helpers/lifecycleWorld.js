@@ -12,7 +12,7 @@ const id = (p) => `${p}${(++seq).toString().padStart(4, "0")}`;
 const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
 function makeWorld() {
-  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], legacyOpen: [], completionBlocked: new Set() };
+  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], legacyOpen: [], completionBlocked: new Set(), donationLogs: [] };
   const clock = { now: T0 };
   const repo = {
     getDonor: async (donorId) => copy(db.donors.find((d) => d._id === String(donorId))) || null,
@@ -61,7 +61,12 @@ function makeWorld() {
       return copy(c);
     },
     getCard: async (cid) => copy(db.cards.find((c) => c._id === String(cid))) || null,
-    casCard: async (cid, version, lc) => {
+    setDonorEligibility: async (donorId, from, until) => {
+      const d = db.donors.find((x) => x._id === String(donorId));
+      Object.assign(d, { isAvailable: false, lastDonationDate: from, nextAvailableDate: until, availabilityReconciled: false, livesSaved: (d.livesSaved || 0) + 1 });
+    },
+    logDonation: async (donorId, cardId, at) => db.donationLogs.push({ donorId: String(donorId), requestId: String(cardId), date: at }),
+    casCard: async (cid, version, lc, extraSet = {}) => {
       if (repo.loseNextCas) {
         repo.loseNextCas = false;
         return null;
@@ -69,6 +74,7 @@ function makeWorld() {
       const c = db.cards.find((x) => x._id === String(cid) && (x.lc.version || 0) === version);
       if (!c) return null;
       c.lc = copy(lc);
+      Object.assign(c, copy(extraSet));
       return copy(c);
     },
     setOpenCardsLocation: async (rid, loc) =>

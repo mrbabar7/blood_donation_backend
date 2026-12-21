@@ -8,6 +8,7 @@
 const sm = require("./stateMachine");
 const requestability = require("./requestability");
 const { cardView, SERVED_ACTIONS } = require("./view");
+const { T } = require("./timers");
 
 const BLOOD_GROUPS = Object.freeze(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
 // Simple validity: 24 hours, or 2 to 7 days (C2 p.19, Q-SIM-1), or Unlimited (D-20).
@@ -32,6 +33,17 @@ const MESSAGES = {
   unit_filled: { to: "both", title: "Unit filled", message: () => "This unit was filled by another donor." },
   donor_donated_elsewhere: { to: "both", title: "Donor donated elsewhere", message: () => "The donor donated for another request." },
   account_closed: { to: "both", title: "Request closed", message: () => "This request closed because an account was closed." },
+  arrangement_confirmed: { to: "both", title: "Arrangement confirmed", message: () => "The arrangement is confirmed. Phone numbers are now shared." },
+  cancel_arrangement: { to: "donor", title: "Arrangement cancelled", message: () => "The seeker cancelled the arrangement." },
+  cant_proceed: { to: "seeker", title: "Donor can't proceed", message: () => "The donor can't proceed. You can find another donor." },
+  start_time_extended: { to: "donor", title: "Start time extended", message: () => "The seeker gave you 24 more hours to start the donation." },
+  donation_started: { to: "both", title: "Donation started", message: () => "The donation has started. The seeker marks it complete when it is done." },
+  completed: { to: "both", title: "Donation completed", message: () => "Thank you. The donation is complete." },
+  remind_seeker: { to: "seeker", title: "Please confirm the donation", message: () => "The donor asks you to mark the donation as complete if it is done." },
+  confirmation_time_ended: { to: "both", title: "Confirmation time ended", message: () => "The arrangement was not confirmed in time." },
+  donation_not_started: { to: "both", title: "Donation not started", message: () => "The donation was not started in time." },
+  needs_attention: { to: "both", title: "Needs attention", message: () => "An Admin will review this donation." },
+  release_prompt: { to: "donor", title: "Release your held requests", message: () => "Please release requests that are on hold for you, so those seekers can find another donor." },
 };
 
 const err = (status, code, extra = {}) => ({ ok: false, status, code, ...extra });
@@ -305,10 +317,20 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
         case "unit_filled":
           await repo.fillUnit(unitId, saved._id, now);
           break;
+        case "eligibility_90d": {
+          // 90 days Not Eligible from the donation (D-24, RL-35)
+          const from = new Date(e.from || now);
+          await repo.setDonorEligibility(donorId, from, new Date(from.getTime() + T.NOT_ELIGIBLE));
+          await repo.logDonation(donorId, saved._id, from);
+          break;
+        }
+        case "prompt_donor_release": // Needs Attention: the donor is asked to release held cards
+          await notify(saved, "release_prompt", saved.lc.version, "donor");
+          break;
         default:
           // lock_start is claimed before the card is written; unit_reopen is part of
           // lock_end; rejection_block is derived from the Rejected card itself.
-          // reveal_contact and eligibility_90d are served from Step 5.
+          // reveal_contact is written with the card itself (contactRevealedAt).
           break;
       }
     }
@@ -358,7 +380,9 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
 
     const next = result.lc;
     if (next.final && next.final.status) next.final.byUserId = userId;
-    const saved = await repo.casCard(card._id, card.lc.version || 0, next);
+    // Confirm Arrangement reveals contact details in the same write (Q-DISC-2, T-20)
+    const extraSet = result.effects.some((e) => e.kind === "reveal_contact") ? { contactRevealedAt: now } : {};
+    const saved = await repo.casCard(card._id, card.lc.version || 0, next, extraSet);
     if (!saved) {
       // Another change was recorded first: the first event wins (D-42)
       for (const u of undo.reverse()) await u();
@@ -373,6 +397,31 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     });
     const hints = await applyEffects(saved, result.effects, now);
     return { ok: true, status: 200, card: await view(saved, role, now), next: hints };
+  }
+
+  // ---------------------------------------------------------------- system triggers
+  /**
+   * Runs the trigger due on this card now (deadlines, check-ins; FD 6), if any.
+   * Used by the worker (Step 6). A card changed in the meantime is left to the next
+   * pass: the compare-and-set makes a duplicate run change nothing.
+   */
+  async function runDueTrigger(cardId) {
+    const now = clock();
+    const card = await repo.getCard(cardId);
+    if (!card) return { ok: false, code: "NOT_FOUND" };
+    const trigger = sm.dueTrigger(card.lc, now);
+    if (!trigger) return { ok: true, trigger: null };
+    const result = sm.applyTrigger(card.lc, trigger, now);
+    if (!result.ok) return result;
+    const saved = await repo.casCard(card._id, card.lc.version || 0, result.lc);
+    if (!saved) return { ok: false, code: "REQUEST_CHANGED" };
+    await record(saved, `v2_${trigger}`, { role: "system" }, now, {
+      from: card.lc.stage,
+      to: saved.lc.stage,
+      final: saved.lc.final && saved.lc.final.status,
+    });
+    await applyEffects(saved, result.effects, now);
+    return { ok: true, trigger, card: saved };
   }
 
   /** Release All (FD 7): the donor releases every card held as Donor Busy. */
@@ -437,6 +486,7 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     act,
     releaseAll,
     addDonor,
+    runDueTrigger,
     // Tests drive the effect runner directly for transitions served in later steps.
     __applyEffectsForTest: (saved, effects) => applyEffects(saved, effects, clock()),
   };
