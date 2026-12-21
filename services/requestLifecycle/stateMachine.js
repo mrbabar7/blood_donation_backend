@@ -18,6 +18,11 @@ const t = (d) => (d == null ? null : new Date(d).getTime());
 const isHeld = (lc) => (lc.holdReasons || []).length > 0;
 const hasReason = (lc, r) => (lc.holdReasons || []).includes(r);
 const inDecisionWindow = (lc) => lc.label === LABEL.WAITING_FOR_SEEKER_DECISION;
+// Streak (FD 11): a card of a Parent Campaign; frozen while the seeker decides at the CD.
+const isStreak = (lc) => lc.method === "streak";
+const isFrozen = (lc) => lc.label === LABEL.FROZEN_CAMPAIGN;
+const cdOf = (lc) => (lc.cd ? new Date(lc.cd) : null);
+const streakUnlimited = (lc) => !!(lc.validity && lc.validity.unlimited);
 const isFinal = (lc) => !!(lc.final && lc.final.status);
 const isCommitted = (lc) => !isFinal(lc) && COMMITTED_STAGES.includes(lc.stage);
 
@@ -34,6 +39,17 @@ function clearDeadline(lc) {
   lc.deadline = { kind: null, startedAt: null, at: null, pausedRemainingMs: null };
   lc.nextDeadlineAt = null;
 }
+/**
+ * A Streak window capped by the CD: `capped` marks a window that ends AT the CD,
+ * so the campaign's CD trigger (T-35), not the card, decides what happens then.
+ */
+function setStreakWindow(lc, kind, start, end) {
+  setDeadline(lc, kind, start, end);
+  const cd = cdOf(lc);
+  lc.deadline.capped = !!(cd && end && t(end) >= t(cd));
+  if (lc.deadline.capped) lc.nextDeadlineAt = null;
+}
+
 function settleLifetime(lc, now) {
   lc.lifetimeMs = timers.activeLifetimeMs(lc, now);
   lc.lifetimeSince = isHeld(lc) ? null : new Date(now);
@@ -210,6 +226,16 @@ function allowedActions(lc, role, now, ctx = {}) {
 
   switch (lc.stage) {
     case STAGE.PENDING:
+      if (isStreak(lc)) {
+        // Streak Pending (K.1): no T1 choices; frozen while the campaign decision is due
+        if (seeker) out.push(A("cancel_request"));
+        if (donor) {
+          if (!held) out.push(A("accept", !isFrozen(lc), "CAMPAIGN_FROZEN"));
+          out.push(A("cant_help_now"));
+          if (busy) out.push(A("release"));
+        }
+        break;
+      }
       if (seeker) {
         if (win && !held) {
           const exhausted = timers.lifetimeExhausted(lc, now);
@@ -233,6 +259,19 @@ function allowedActions(lc, role, now, ctx = {}) {
       break;
 
     case STAGE.ACCEPTED:
+      if (isStreak(lc)) {
+        // Streak: no 7-day lifetime; Choose and Keep are disabled while frozen (FD 11.5)
+        if (seeker) {
+          if (win && !held) out.push(A("keep", !isFrozen(lc), "CAMPAIGN_FROZEN"));
+          out.push(A("no_longer_need"));
+        }
+        if (donor) {
+          if (!held) out.push(A("choose", !win && !isFrozen(lc), isFrozen(lc) ? "CAMPAIGN_FROZEN" : "DECISION_WINDOW"));
+          if (!busy) out.push(A("cant_help_now"));
+          if (busy) out.push(A("release"));
+        }
+        break;
+      }
       if (seeker) {
         if (win && !held) out.push(A("keep", !timers.lifetimeExhausted(lc, now), "LIFETIME_7_DAYS"));
         out.push(A("no_longer_need"));
@@ -341,7 +380,8 @@ function applyAction(lc, role, action, now, input = {}) {
       out.stage = STAGE.ACCEPTED;
       out.acceptedAt = nowD;
       out.checkIn = { nextAt: null, promptedAt: null, prompts: 0 };
-      setDeadline(out, "post_accept", now, timers.postAcceptEnd(now, out.t1ExpiresAt));
+      if (isStreak(out)) setStreakWindow(out, "post_accept", now, timers.streakWindowEnd(now, cdOf(out)));
+      else setDeadline(out, "post_accept", now, timers.postAcceptEnd(now, out.t1ExpiresAt));
       return ok(bump(out), [{ kind: "notify", event: "accepted", to: "seeker" }]);
     case "cant_help_now":
       if (lc.stage === STAGE.PENDING) {
@@ -390,7 +430,8 @@ function applyAction(lc, role, action, now, input = {}) {
       ]);
     case "keep": // T-18
       out.label = null;
-      setDeadline(out, "post_accept", now, timers.afterKeepEnd(now, out.t1ExpiresAt));
+      if (isStreak(out)) setStreakWindow(out, "post_accept", now, timers.streakWindowEnd(now, cdOf(out)));
+      else setDeadline(out, "post_accept", now, timers.afterKeepEnd(now, out.t1ExpiresAt));
       return ok(bump(out), [{ kind: "notify", event: "kept", to: "donor" }]);
     case "choose": // T-14
       out.stage = STAGE.SEEKER_SELECTED;
@@ -407,12 +448,14 @@ function applyAction(lc, role, action, now, input = {}) {
     case "confirm_arrangement": // T-20
       out.stage = STAGE.ARRANGEMENT_CONFIRMED;
       out.confirmedAt = nowD;
-      setDeadline(out, "t3", now, timers.t3End(now, out.t1ExpiresAt, out.validity && out.validity.unlimited));
+      if (isStreak(out)) setDeadline(out, "t3", now, timers.streakT3End(now, cdOf(out), streakUnlimited(out)));
+      else setDeadline(out, "t3", now, timers.t3End(now, out.t1ExpiresAt, out.validity && out.validity.unlimited));
       return ok(bump(out), [{ kind: "reveal_contact" }, { kind: "notify", event: "arrangement_confirmed", to: "both" }]);
     case "cancel_selection": // T-21: back to Accepted with a fresh window (D-52)
       out.stage = STAGE.ACCEPTED;
       out.selectedAt = null;
-      setDeadline(out, "post_accept", now, timers.afterCancelSelectionEnd(now, out.t1ExpiresAt));
+      if (isStreak(out)) setStreakWindow(out, "post_accept", now, timers.streakWindowEnd(now, cdOf(out)));
+      else setDeadline(out, "post_accept", now, timers.afterCancelSelectionEnd(now, out.t1ExpiresAt));
       return ok(bump(out), [{ kind: "lock_end" }, { kind: "reactivate_holds" }, { kind: "notify", event: "selection_cancelled", to: "seeker", inAppOnly: true }]);
     case "cant_proceed": // donor: T-22 before Donation Started; a failure report after it
       if (lc.stage === STAGE.DONATION_STARTED || lc.stage === STAGE.NEEDS_ATTENTION) return failureOrStatement(lc, role, "not_happened", action, now, input);
@@ -464,6 +507,8 @@ function dueTrigger(lc, now) {
   if (isFinal(lc) || isHeld(lc)) return null;
   const d = lc.deadline || {};
   const nowT = t(now);
+  // Streak: the CD and the campaign decision are run by the campaign (T-35 to T-37)
+  if (isStreak(lc) && (d.capped || d.kind === "cd" || d.kind === "campaign_decision" || isFrozen(lc))) return null;
   if (d.at && t(d.at) <= nowT) {
     if (d.kind === "t1") return "t1_lapse";
     if (d.kind === "pending_decision") return "pending_decision_lapse";
@@ -499,7 +544,8 @@ function applyTrigger(lc, trigger, now) {
       ]);
     case "post_accept_lapse": // T-17
       out.label = LABEL.WAITING_FOR_SEEKER_DECISION;
-      setDeadline(out, "a2", now, new Date(t(now) + T.DECISION_WINDOW));
+      if (isStreak(out)) setStreakWindow(out, "a2", now, timers.streakA2End(now, cdOf(out)));
+      else setDeadline(out, "a2", now, new Date(t(now) + T.DECISION_WINDOW));
       return ok(bump(out), [{ kind: "notify", event: "a2_opened", to: "seeker" }]);
     case "t2_lapse": // T-23
       return ok(finish(lc, FINAL.CONFIRMATION_TIME_ENDED, now, "system"), [...reopenEffects(), { kind: "notify", event: "confirmation_time_ended", to: "both" }]);
@@ -558,7 +604,12 @@ function clearHold(lc, reason, now) {
   out.lifetimeSince = new Date(now);
   const d = out.deadline || {};
   const kind = d.kind;
-  if (kind === "t1" || kind === "post_accept") {
+  if (isStreak(out)) {
+    // Streak: remaining time, at least 12h, never past the CD (D-50); Pending waits for the CD
+    if (kind === "post_accept") setStreakWindow(out, kind, now, timers.streakResumeEnd(now, d.pausedRemainingMs, cdOf(out)));
+    else if (kind === "a2") setStreakWindow(out, kind, now, timers.streakA2End(now, cdOf(out)));
+    else setPendingCd(out);
+  } else if (kind === "t1" || kind === "post_accept") {
     setDeadline(out, kind, now, timers.resumeEnd(now, d.pausedRemainingMs));
   } else if (kind === "pending_decision" || kind === "a2") {
     // A fresh 12h; the A2 reminder count restarts (Q-SIM-8, D-53 A2-4, D-54)
@@ -574,7 +625,7 @@ function clearHold(lc, reason, now) {
 function endBySystem(lc, status, now) {
   if (isFinal(lc)) return fail(409, "REQUEST_CHANGED");
   if (isCommitted(lc)) return fail(409, "COMMITTED");
-  const allowedStatuses = [FINAL.UNIT_FILLED, FINAL.DONOR_DONATED_ELSEWHERE, FINAL.ACCOUNT_CLOSED];
+  const allowedStatuses = [FINAL.UNIT_FILLED, FINAL.DONOR_DONATED_ELSEWHERE, FINAL.ACCOUNT_CLOSED, FINAL.CAMPAIGN_ENDED];
   if (!allowedStatuses.includes(status)) return fail(400, "UNKNOWN_ENDING");
   return ok(finish(lc, status, now, "system"), [{ kind: "notify", event: status, to: "both" }]);
 }
@@ -615,7 +666,126 @@ function newSimpleCard({ parentRequestId, unitId, validity = {}, now }) {
   return lc;
 }
 
+// ------------------------------------------------------------------ Streak (FD 11)
+/** A Streak Pending card has no countdown of its own; it shows the CD (none if Unlimited). */
+function setPendingCd(lc) {
+  const cd = cdOf(lc);
+  if (cd) {
+    setDeadline(lc, "cd", null, cd);
+    lc.nextDeadlineAt = null; // the campaign runs the CD
+  } else {
+    setDeadline(lc, null, null, null);
+  }
+}
+
+/** The `lc` of a new Streak card for one Unit (T-01, K): Pending under the shared CD. */
+function newStreakCard({ parentRequestId, unitId, cd, unlimited = false, now }) {
+  const lc = {
+    method: "streak",
+    parentRequestId,
+    unitId,
+    cd: unlimited ? null : cd ? new Date(cd) : null,
+    stage: STAGE.PENDING,
+    label: null,
+    holdReasons: [],
+    heldAt: null,
+    validity: { hours: null, unlimited: !!unlimited },
+    t1ExpiresAt: null,
+    lifetimeMs: 0,
+    lifetimeSince: new Date(now),
+    acceptedAt: null,
+    selectedAt: null,
+    confirmedAt: null,
+    donationStartedAt: null,
+    needsAttentionAt: null,
+    t3Extensions: 0,
+    lastRemindSeekerAt: null,
+    checkIn: { nextAt: null, promptedAt: null, prompts: 0 },
+    final: { status: null, at: null, byKind: null, cause: null, byUserId: null },
+    version: 0,
+  };
+  setPendingCd(lc);
+  return lc;
+}
+
+/**
+ * T-35: the CD is reached while the seeker decides. Pending, Accepted and A2 cards
+ * that are not held are frozen ("Frozen: campaign decision pending"); committed
+ * and held cards are not touched.
+ */
+function freezeForDecision(lc, now, decisionDueAt) {
+  if (!isStreak(lc) || isFinal(lc) || isCommitted(lc) || isHeld(lc) || isFrozen(lc)) return ok(lc, []);
+  if (![STAGE.PENDING, STAGE.ACCEPTED].includes(lc.stage)) return ok(lc, []);
+  const out = clone(lc);
+  out.frozenFrom = { kind: (lc.deadline && lc.deadline.kind) || null, at: lc.deadline && lc.deadline.at ? new Date(lc.deadline.at) : null };
+  out.label = LABEL.FROZEN_CAMPAIGN;
+  setDeadline(out, "campaign_decision", null, decisionDueAt);
+  out.nextDeadlineAt = null;
+  return ok(bump(out), []);
+}
+
+/**
+ * T-36: the campaign is extended or made Unlimited. Every open card takes the new
+ * CD. Frozen cards resume: Pending waits for the new CD; Accepted and A2 get a
+ * fresh window min(E + 24h, new CD) (D-51). A window that was capped at the old CD
+ * is recalculated as min(A + 24h, new CD) (Q-STK-9). Held cards keep their paused
+ * time; committed cards keep their running T2/T3 (Q-STK-6 b, c).
+ */
+function renewForCampaign(lc, now, { cd = null, unlimited = false } = {}) {
+  if (!isStreak(lc) || isFinal(lc)) return ok(lc, []);
+  const out = clone(lc);
+  out.cd = unlimited ? null : cd ? new Date(cd) : null;
+  out.validity = { ...(out.validity || {}), unlimited: !!unlimited };
+  if (isCommitted(lc) || isHeld(lc)) return ok(bump(out), []);
+  const renewed = [{ kind: "notify", event: "card_renewed", to: "donor" }];
+  if (isFrozen(lc)) {
+    out.label = null;
+    out.frozenFrom = null;
+    if (lc.stage === STAGE.PENDING) {
+      setPendingCd(out);
+      return ok(bump(out), renewed);
+    }
+    setStreakWindow(out, "post_accept", now, timers.streakWindowEnd(now, cdOf(out)));
+    return ok(bump(out), renewed);
+  }
+  if (lc.stage === STAGE.PENDING) {
+    setPendingCd(out);
+    return ok(bump(out), []);
+  }
+  const d = lc.deadline || {};
+  if (d.capped && d.kind === "post_accept") {
+    setStreakWindow(out, "post_accept", d.startedAt || lc.acceptedAt || now, timers.streakWindowEnd(d.startedAt || lc.acceptedAt || now, cdOf(out)));
+    return ok(bump(out), renewed);
+  }
+  if (d.capped && d.kind === "a2") {
+    setStreakWindow(out, "a2", d.startedAt || now, timers.streakA2End(d.startedAt || now, cdOf(out)));
+    return ok(bump(out), renewed);
+  }
+  return ok(bump(out), []);
+}
+
+/** T-38: the campaign ended; an open card that is not committed ends as Campaign Ended. */
+function endForCampaign(lc, now) {
+  if (!isStreak(lc) || isFinal(lc) || isCommitted(lc)) return ok(lc, []);
+  return ok(finish(lc, FINAL.CAMPAIGN_ENDED, now, "system"), [{ kind: "notify", event: "campaign_ended", to: "donor" }]);
+}
+
+/** T-40: Adjust Units removed this card's Unit: Pending -> Cancelled by Seeker, Accepted -> Ended by Seeker. */
+function removeForAdjust(lc, now) {
+  if (!isStreak(lc) || isFinal(lc)) return ok(lc, []);
+  if (isCommitted(lc)) return fail(409, "UNIT_COMMITTED");
+  if (lc.stage === STAGE.PENDING) return ok(finish(lc, FINAL.CANCELLED_BY_SEEKER, now, "seeker", "adjust_units"), [{ kind: "notify", event: "cancelled_by_seeker", to: "donor" }]);
+  return ok(finish(lc, FINAL.ENDED_BY_SEEKER, now, "seeker", "adjust_units"), [{ kind: "notify", event: "ended_by_seeker", to: "donor" }]);
+}
+
 module.exports = {
+  isStreak,
+  isFrozen,
+  newStreakCard,
+  freezeForDecision,
+  renewForCampaign,
+  endForCampaign,
+  removeForAdjust,
   COMMITTED_STAGES,
   isHeld,
   isFinal,

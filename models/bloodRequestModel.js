@@ -1,7 +1,6 @@
 // Parent of the new Request Lifecycle (engine "v2", Phase 1). One per seeker
 // request; its Units and their cards (DonationRequest with engine "v2") hang off it.
-// Phase 1 creates method "simple" only; the appointment / streak fields are the
-// shared foundation and stay unused until their phases.
+// Simple (one Unit) and Streak (2 to 20 Units under one Parent Campaign, FD 11).
 const mongoose = require("mongoose");
 
 const bloodRequestSchema = new mongoose.Schema(
@@ -30,12 +29,38 @@ const bloodRequestSchema = new mongoose.Schema(
       missed: { type: Number, default: 0 },
     },
     unitsTotal: { type: Number, default: 1, min: 1 },
+    // Streak Parent Campaign (FD 11.2, 11.5; Q-STK-11). Null for Simple.
+    campaign: {
+      type: new mongoose.Schema(
+        {
+          // active | awaiting_decision | closing | fulfilled | partially_fulfilled | not_fulfilled
+          status: { type: String, default: "active" },
+          cd: { type: Date, default: null }, // shared Campaign Deadline; null = Unlimited
+          unlimited: { type: Boolean, default: false },
+          decisionDueAt: { type: Date, default: null },
+          checkIn: {
+            nextAt: { type: Date, default: null },
+            promptedAt: { type: Date, default: null },
+            prompts: { type: Number, default: 0 },
+          },
+          // When the worker must look at the campaign next (CD, decision, check-in)
+          nextAt: { type: Date, default: null },
+          endedAt: { type: Date, default: null },
+          endedBy: { type: String, default: null }, // seeker | no_answer | checkin
+          finalAt: { type: Date, default: null },
+          completedUnits: { type: Number, default: 0 },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
     version: { type: Number, default: 0 },
   },
   { timestamps: true },
 );
 
 bloodRequestSchema.index({ seekerId: 1, createdAt: -1 });
+bloodRequestSchema.index({ "campaign.nextAt": 1 }, { partialFilterExpression: { "campaign.nextAt": { $type: "date" } } });
 bloodRequestSchema.index(
   { "checkIn.nextAt": 1 },
   { partialFilterExpression: { "checkIn.nextAt": { $type: "date" } } },

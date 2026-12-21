@@ -146,8 +146,8 @@ function listPage(views, query, now = new Date()) {
 }
 
 /**
- * Home dock summary for one role (F, N-1, N-6). Streak and Appointment are not
- * served yet, so every item is one Simple card.
+ * Home dock summary for one role (F, N-1, N-6). Items are cards; a Streak card
+ * carries its campaign, and the seeker's active count counts a campaign once.
  */
 function homeSummary(views, role) {
   const active = views.filter((v) => !v.final).sort(byPriority);
@@ -156,9 +156,11 @@ function homeSummary(views, role) {
   const committed = role === "donor" ? active.find((v) => [STAGE.SEEKER_SELECTED, STAGE.ARRANGEMENT_CONFIRMED, STAGE.DONATION_STARTED, STAGE.NEEDS_ATTENTION].includes(v.stage)) : null;
   const group = (v) => (needsYou(v) ? "needs_you" : isHeldView(v) ? "on_hold" : "in_progress");
   const rest = active.filter((v) => v !== committed);
+  // N-6: a Streak campaign is ONE active request on Seeker Home; a donor counts their own cards.
+  const activeCount = role === "seeker" ? new Set(active.map((v) => (v.method === "streak" ? `c:${v.requestId}` : v.id))).size : active.length;
   return {
     role,
-    activeCount: active.length,
+    activeCount,
     needsYouCount: needs.length,
     // Seeker Home "Fulfilled" stat (D): completed cards of this role
     completedCount: views.filter((v) => v.final && HISTORY_GROUPS.completed.includes(v.final.status)).length,

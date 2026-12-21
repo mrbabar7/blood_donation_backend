@@ -27,6 +27,11 @@ const T = Object.freeze({
   APPEAL_WINDOW: 7 * DAY, // Q-ADM-5
   RESTRICTION: 7 * DAY, // non-cooperation, from case closure (Q-ADM-4)
   NOT_ELIGIBLE: 90 * DAY, // D-24
+  // Streak (FD 6.1-6.3, 11)
+  CAMPAIGN_DECISION: 12 * H, // decision window at the CD (Q-STK-7)
+  REPLACEMENT_OFFER: 12 * H, // guided replacement offer (C2 p.39, Q-STK-16 a)
+  ADJUST_MIN_BEFORE_CD: 12 * H, // adding Units needs 12h before the CD (Q-STK-14)
+  CAMPAIGN_DEFAULT: 24 * H, // no Date chosen: CD = creation + 24h (C2 p.20)
 });
 
 const ms = (d) => (d == null ? null : new Date(d).getTime());
@@ -158,8 +163,51 @@ function nextReminderAt(lc) {
   return best == null ? null : at(best);
 }
 
+// ------------------------------------------------------------------ Streak
+const PKT_OFFSET = 5 * H;
+
+/**
+ * The Campaign Deadline for a chosen Date (Q-STK-15): the end of that date in PKT
+ * (24:00). No Date: creation + 24h. Returns null when the Date ends less than 24h
+ * after creation (not allowed) or is not a YYYY-MM-DD date.
+ */
+function campaignDeadline(createdAt, dateKey) {
+  const c = ms(createdAt);
+  if (!dateKey) return at(c + T.CAMPAIGN_DEFAULT);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey))) return null;
+  const startUtc = Date.parse(`${dateKey}T00:00:00Z`);
+  if (Number.isNaN(startUtc)) return null;
+  const end = startUtc + DAY - PKT_OFFSET; // 24:00 PKT of that date
+  return end - c >= T.CAMPAIGN_DEFAULT ? at(end) : null;
+}
+
+/** Streak post-Accept window (D-50, DR-8): min(A + 24h, CD); Unlimited (no CD): A + 24h. */
+const streakWindowEnd = (fromAt, cd) => at(minT(ms(fromAt) + 24 * H, ms(cd)));
+
+/** Streak A2 window: 12h, capped at the CD (FD 11.5). */
+const streakA2End = (fromAt, cd) => at(minT(ms(fromAt) + T.DECISION_WINDOW, ms(cd)));
+
+/** Streak T3 (DR-11): the later of the CD and Confirm + 24h; Unlimited campaign: Confirm + 48h. */
+function streakT3End(confirmedAt, cd, unlimited) {
+  const c = ms(confirmedAt);
+  if (unlimited || cd == null) return at(c + T.T3_UNLIMITED);
+  return at(Math.max(ms(cd), c + T.T3_MIN));
+}
+
+/** Resuming a held Streak card (D-11 (1), D-50): at least 12h, never past the CD. */
+const streakResumeEnd = (now, remainingMs, cd) => at(minT(ms(now) + Math.max(remainingMs || 0, T.MIN_RESUME), ms(cd)));
+
+/** Early extension (Q-STK-8): new CD = the later of (CD, tap) + days, at 24:00 PKT granularity kept as is. */
+const extendedDeadline = (cd, tapAt, days) => at(Math.max(ms(cd) || 0, ms(tapAt)) + days * DAY);
+
 module.exports = {
   T,
+  campaignDeadline,
+  streakWindowEnd,
+  streakA2End,
+  streakT3End,
+  streakResumeEnd,
+  extendedDeadline,
   nextReminderAt,
   H,
   t1Expiry,

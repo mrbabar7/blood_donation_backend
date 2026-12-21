@@ -14,6 +14,7 @@ const { T } = timersLib;
 const notifications = require("./notifications");
 const lists = require("./lists");
 const { createCaseHandlers } = require("./cases");
+const { createCampaignHandlers } = require("./campaign");
 
 const BLOOD_GROUPS = Object.freeze(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
 // Simple validity: 24 hours, or 2 to 7 days (C2 p.19, Q-SIM-1), or Unlimited (D-20).
@@ -128,14 +129,35 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     v.notes = request ? request.notes || "" : "";
     // Needs Attention, the Admin outcome and appeal (G.7, G.8)
     v.case = await cases.partyCaseInfo(card, role, now);
+    // Streak: "Unit n of N · campaign", the CD and the campaign status (E, G.5, H)
+    v.campaign = card.lc.method === "streak" ? await campaign.cardCampaignInfo(card, request) : null;
     return v;
   }
 
   const cases = createCaseHandlers({ repo, storage, clock, notify, record, applyEffects: (...a) => applyEffects(...a), stamp, roleOf });
+  const campaign = createCampaignHandlers({
+    repo,
+    clock,
+    notify,
+    record,
+    changeCard: (...a) => changeCard(...a),
+    stamp,
+    inApp,
+    push,
+    view: (...a) => view(...a),
+    resolveLocation: (...a) => resolveLocation(...a),
+    BLOOD_GROUPS,
+  });
+  /** Every change to a Streak card is reported to its campaign (offer, freeze, final status). */
+  const afterCardChange = async (saved, now) => {
+    if (saved && saved.lc && saved.lc.method === "streak") await campaign.onCardChanged(saved, now);
+  };
 
   // ---------------------------------------------------------------- create (T-01)
   async function createSimpleRequest({ seekerUserId, body = {} }) {
     const now = clock();
+    // Streak: one Parent Campaign with 2 to 20 Units (FD 11). Appointment is a later phase.
+    if (body.method === "streak") return campaign.createStreakRequest({ seekerUserId, body });
     if (body.method != null && body.method !== "simple") return err(400, "METHOD_NOT_AVAILABLE");
     // Non-cooperation restriction: a restricted seeker holds at most one active Simple request (FD 13)
     const restriction = await repo.activeRestriction(seekerUserId, "seeker", now);
@@ -264,6 +286,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
         final: saved.lc.final && saved.lc.final.status,
       });
       for (const e of r.effects) if (e.kind === "notify") await notify(saved, e.event, saved.lc.version, { to: e.to });
+      await afterCardChange(saved, now);
       return saved;
     }
     return null;
@@ -431,7 +454,9 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
       reason,
     });
     const hints = await applyEffects(saved, result.effects, now);
-    return { ok: true, status: 200, card: await view(saved, role, now), next: hints };
+    await afterCardChange(saved, now);
+    const latest = saved.lc.method === "streak" ? (await repo.getCard(saved._id)) || saved : saved;
+    return { ok: true, status: 200, card: await view(latest, role, now), next: hints };
   }
 
   // ---------------------------------------------------------------- system triggers
@@ -456,6 +481,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
       final: saved.lc.final && saved.lc.final.status,
     });
     await applyEffects(saved, result.effects, now);
+    await afterCardChange(saved, now);
     return { ok: true, trigger, card: saved };
   }
 
@@ -659,6 +685,13 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     home,
     closeAccount,
     reportProblem,
+    // Streak Parent Campaign (FD 11)
+    createStreakRequest: campaign.createStreakRequest,
+    getCampaign: campaign.getCampaign,
+    campaignAction: campaign.campaignAction,
+    findAnotherDonor: campaign.findAnotherDonor,
+    suggestDonors: campaign.suggestDonors,
+    runCampaignTrigger: campaign.runCampaignTrigger,
     // Tests drive the effect runner directly for transitions served in later steps.
     // Admin cases, appeals, evidence and restrictions (FD 12, 13)
     ...cases,

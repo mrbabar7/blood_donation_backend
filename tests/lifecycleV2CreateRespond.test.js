@@ -96,7 +96,7 @@ test("create: validity choices, Unlimited, a chosen address, or typed location",
 
 test("create: input refusals", async () => {
   assert.equal((await create(makeWorld(), { bloodGroup: "Z+" })).code, "INVALID_BLOOD_GROUP");
-  assert.equal((await create(makeWorld(), { method: "streak" })).code, "METHOD_NOT_AVAILABLE");
+  assert.equal((await create(makeWorld(), { method: "appointment" })).code, "METHOD_NOT_AVAILABLE");
   assert.equal((await create(makeWorld(), { notes: "x".repeat(1001) })).code, "NOTES_TOO_LONG");
   assert.equal((await create(makeWorld(), { donorId: undefined })).code, "DONOR_REQUIRED");
   assert.equal((await create(makeWorld(), { donorId: "ghost" })).code, "DONOR_NOT_FOUND");
@@ -305,7 +305,7 @@ test("every new route sits behind sign-in and the switch; mutations need an Idem
     assert.equal(r.names[1], "requireLifecycleV2", r.path);
     if (r.methods.includes("post")) assert.equal(r.names[2], "idempotency", r.path);
   }
-  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/problem-report", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal"]);
+  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/problem-report", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal", "/campaigns/:id", "/campaigns/:id/actions/:action", "/campaigns/:id/units/:unitId/donor", "/suggestions"].sort());
 });
 
 test("a card built by the service validates against the DonationRequest model", () => {

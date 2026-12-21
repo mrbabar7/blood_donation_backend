@@ -35,6 +35,24 @@ function createLifecycleWorker({ repo, service, isEnabled, clock = () => new Dat
         }
         if (due.length < BATCH) break;
       }
+      // Streak campaigns (T-35, T-37, the Unlimited check-in)
+      if (typeof repo.listDueCampaigns === "function" && typeof service.runCampaignTrigger === "function") {
+        const campSeen = new Set();
+        for (let b = 0; b < MAX_BATCHES; b += 1) {
+          const due = (await repo.listDueCampaigns(clock(), BATCH)).filter((c) => !campSeen.has(String(c._id)));
+          if (!due.length) break;
+          for (const c of due) {
+            campSeen.add(String(c._id));
+            try {
+              const r = await service.runCampaignTrigger(c._id);
+              if (r && r.ok && r.trigger) ran += 1;
+            } catch (err) {
+              log.error(`[lifecycle v2] campaign trigger failed for ${c._id}:`, err && err.message);
+            }
+          }
+          if (due.length < BATCH) break;
+        }
+      }
       // Reminders (FD 6.4), once per deadline value
       let sent = 0;
       const remindSeen = new Set();

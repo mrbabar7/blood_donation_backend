@@ -13,6 +13,8 @@ const requestUnitSchema = new mongoose.Schema(
     attemptCardIds: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest" }], default: [] },
     filledAt: { type: Date, default: null },
     removedAt: { type: Date, default: null },
+    // Streak: the guided replacement offer after a card ends without donation (12h, Q-STK-16 a)
+    offerUntil: { type: Date, default: null },
     version: { type: Number, default: 0 },
   },
   { timestamps: true },

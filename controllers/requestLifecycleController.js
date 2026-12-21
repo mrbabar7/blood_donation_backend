@@ -47,6 +47,19 @@ const MESSAGES = {
   APPEAL_WINDOW_ENDED: "The 7 days to appeal have ended.",
   REASON_REQUIRED: "Please write the reason for your appeal.",
   RESTRICTION_ENDED: "This restriction has ended.",
+  INVALID_UNITS: "A Streak has 2 to 20 units.",
+  INVALID_CAMPAIGN_DATE: "Choose a date that ends at least 24 hours from now.",
+  TOO_MANY_DONORS: "Choose at most one donor per unit.",
+  NO_DONOR_AVAILABLE: "None of these donors can take a request right now.",
+  CAMPAIGN_DECISION_PENDING: "Decide about the campaign deadline first.",
+  CAMPAIGN_NOT_ACTIVE: "This campaign has ended.",
+  CAMPAIGN_UNLIMITED: "This campaign is already Unlimited.",
+  INVALID_EXTENSION: "Extend by 1, 2 or 3 days.",
+  ADJUST_NEEDS_12H: "Adding units needs at least 12 hours before the Campaign Deadline. Extend first.",
+  UNIT_NOT_REMOVABLE: "Units with a committed or completed donor can't be removed.",
+  INVALID_ADJUSTMENT: "Add units or choose units to remove.",
+  UNIT_HAS_CARD: "This unit already has a donor card.",
+  METHOD_NOT_AVAILABLE: "This request method is not available yet.",
 };
 
 const userIdOf = (req) => String(req.user.id || req.user._id);
@@ -97,6 +110,28 @@ exports.addDonor = handle(async (req) => {
 });
 
 exports.releaseAll = handle(async (req) => svc().releaseAll({ userId: userIdOf(req), body: req.body || {} }));
+
+// Streak Parent Campaign (FD 11)
+exports.getCampaign = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().getCampaign({ userId: userIdOf(req), requestId: req.params.id });
+});
+exports.campaignAction = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  const body = req.body || {};
+  if (Array.isArray(body.remove) && body.remove.some((x) => !validId(x))) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().campaignAction({ userId: userIdOf(req), requestId: req.params.id, action: req.params.action, body });
+});
+exports.findAnotherDonor = handle(async (req) => {
+  if (!validId(req.params.id) || !validId(req.params.unitId)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  if (req.body && req.body.donorId && !validId(req.body.donorId)) return { ok: false, status: 404, code: "DONOR_NOT_FOUND" };
+  return svc().findAnotherDonor({ seekerUserId: userIdOf(req), requestId: req.params.id, unitId: req.params.unitId, body: req.body || {} });
+});
+exports.suggestDonors = handle(async (req) => {
+  const q = req.query || {};
+  if (q.requestId && !validId(q.requestId)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().suggestDonors({ seekerUserId: userIdOf(req), query: q });
+});
 
 // Tests replace the service.
 // Step 8: Requests screens and the Home dock.

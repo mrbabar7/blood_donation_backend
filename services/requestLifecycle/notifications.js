@@ -58,6 +58,10 @@ const EVENTS = {
   active_again: { push: BOTH, text: { seeker: ["Request active again", "This request is active again."], donor: ["Request active again", "This request is active again."] } },
   unit_filled: { push: ["donor"], text: { seeker: ["Unit filled", "This unit was filled by another donor."], donor: ["Unit filled", "This unit was filled by another donor."] } },
   donor_donated_elsewhere: { push: ["seeker"], text: { seeker: ["Donor donated elsewhere", "The donor donated for another request. You can find another donor."], donor: ["Request closed", "Closed because you donated for another request."] } },
+  // Streak (FD 14.3): the donor of a card renewed by an extension (Q-NOT-17) or
+  // ended because the campaign ended (Q-NOT-19). The seeker keeps the In-App record.
+  card_renewed: { push: ["donor"], text: { seeker: ["Campaign extended", "The donor's time on this unit was renewed."], donor: ["More time to choose", "The seeker extended the campaign. Your time on this request was renewed."] } },
+  campaign_ended: { push: ["donor"], text: { seeker: ["Card ended", "This card ended because the campaign ended."], donor: ["Request ended", "The seeker's campaign ended, so this request closed."] } },
   account_closed: { push: BOTH, text: { seeker: ["Request closed", "This request closed because an account was closed."], donor: ["Request closed", "This request closed because an account was closed."] } },
   // Prompts and reminders: only the person addressed, In-App and Push.
   checkin: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Do you still need blood?", "Your Unlimited request is open. Do you still need blood?"] } },

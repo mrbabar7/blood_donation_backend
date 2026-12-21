@@ -59,6 +59,9 @@ exports.getV2RequestDetail = async (req, res) => {
     const donors = await donorsById(siblings.map((c) => c.donorId));
     const adminCase = await AdminCase.findOne({ cardId: card._id }).select("_id status").lean();
     const events = await RequestEvent.find({ requestId: { $in: siblings.map((c) => c._id) } }).sort({ at: 1 }).limit(2000).lean();
+    // Streak: the Parent Campaign's own events (CD, decision, extensions, Adjust Units, final)
+    const campaignEvents = parent && parent.campaign ? await RequestEvent.find({ requestId: parent._id }).sort({ at: 1 }).limit(500).lean() : [];
+    const c = parent && parent.campaign;
     const byCard = new Map(siblings.map((c) => [String(c._id), []]));
     for (const e of events) (byCard.get(String(e.requestId)) || []).push(e);
     res.status(200).json({
@@ -66,9 +69,22 @@ exports.getV2RequestDetail = async (req, res) => {
       request: adminRow(card, donors.get(String(card.donorId))),
       case: adminCase ? { id: String(adminCase._id), status: adminCase.status } : null,
       parent: parent
-        ? { id: String(parent._id), method: parent.method, bloodGroup: parent.bloodGroup, notes: parent.notes || "", status: parent.status || null, createdAt: parent.createdAt }
+        ? { id: String(parent._id), method: parent.method, bloodGroup: parent.bloodGroup, notes: parent.notes || "", status: parent.status || null, createdAt: parent.createdAt, unitsTotal: parent.unitsTotal || 1 }
         : null,
-      units: units.map((u) => ({ id: String(u._id), index: u.index, state: u.state, committedCardId: u.committedCardId ? String(u.committedCardId) : null, attempts: (u.attemptCardIds || []).length, filledAt: u.filledAt || null })),
+      campaign: c
+        ? {
+            status: c.status,
+            cd: c.unlimited ? null : c.cd,
+            unlimited: !!c.unlimited,
+            decisionDueAt: c.status === "awaiting_decision" ? c.decisionDueAt : null,
+            endedAt: c.endedAt || null,
+            endedBy: c.endedBy || null,
+            finalAt: c.finalAt || null,
+            completedUnits: c.completedUnits || 0,
+            timeline: timeline(campaignEvents),
+          }
+        : null,
+      units: units.map((u) => ({ id: String(u._id), index: u.index, state: u.state, committedCardId: u.committedCardId ? String(u.committedCardId) : null, attempts: (u.attemptCardIds || []).length, filledAt: u.filledAt || null, removedAt: u.removedAt || null, offerUntil: u.offerUntil || null })),
       cards: siblings.map((c) => ({ ...adminRow(c, donors.get(String(c.donorId))), timeline: timeline(byCard.get(String(c._id)) || []) })),
       timeline: timeline(byCard.get(String(card._id)) || []),
     });

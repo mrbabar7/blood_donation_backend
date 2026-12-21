@@ -64,6 +64,22 @@ function adminRow(card, donor = null) {
 
 // Timeline texts for the RequestEvent types the engine writes.
 const ACTION_TEXT = {
+  // Streak Parent Campaign (FD 11)
+  v2_campaign_created: "Campaign created",
+  v2_campaign_cd_reached: "Campaign Deadline reached: awaiting the seeker's decision",
+  v2_campaign_extend: "Campaign extended",
+  v2_campaign_unlimited: "Campaign made Unlimited",
+  v2_campaign_end: "Campaign ended",
+  v2_campaign_final: "Campaign final status recorded",
+  v2_campaign_units_added: "Units added",
+  v2_campaign_units_removed: "Units removed",
+  v2_campaign_checkin: "Check-in answered: still needed",
+  v2_campaign_checkin_prompt: "Check-in sent",
+  v2_campaign_checkin_second_prompt: "Second check-in sent",
+  v2_campaign_frozen: "Frozen: campaign decision pending",
+  v2_campaign_renewed: "Renewed by a campaign extension",
+  v2_campaign_ended: "Ended: Campaign Ended",
+  v2_campaign_unit_removed: "Ended by Adjust Units",
   v2_created: "Request sent",
   v2_request_edited: "Request edited (notes or location)",
   v2_problem_report: "Problem reported to Support",

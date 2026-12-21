@@ -63,6 +63,59 @@ function createMongoRepo() {
     createUnit: async (doc) => (await RequestUnit.create(doc)).toObject(),
     getUnit: (id) => RequestUnit.findById(id).lean(),
     addUnitAttempt: (unitId, cardId) => RequestUnit.updateOne({ _id: unitId }, { $addToSet: { attemptCardIds: cardId } }),
+    // ---- Streak (FD 11)
+    listUnitsOfRequest: (requestId) => RequestUnit.find({ requestId }).sort({ index: 1 }).lean(),
+    updateUnit: (unitId, set) => RequestUnit.updateOne({ _id: unitId }, { $set: set, $inc: { version: 1 } }),
+    /** Campaigns the worker must look at now (partial index on campaign.nextAt). */
+    listDueCampaigns: (now, limit) =>
+      BloodRequest.find({ "campaign.nextAt": { $lte: now } }).sort({ "campaign.nextAt": 1 }).limit(limit).select("_id").lean(),
+    /**
+     * Donors who could be suggested for a campaign: same blood group, the seeker's
+     * area first, with the discovery filters (FD 15). The requestability check then
+     * decides donor by donor.
+     */
+    listCandidateDonors: async ({ seekerUserId, bloodGroup, city, province, limit, now }) => {
+      const { exactAreaRegex } = require("../../utils/donorMatching");
+      const base = {
+        userId: { $ne: seekerUserId },
+        bloodType: bloodGroup,
+        isSuspended: { $ne: true },
+        isBlacklisted: { $ne: true },
+        appearsInPublicSearch: { $ne: false },
+        visibilityScope: { $ne: "hidden" },
+        donorType: { $ne: "COMPENSATION" },
+        commitmentCardId: null,
+        activeDonationRequestId: null,
+        requestRestrictedUntil: { $not: { $gt: now } },
+        nextAvailableDate: { $not: { $gt: now } },
+        availabilitySwitch: { $ne: false },
+      };
+      const fields = "fullName bloodType district province city userId";
+      const local = city
+        ? await Donor.find({ ...base, $or: [{ district: exactAreaRegex(city) }, { city: exactAreaRegex(city) }] }).select(fields).limit(limit).lean()
+        : [];
+      if (local.length >= limit) return local;
+      const more = await Donor.find({ ...base, _id: { $nin: local.map((d) => d._id) }, ...(province ? { province: exactAreaRegex(province) } : {}) })
+        .select(fields)
+        .limit(limit - local.length)
+        .lean();
+      return [...local, ...more];
+    },
+    /** Open new-engine cards per donor by stage (Pending and Accepted, held ones included; D-25). */
+    countOpenCardsOfDonors: async (donorIds) => {
+      const rows = await DonationRequest.aggregate([
+        { $match: { ...V2, donorId: { $in: donorIds }, "lc.final.status": null, "lc.stage": { $in: ["pending", "accepted"] } } },
+        { $group: { _id: { donorId: "$donorId", stage: "$lc.stage" }, n: { $sum: 1 } } },
+      ]);
+      const out = new Map();
+      for (const r of rows) {
+        const k = String(r._id.donorId);
+        const x = out.get(k) || { pending: 0, accepted: 0 };
+        x[r._id.stage] = r.n;
+        out.set(k, x);
+      }
+      return out;
+    },
 
     /** Creates a card. Throws { code: 11000 } if the pair already has an open card. */
     createCard: async (doc) =>

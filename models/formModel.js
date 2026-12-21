@@ -406,6 +406,15 @@ const requestSchema = new mongoose.Schema(
             startedAt: { type: Date, default: null },
             at: { type: Date, default: null },
             pausedRemainingMs: { type: Number, default: null },
+            // Streak: the window ends AT the Campaign Deadline, so the campaign decides (FD 11.5)
+            capped: { type: Boolean, default: undefined },
+          },
+          // Streak: the shared Campaign Deadline (null = Unlimited) and, while frozen at
+          // the CD, the countdown the card had before (FD 11.5).
+          cd: { type: Date, default: null },
+          frozenFrom: {
+            type: new mongoose.Schema({ kind: { type: String, default: null }, at: { type: Date, default: null } }, { _id: false }),
+            default: null,
           },
           // Unlimited Simple Pending cards: the 72h check-in (Q-SIM-7).
           checkIn: {

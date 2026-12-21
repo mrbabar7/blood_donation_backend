@@ -30,7 +30,7 @@ function makeWorld() {
       return hits.length ? new Date(Math.max(...hits)) : null;
     },
     createRequest: async (doc) => {
-      const r = { _id: id("req"), version: 0, ...copy(doc) };
+      const r = { _id: id("req"), version: 0, createdAt: new Date(clock.now), ...copy(doc) };
       db.requests.push(r);
       return copy(r);
     },
@@ -43,12 +43,33 @@ function makeWorld() {
       return copy(r);
     },
     createUnit: async (doc) => {
-      const u = { _id: id("unit"), state: "open", attemptCardIds: [], ...copy(doc) };
+      const u = { _id: id("unit"), state: "open", attemptCardIds: [], offerUntil: null, ...copy(doc), requestId: String(doc.requestId) };
       db.units.push(u);
       return copy(u);
     },
     getUnit: async (uid) => copy(db.units.find((u) => u._id === String(uid))) || null,
     addUnitAttempt: async (uid, cid) => db.units.find((u) => u._id === String(uid)).attemptCardIds.push(cid),
+    listUnitsOfRequest: async (rid) => copy(db.units.filter((u) => u.requestId === String(rid)).sort((a, b) => a.index - b.index)),
+    updateUnit: async (uid, set) => Object.assign(db.units.find((u) => u._id === String(uid)), copy(set)),
+    listDueCampaigns: async (now, limit) =>
+      copy(db.requests.filter((r) => r.campaign && r.campaign.nextAt && new Date(r.campaign.nextAt) <= now).slice(0, limit).map((r) => ({ _id: r._id }))),
+    listCandidateDonors: async ({ seekerUserId, bloodGroup, limit, now }) =>
+      copy(
+        db.donors
+          .filter((d) => d.userId !== String(seekerUserId) && d.bloodType === bloodGroup && !d.isSuspended && !d.commitmentCardId && !d.activeDonationRequestId)
+          .filter((d) => !(d.nextAvailableDate && new Date(d.nextAvailableDate) > now) && d.availabilitySwitch !== false)
+          .slice(0, limit),
+      ),
+    countOpenCardsOfDonors: async (donorIds) => {
+      const out = new Map();
+      for (const c of db.cards) {
+        if (c.lc.final.status || !["pending", "accepted"].includes(c.lc.stage) || !donorIds.map(String).includes(c.donorId)) continue;
+        const x = out.get(c.donorId) || { pending: 0, accepted: 0 };
+        x[c.lc.stage] += 1;
+        out.set(c.donorId, x);
+      }
+      return out;
+    },
     createCard: async (doc) => {
       if (repo.failNextCreateWithDuplicate) {
         repo.failNextCreateWithDuplicate = false;

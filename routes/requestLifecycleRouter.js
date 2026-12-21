@@ -40,4 +40,10 @@ router.post("/cards/:id/appeal", protect, requireLifecycleV2, idempotency, contr
 router.get("/restrictions", protect, requireLifecycleV2, controller.myRestrictions);
 router.post("/restrictions/:id/appeal", protect, requireLifecycleV2, idempotency, controller.appealRestriction);
 
+// Streak Parent Campaign (FD 11; UI/UX H). Created with POST /requests, method "streak".
+router.get("/suggestions", protect, requireLifecycleV2, controller.suggestDonors);
+router.get("/campaigns/:id", protect, requireLifecycleV2, controller.getCampaign);
+router.post("/campaigns/:id/actions/:action", protect, requireLifecycleV2, idempotency, controller.campaignAction);
+router.post("/campaigns/:id/units/:unitId/donor", protect, requireLifecycleV2, idempotency, controller.findAnotherDonor);
+
 module.exports = router;
