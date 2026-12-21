@@ -12,6 +12,7 @@
 const sm = require("./stateMachine");
 const timers = require("./timers");
 const requestability = require("./requestability");
+const seekability = require("./seekability");
 const { STAGE, FINAL } = require("./statuses");
 
 const { T } = timers;
@@ -311,9 +312,8 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
    * Donors who can take a request from this seeker now, for a new campaign or a
    * replacement. Never suggested (FD 11.3): donors already active with this seeker,
    * the donor who declined in the last 24h, committed, resting, unavailable and
-   * restricted donors (the requestability check). Ordered by open workload
-   * (Pending, Accepted and On Hold cards, D-23 / D-25) and then name; Seekability's
-   * percentage itself is not computed here (DEV-1).
+   * restricted donors (the requestability check). Ordered by Seekability (fewest
+   * open requests of either engine, D-23 / D-25) and then name.
    */
   async function suggestDonors({ seekerUserId, query = {} }) {
     const now = clock();
@@ -338,13 +338,12 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
       const facts = await requestability.loadFacts(repo, { seekerUserId, donorId: d._id, now });
       if (requestability.evaluate(facts, now).ok) checked.push(d);
     }
-    const workload = await repo.countOpenCardsOfDonors(checked.map((d) => d._id));
+    const ids = checked.map((d) => d._id);
+    const [workload, legacy] = await Promise.all([repo.countOpenCardsOfDonors(ids), repo.countLegacyOpenOfDonors ? repo.countLegacyOpenOfDonors(ids) : new Map()]);
     const load = (d) => workload.get(String(d._id)) || { pending: 0, accepted: 0 };
-    checked.sort((a, b) => {
-      const la = load(a);
-      const lb = load(b);
-      return la.pending + la.accepted - (lb.pending + lb.accepted) || String(a.fullName || "").localeCompare(String(b.fullName || ""));
-    });
+    const openOf = (d) => load(d).pending + load(d).accepted + (legacy.get(String(d._id)) || 0);
+    // Highest Seekability first (= fewest open requests), then name
+    checked.sort((a, b) => openOf(a) - openOf(b) || String(a.fullName || "").localeCompare(String(b.fullName || "")));
     const page = checked.slice(skip, skip + count);
     return {
       ok: true,
@@ -355,7 +354,7 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
         bloodType: d.bloodType || "",
         district: d.district || d.city || "",
         province: d.province || "",
-        lifecycle: { openCardId: null, rejectionBlockUntil: null, ...load(d) },
+        lifecycle: { openCardId: null, rejectionBlockUntil: null, ...load(d), open: openOf(d), seekability: seekability.seekabilityOf(d, openOf(d), now).percent },
       })),
       total: checked.length,
       nextSkip: skip + count < checked.length ? skip + count : null,

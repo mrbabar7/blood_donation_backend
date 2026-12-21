@@ -70,6 +70,14 @@ function makeWorld() {
       }
       return out;
     },
+    countLegacyOpenOfDonors: async (donorIds) => {
+      const out = new Map();
+      for (const r of db.legacyOpen) {
+        if (!donorIds.map(String).includes(String(r.donorId)) || !["pending", "accepted", "on_hold", undefined].includes(r.status)) continue;
+        out.set(String(r.donorId), (out.get(String(r.donorId)) || 0) + 1);
+      }
+      return out;
+    },
     createCard: async (doc) => {
       if (repo.failNextCreateWithDuplicate) {
         repo.failNextCreateWithDuplicate = false;

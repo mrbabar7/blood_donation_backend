@@ -449,7 +449,7 @@ test("suggested donors: never active with the seeker, committed, resting or bloc
   }
   const r = await must(w.svc.suggestDonors({ seekerUserId: w.seeker, query: { requestId: id, count: 5 } }));
   assert.deepEqual(r.donors.map((d) => d._id), [d4._id, d3._id]);
-  assert.deepEqual(r.donors[1].lifecycle, { openCardId: null, rejectionBlockUntil: null, pending: 2, accepted: 0 });
+  assert.deepEqual(r.donors[1].lifecycle, { openCardId: null, rejectionBlockUntil: null, pending: 2, accepted: 0, open: 2, seekability: 80 });
   assert.ok(!r.donors.some((d) => ds.map((x) => x._id).includes(d._id)));
   // Show More pages through the rest
   const p2 = await must(w.svc.suggestDonors({ seekerUserId: w.seeker, query: { requestId: id, count: 1, skip: 1 } }));

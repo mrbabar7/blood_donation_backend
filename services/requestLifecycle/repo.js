@@ -117,6 +117,15 @@ function createMongoRepo() {
       return out;
     },
 
+    /** Seekability: legacy requests still Pending, Accepted or On Hold, per donor (Map id -> n). */
+    countLegacyOpenOfDonors: async (donorIds) => {
+      const rows = await DonationRequest.aggregate([
+        { $match: { engine: { $ne: ENGINE_V2 }, donorId: { $in: donorIds }, status: { $in: ["pending", "accepted", "on_hold"] } } },
+        { $group: { _id: "$donorId", n: { $sum: 1 } } },
+      ]);
+      return new Map(rows.map((r) => [String(r._id), r.n]));
+    },
+
     /** Creates a card. Throws { code: 11000 } if the pair already has an open card. */
     createCard: async (doc) =>
       (
