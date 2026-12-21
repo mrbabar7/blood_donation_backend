@@ -23,6 +23,15 @@ const MESSAGES = {
   rejected: { to: "seeker", title: "Donor can't help now", message: () => "The donor can't help now. You can find another donor." },
   withdrawn: { to: "seeker", title: "Donor withdrew", message: () => "The donor can no longer help. You can find another donor." },
   cancelled_by_seeker: { to: "donor", title: "Request cancelled", message: () => "The seeker cancelled this request." },
+  seeker_selected: { to: "seeker", title: "The donor chose you", message: () => "The donor chose you. Please confirm the arrangement within 12 hours." },
+  selection_cancelled: { to: "seeker", title: "Selection cancelled", message: () => "The donor cancelled the selection. The request is back to Accepted." },
+  ended_by_seeker: { to: "donor", title: "Request ended", message: () => "The seeker no longer needs this donor." },
+  released: { to: "seeker", title: "Donor released the request", message: () => "The donor released this request. You can find another donor." },
+  on_hold: { to: "seeker", title: "Request on hold", message: () => "This request is on hold for now." },
+  active_again: { to: "both", title: "Request active again", message: () => "This request is active again." },
+  unit_filled: { to: "both", title: "Unit filled", message: () => "This unit was filled by another donor." },
+  donor_donated_elsewhere: { to: "both", title: "Donor donated elsewhere", message: () => "The donor donated for another request." },
+  account_closed: { to: "both", title: "Request closed", message: () => "This request closed because an account was closed." },
 };
 
 const err = (status, code, extra = {}) => ({ ok: false, status, code, ...extra });
@@ -67,22 +76,25 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     seekerPhone: str(a.phone),
   });
 
-  async function notify(card, event, version) {
+  async function notify(card, event, version, toOverride) {
     const m = MESSAGES[event];
     if (!m || !inApp) return;
-    let userId = card.seekerId;
-    if (m.to === "donor") {
+    const to = toOverride || m.to;
+    const targets = [];
+    if (to === "seeker" || to === "both") targets.push(card.seekerId);
+    if (to === "donor" || to === "both") {
       const donor = await repo.getDonor(card.donorId);
-      if (!donor) return;
-      userId = donor.userId;
+      if (donor) targets.push(donor.userId);
     }
-    await inApp.recordOnce({
-      userId,
-      eventKey: `v2:${card._id}:${event}:v${version}`,
-      title: m.title,
-      message: m.message(card),
-      data: { screen: "RequestCard", params: { cardId: String(card._id) }, requestId: String(card._id), engine: "v2" },
-    });
+    for (const userId of targets) {
+      await inApp.recordOnce({
+        userId,
+        eventKey: `v2:${card._id}:${event}:v${version}`,
+        title: m.title,
+        message: m.message(card),
+        data: { screen: "RequestCard", params: { cardId: String(card._id) }, requestId: String(card._id), engine: "v2" },
+      });
+    }
   }
 
   async function record(card, type, actor, at, data = {}) {
@@ -219,6 +231,90 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     return { ok: true, status: 200, card: await view(card, role, clock()) };
   }
 
+  // ---------------------------------------------------------------- other cards
+  // Changes the engine makes to OTHER cards because of one card's transition (holds,
+  // reactivation, system endings). Each is its own compare-and-set; on a conflict
+  // the card is re-read and the change re-applied, up to 3 times. A card that has
+  // meanwhile become final or committed is left alone (first final event wins).
+  async function changeCard(cardId, apply, type, now) {
+    for (let i = 0; i < 3; i += 1) {
+      const card = await repo.getCard(cardId);
+      if (!card || sm.isFinal(card.lc)) return null;
+      const r = apply(card.lc);
+      if (!r.ok || r.lc === card.lc) return null;
+      const saved = await repo.casCard(card._id, card.lc.version || 0, r.lc);
+      if (!saved) continue;
+      await record(saved, type, { role: "system" }, now, {
+        holdReasons: saved.lc.holdReasons,
+        final: saved.lc.final && saved.lc.final.status,
+      });
+      for (const e of r.effects) if (e.kind === "notify") await notify(saved, e.event, saved.lc.version, e.to);
+      return saved;
+    }
+    return null;
+  }
+
+  const holdAll = async (cards, reason, now) => {
+    for (const c of cards) await changeCard(c._id, (lc) => sm.addHold(lc, reason, now), `v2_hold_${reason}`, now);
+  };
+  const clearAll = async (cards, reason, now) => {
+    for (const c of cards) {
+      if ((c.lc.holdReasons || []).includes(reason)) await changeCard(c._id, (lc) => sm.clearHold(lc, reason, now), `v2_resume_${reason}`, now);
+    }
+  };
+  const endAll = async (cards, status, now) => {
+    for (const c of cards) await changeCard(c._id, (lc) => sm.endBySystem(lc, status, now), `v2_end_${status}`, now);
+  };
+
+  /** Applies the side effects of a saved transition (FD 7, 8, 9). Returns app hints. */
+  async function applyEffects(saved, effects, now) {
+    const hints = [];
+    const donorId = saved.donorId;
+    const unitId = saved.lc.unitId;
+    for (const e of effects) {
+      switch (e.kind) {
+        case "notify":
+          await notify(saved, e.event, saved.lc.version, e.to);
+          break;
+        case "offer_find_another":
+          hints.push("find_another_donor");
+          break;
+        case "hold_donor_other_cards": // Donor Busy on the donor's other open cards (T-09)
+          await holdAll(await repo.listOpenCardsOfDonor(donorId, saved._id), e.reason, now);
+          break;
+        case "hold_unit_candidates": // Unit Being Arranged on the Unit's other candidates (T-10)
+          await holdAll(await repo.listOpenCardsOfUnit(unitId, saved._id), e.reason, now);
+          break;
+        case "lock_end": // the commitment ends: Lock and the Unit claim are released
+          await repo.releaseLock(donorId, saved._id);
+          await repo.releaseUnit(unitId, saved._id);
+          break;
+        case "reactivate_holds": // T-11: holds caused by this commitment clear
+          await clearAll(await repo.listOpenCardsOfDonor(donorId, saved._id), "donor_busy", now);
+          await clearAll(await repo.listOpenCardsOfUnit(unitId, saved._id), "unit_being_arranged", now);
+          break;
+        case "end_donor_held_cards": {
+          // Mark as Complete: the donor's held cards end as Donor Donated Elsewhere (T-13)
+          const held = (await repo.listOpenCardsOfDonor(donorId, saved._id)).filter((c) => (c.lc.holdReasons || []).includes("donor_busy"));
+          await endAll(held, e.status, now);
+          break;
+        }
+        case "end_unit_candidates": // the Unit's other open cards end as Unit Filled (T-13)
+          await endAll(await repo.listOpenCardsOfUnit(unitId, saved._id), e.status, now);
+          break;
+        case "unit_filled":
+          await repo.fillUnit(unitId, saved._id, now);
+          break;
+        default:
+          // lock_start is claimed before the card is written; unit_reopen is part of
+          // lock_end; rejection_block is derived from the Rejected card itself.
+          // reveal_contact and eligibility_90d are served from Step 5.
+          break;
+      }
+    }
+    return hints;
+  }
+
   // ---------------------------------------------------------------- actions
   async function act({ userId, cardId, action, body = {} }) {
     const now = clock();
@@ -246,11 +342,28 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
       if (result.code === "REQUEST_CHANGED") return changed();
       return { ...result, card: await view(card, role, now) };
     }
+
+    // Choose the Seeker: claim the Commitment Lock, then the Unit, before the card
+    // moves (D-22, D-18 B). A failed claim undoes the earlier one.
+    const undo = [];
+    if (result.effects.some((e) => e.kind === "lock_start")) {
+      if (!(await repo.claimLock(card.donorId, card._id))) return changed({ reason: "DONOR_COMMITTED" });
+      undo.push(() => repo.releaseLock(card.donorId, card._id));
+      if (!(await repo.claimUnit(card.lc.unitId, card._id))) {
+        for (const u of undo) await u();
+        return changed({ reason: "UNIT_BEING_ARRANGED" });
+      }
+      undo.push(() => repo.releaseUnit(card.lc.unitId, card._id));
+    }
+
     const next = result.lc;
     if (next.final && next.final.status) next.final.byUserId = userId;
     const saved = await repo.casCard(card._id, card.lc.version || 0, next);
-    // Another change was recorded first: the first event wins (D-42)
-    if (!saved) return changed();
+    if (!saved) {
+      // Another change was recorded first: the first event wins (D-42)
+      for (const u of undo.reverse()) await u();
+      return changed();
+    }
 
     await record(saved, `v2_${action}`, { userId, role }, now, {
       from: card.lc.stage,
@@ -258,16 +371,75 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
       final: saved.lc.final && saved.lc.final.status,
       reason,
     });
-    const hints = [];
-    for (const e of result.effects) {
-      if (e.kind === "notify") await notify(saved, e.event, saved.lc.version);
-      else if (e.kind === "offer_find_another") hints.push("find_another_donor");
-      // rejection_block: derived from the Rejected card itself (requestability.js)
-    }
+    const hints = await applyEffects(saved, result.effects, now);
     return { ok: true, status: 200, card: await view(saved, role, now), next: hints };
   }
 
-  return { createSimpleRequest, editRequest, getCard, act };
+  /** Release All (FD 7): the donor releases every card held as Donor Busy. */
+  async function releaseAll({ userId, body = {} }) {
+    const donor = await repo.getDonorByUserId(userId);
+    if (!donor) return err(404, "NOT_FOUND");
+    const held = (await repo.listOpenCardsOfDonor(donor._id, null)).filter((c) => (c.lc.holdReasons || []).includes("donor_busy"));
+    const released = [];
+    for (const c of held) {
+      const r = await act({ userId, cardId: c._id, action: "release", body: { reason: body.reason } });
+      if (r.ok) released.push(String(c._id));
+    }
+    return { ok: true, status: 200, released };
+  }
+
+  // ---------------------------------------------------------------- Add / Find Another Donor
+  // A new candidate card on the SAME Unit (D-19; RL-04, RL-21). Used for "Add Another
+  // Donor for This Unit" and "Find Another Donor" after a card ends. If another
+  // candidate is already past Choose, the new card starts On Hold (Unit Being Arranged).
+  async function addDonor({ seekerUserId, requestId, body = {} }) {
+    const now = clock();
+    const request = await repo.getRequest(requestId);
+    if (!request || !sameId(request.seekerId, seekerUserId)) return err(404, "NOT_FOUND");
+    if (request.method !== "simple") return err(400, "METHOD_NOT_AVAILABLE");
+    if (!body.donorId) return err(400, "DONOR_REQUIRED");
+    const cards = await repo.listCardsOfRequest(request._id);
+    const unitId = cards.length ? cards[0].lc.unitId : null;
+    const unit = unitId ? await repo.getUnit(unitId) : null;
+    if (!unit || unit.state === "filled" || unit.state === "removed") return err(409, "UNIT_CLOSED");
+
+    const verdict = await requestability.check(repo, { seekerUserId, donorId: body.donorId, now });
+    if (!verdict.ok) return verdict;
+
+    let lc = sm.newSimpleCard({ parentRequestId: request._id, unitId: unit._id, validity: request.validity || {}, now });
+    if (unit.state === "in_progress") lc = sm.addHold(lc, "unit_being_arranged", now).lc;
+    let card;
+    try {
+      card = await repo.createCard({
+        seekerId: seekerUserId,
+        donorId: body.donorId,
+        requestedBloodType: request.bloodGroup,
+        seekerName: request.seekerName,
+        seekerPhone: request.seekerPhone,
+        seekerLocation: { province: request.location.province, city: request.location.city, addressLine: request.location.addressLine },
+        requestedAt: now,
+        lc,
+      });
+    } catch (e) {
+      if (e && e.code === 11000) return err(409, "ALREADY_REQUESTED");
+      throw e;
+    }
+    await repo.addUnitAttempt(unit._id, card._id);
+    await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "simple", addedToUnit: String(unit._id) });
+    await notify(card, "request_received", card.lc.version);
+    return { ok: true, status: 201, card: await view(card, "seeker", now) };
+  }
+
+  return {
+    createSimpleRequest,
+    editRequest,
+    getCard,
+    act,
+    releaseAll,
+    addDonor,
+    // Tests drive the effect runner directly for transitions served in later steps.
+    __applyEffectsForTest: (saved, effects) => applyEffects(saved, effects, clock()),
+  };
 }
 
 module.exports = { createRequestLifecycleService, BLOOD_GROUPS, VALIDITY_HOURS };

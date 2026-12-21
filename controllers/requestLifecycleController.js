@@ -22,6 +22,7 @@ const MESSAGES = {
   DONOR_UNAVAILABLE: "This donor is not available for requests.",
   DONOR_RESTING: "This donor is not eligible yet.",
   ADDRESS_REQUIRED: "Please add an address for this request.",
+  UNIT_CLOSED: "This unit is already filled.",
 };
 
 const userIdOf = (req) => String(req.user.id || req.user._id);
@@ -64,6 +65,14 @@ exports.act = handle(async (req) => {
   if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
   return svc().act({ userId: userIdOf(req), cardId: req.params.id, action: req.params.action, body: req.body || {} });
 });
+
+exports.addDonor = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  if (req.body && req.body.donorId && !validId(req.body.donorId)) return { ok: false, status: 404, code: "DONOR_NOT_FOUND" };
+  return svc().addDonor({ seekerUserId: userIdOf(req), requestId: req.params.id, body: req.body || {} });
+});
+
+exports.releaseAll = handle(async (req) => svc().releaseAll({ userId: userIdOf(req), body: req.body || {} }));
 
 // Tests replace the service.
 exports.__setService = (s) => {

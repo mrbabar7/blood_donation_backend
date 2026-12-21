@@ -6,103 +6,10 @@ const assert = require("node:assert/strict");
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-secret";
 const requestability = require("../services/requestLifecycle/requestability");
-const { createRequestLifecycleService } = require("../services/requestLifecycle/service");
 const { FINAL, STAGE } = require("../services/requestLifecycle/statuses");
 
-const H = 3600 * 1000;
-const T0 = Date.UTC(2026, 0, 5, 4, 0, 0);
 
-// ------------------------------------------------------------------ fakes
-let seq = 0;
-const id = (p) => `${p}${(++seq).toString().padStart(4, "0")}`;
-const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
-
-function makeWorld() {
-  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], legacyOpen: [], completionBlocked: new Set() };
-  const clock = { now: T0 };
-  const repo = {
-    getDonor: async (donorId) => copy(db.donors.find((d) => d._id === String(donorId))) || null,
-    getDonorByUserId: async (userId) => copy(db.donors.find((d) => d.userId === String(userId))) || null,
-    isBlockedBetween: async (a, b) => db.blocks.some(([x, y]) => (x === a && y === b) || (x === b && y === a)),
-    seekerCompletionBlock: async (s) => (db.completionBlocked.has(s) ? "legacy1" : null),
-    getAddress: async (aid, uid) => copy(db.addresses.find((a) => a._id === aid && a.user === uid)) || null,
-    getPrimaryAddress: async (uid) => copy(db.addresses.find((a) => a.user === uid && a.isPrimary)) || null,
-    findOpenLegacyRequest: async (s, d) => db.legacyOpen.find((r) => r.seekerId === s && r.donorId === String(d)) || null,
-    findOpenV2Card: async (s, d) => db.cards.find((c) => c.seekerId === s && c.donorId === String(d) && !c.lc.final.status) || null,
-    lastRejectionAt: async (s, d, since) => {
-      const hits = db.cards
-        .filter((c) => c.seekerId === s && c.donorId === String(d) && c.lc.final.status === FINAL.REJECTED && new Date(c.lc.final.at) > since)
-        .map((c) => new Date(c.lc.final.at).getTime());
-      return hits.length ? new Date(Math.max(...hits)) : null;
-    },
-    createRequest: async (doc) => {
-      const r = { _id: id("req"), version: 0, ...copy(doc) };
-      db.requests.push(r);
-      return copy(r);
-    },
-    getRequest: async (rid) => copy(db.requests.find((r) => r._id === String(rid))) || null,
-    casRequest: async (rid, version, set) => {
-      const r = db.requests.find((x) => x._id === String(rid) && x.version === version);
-      if (!r) return null;
-      Object.assign(r, copy(set));
-      r.version += 1;
-      return copy(r);
-    },
-    createUnit: async (doc) => {
-      const u = { _id: id("unit"), state: "open", attemptCardIds: [], ...copy(doc) };
-      db.units.push(u);
-      return copy(u);
-    },
-    getUnit: async (uid) => copy(db.units.find((u) => u._id === uid)),
-    addUnitAttempt: async (uid, cid) => db.units.find((u) => u._id === String(uid)).attemptCardIds.push(cid),
-    createCard: async (doc) => {
-      if (repo.failNextCreateWithDuplicate) {
-        repo.failNextCreateWithDuplicate = false;
-        const e = new Error("dup");
-        e.code = 11000;
-        throw e;
-      }
-      const c = { _id: id("card"), engine: "v2", status: "lifecycle_v2", createdAt: new Date(clock.now), contactRevealedAt: null, ...copy(doc), donorId: String(doc.donorId) };
-      db.cards.push(c);
-      return copy(c);
-    },
-    getCard: async (cid) => copy(db.cards.find((c) => c._id === String(cid))) || null,
-    casCard: async (cid, version, lc) => {
-      if (repo.loseNextCas) {
-        repo.loseNextCas = false;
-        return null;
-      }
-      const c = db.cards.find((x) => x._id === String(cid) && (x.lc.version || 0) === version);
-      if (!c) return null;
-      c.lc = copy(lc);
-      return copy(c);
-    },
-    setOpenCardsLocation: async (rid, loc) =>
-      db.cards.filter((c) => c.lc.parentRequestId === String(rid) && !c.lc.final.status).forEach((c) => (c.seekerLocation = copy(loc))),
-    listCardsOfRequest: async (rid) => copy(db.cards.filter((c) => c.lc.parentRequestId === String(rid))),
-    appendEvent: async (ev) => {
-      if (db.events.some((e) => e.eventKey === ev.eventKey)) return false;
-      db.events.push(copy(ev));
-      return true;
-    },
-  };
-  const inApp = {
-    recordOnce: async (n) => {
-      if (db.notes.some((x) => x.userId === String(n.userId) && x.eventKey === n.eventKey)) return { created: false };
-      db.notes.push({ ...copy(n), userId: String(n.userId) });
-      return { created: true };
-    },
-  };
-  const svc = createRequestLifecycleService({ repo, inApp, clock: () => new Date(clock.now) });
-
-  // people
-  const seeker = "user-seeker";
-  const donorUser = "user-donor";
-  db.addresses.push({ _id: "addr1", user: seeker, isPrimary: true, fullName: "Ali", phone: "0300-1111111", province: "Punjab", city: "Lahore", addressLine: "12 Mall Road" });
-  db.addresses.push({ _id: "addr2", user: seeker, isPrimary: false, fullName: "Ali", phone: "0300-1111111", province: "Sindh", city: "Karachi", addressLine: "5 Clifton" });
-  db.donors.push({ _id: "donor1", userId: donorUser, fullName: "Bilal", bloodType: "O+", mobileNumber: "0311-2222222", isAvailable: true, availabilitySwitch: null, nextAvailableDate: null, isSuspended: false, activeDonationRequestId: null, commitmentCardId: null, acceptBlockedUntil: null });
-  return { db, repo, svc, clock, seeker, donorUser, advance: (h) => (clock.now += h * H) };
-}
+const { makeWorld, T0, H } = require("./helpers/lifecycleWorld");
 
 const create = (w, body = {}) => w.svc.createSimpleRequest({ seekerUserId: w.seeker, body: { donorId: "donor1", bloodGroup: "O+", ...body } });
 const act = (w, userId, cardId, action, body) => w.svc.act({ userId, cardId, action, body });
@@ -244,8 +151,8 @@ test("Accept: donor accepts, seeker notified once, chat opens, contact stays hid
   assert.equal(r.card.chatState, "open");
   assert.equal(r.card.deadline.kind, "post_accept");
   assert.equal(r.card.deadline.at, new Date(T0 + 24 * H).toISOString()); // max(A+12h, min(A+24h, T1))
-  // only served actions are offered (Choose arrives in Step 4)
-  assert.deepEqual(names(r.card), ["cant_help_now"]);
+  // only served actions are offered
+  assert.deepEqual(names(r.card), ["choose", "cant_help_now"]);
   const toSeeker = w.db.notes.filter((n) => n.userId === w.seeker);
   assert.equal(toSeeker.length, 1);
   assert.equal(w.db.events.at(-1).type, "v2_accept");
@@ -277,7 +184,7 @@ test("authorization: role and stage decide; outsiders get 404", async () => {
   assert.equal((await act(w, w.donorUser, card.id, "cancel_request")).code, "REQUEST_CHANGED");
   assert.equal((await act(w, "stranger", card.id, "accept")).status, 404);
   assert.equal((await w.svc.getCard({ userId: "stranger", cardId: card.id })).status, 404);
-  assert.equal((await act(w, w.donorUser, card.id, "choose")).code, "UNKNOWN_ACTION"); // not served yet
+  assert.equal((await act(w, w.donorUser, card.id, "confirm_arrangement")).code, "UNKNOWN_ACTION"); // not served yet
   assert.equal((await act(w, w.donorUser, "missing", "accept")).status, 404);
 });
 
@@ -398,7 +305,7 @@ test("every new route sits behind sign-in and the switch; mutations need an Idem
     assert.equal(r.names[1], "requireLifecycleV2", r.path);
     if (r.methods.includes("post")) assert.equal(r.names[2], "idempotency", r.path);
   }
-  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards/:id", "/cards/:id/actions/:action", "/engine", "/requests", "/requests/:id"]);
+  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards/:id", "/cards/:id/actions/:action", "/donor/release-all", "/engine", "/requests", "/requests/:id", "/requests/:id/donors"]);
 });
 
 test("a card built by the service validates against the DonationRequest model", () => {

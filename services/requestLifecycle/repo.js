@@ -87,6 +87,41 @@ function createMongoRepo() {
     listCardsOfRequest: (requestId) =>
       DonationRequest.find({ ...V2, "lc.parentRequestId": requestId }).sort({ createdAt: 1 }).lean(),
 
+    listOpenCardsOfDonor: (donorId, exceptCardId) =>
+      DonationRequest.find({ ...V2, donorId, "lc.final.status": null, _id: { $ne: exceptCardId } }).lean(),
+    listOpenCardsOfUnit: (unitId, exceptCardId) =>
+      DonationRequest.find({ ...V2, "lc.unitId": unitId, "lc.final.status": null, _id: { $ne: exceptCardId } }).lean(),
+
+    // ---- Commitment Lock (FD 8, D-22) and Unit claim (one candidate per Unit past Choose)
+    // Single-document compare-and-set, like the legacy activeDonationRequestId mutex.
+    // The Lock is refused while the donor holds a commitment in EITHER engine (TB-3).
+    claimLock: async (donorId, cardId) => {
+      const r = await Donor.updateOne(
+        { _id: donorId, commitmentCardId: null, activeDonationRequestId: null },
+        { $set: { commitmentCardId: cardId } },
+      );
+      return r.modifiedCount === 1;
+    },
+    releaseLock: (donorId, cardId) =>
+      Donor.updateOne({ _id: donorId, commitmentCardId: cardId }, { $set: { commitmentCardId: null } }),
+    claimUnit: async (unitId, cardId) => {
+      const r = await RequestUnit.updateOne(
+        { _id: unitId, committedCardId: null, state: "open" },
+        { $set: { committedCardId: cardId, state: "in_progress" }, $inc: { version: 1 } },
+      );
+      return r.modifiedCount === 1;
+    },
+    releaseUnit: (unitId, cardId) =>
+      RequestUnit.updateOne(
+        { _id: unitId, committedCardId: cardId, state: "in_progress" },
+        { $set: { committedCardId: null, state: "open" }, $inc: { version: 1 } },
+      ),
+    fillUnit: (unitId, cardId, at) =>
+      RequestUnit.updateOne(
+        { _id: unitId, state: { $in: ["open", "in_progress"] } },
+        { $set: { state: "filled", committedCardId: cardId, filledAt: at }, $inc: { version: 1 } },
+      ),
+
     // ---- history (append-only; eventKey makes a retry write nothing)
     appendEvent: async (ev) => {
       try {

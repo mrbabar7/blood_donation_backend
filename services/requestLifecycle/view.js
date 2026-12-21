@@ -8,7 +8,17 @@ const { formatPktClock, pktDateKey } = require("../../utils/pkt");
 
 // Actions the API serves so far. Later Phase 1 steps add to this list; an action
 // not on it is never offered, so the app never shows a button the server refuses.
-const SERVED_ACTIONS = new Set(["accept", "cant_help_now", "cancel_request"]);
+const SERVED_ACTIONS = new Set([
+  // Step 3
+  "accept",
+  "cant_help_now",
+  "cancel_request",
+  // Step 4
+  "choose",
+  "cancel_selection",
+  "release",
+  "no_longer_need",
+]);
 
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 

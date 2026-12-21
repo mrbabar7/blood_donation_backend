@@ -22,4 +22,8 @@ router.patch("/requests/:id", protect, requireLifecycleV2, controller.editReques
 router.get("/cards/:id", protect, requireLifecycleV2, controller.getCard);
 router.post("/cards/:id/actions/:action", protect, requireLifecycleV2, idempotency, controller.act);
 
+// Phase 1, Step 4: Add / Find Another Donor for the same Unit, and Release All.
+router.post("/requests/:id/donors", protect, requireLifecycleV2, idempotency, controller.addDonor);
+router.post("/donor/release-all", protect, requireLifecycleV2, idempotency, controller.releaseAll);
+
 module.exports = router;
