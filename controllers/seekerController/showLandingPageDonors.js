@@ -12,6 +12,8 @@ exports.showLandingPageDonors = async (req, res) => {
       $or: [{ nextAvailableDate: { $gt: today } }, { isAvailable: true }],
       isSuspended: { $ne: true },
       appearsInPublicSearch: { $ne: false },
+      // A donor under the Commitment Lock is hidden from discovery (D-29, RL-50).
+      commitmentCardId: null,
     };
 
     if (currentUserId) {

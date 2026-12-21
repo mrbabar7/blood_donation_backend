@@ -97,6 +97,9 @@ function makeWorld() {
       c.lc.nextReminderAt = nextAt;
       return true;
     },
+    listCardsOfSeeker: async (uid, limit) => copy(db.cards.filter((c) => c.seekerId === String(uid)).slice(-limit).reverse()),
+    listCardsOfDonor: async (did, limit) => copy(db.cards.filter((c) => c.donorId === String(did)).slice(-limit).reverse()),
+    listOpenCardsOfSeeker: async (uid) => copy(db.cards.filter((c) => c.seekerId === String(uid) && !c.lc.final.status)),
     listOpenCardsOfDonor: async (donorId, except) =>
       copy(db.cards.filter((c) => c.donorId === String(donorId) && !c.lc.final.status && c._id !== String(except))),
     listOpenCardsOfUnit: async (unitId, except) =>

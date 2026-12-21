@@ -76,6 +76,13 @@ exports.addDonor = handle(async (req) => {
 exports.releaseAll = handle(async (req) => svc().releaseAll({ userId: userIdOf(req), body: req.body || {} }));
 
 // Tests replace the service.
+// Step 8: Requests screens and the Home dock.
+exports.listCards = handle(async (req) => svc().listCards({ userId: userIdOf(req), query: req.query || {} }));
+exports.home = handle(async (req) => svc().home({ userId: userIdOf(req), role: req.query && req.query.role }));
+
+/** Used by account deletion (RL-51). Exposed for the deletion controller. */
+exports.closeAccountForUser = (userId) => svc().closeAccount({ userId: String(userId) });
+
 exports.__setService = (s) => {
   service = s;
 };

@@ -711,6 +711,20 @@ exports.deleteAccount = async (req, res) => {
       });
     }
 
+    // New Request Lifecycle (RL-51, Q-LOCK-6): refused while committed; otherwise
+    // the user's open new-engine cards end as Account Closed. Legacy untouched.
+    const { closeAccountForUser } = require("../requestLifecycleController");
+    const closure = await closeAccountForUser(userId);
+    if (!closure.ok) {
+      const { localize } = require("../../utils/localizedMessages");
+      return res.status(409).json({
+        success: false,
+        code: "ACCOUNT_COMMITTED",
+        cardId: closure.cardId || null,
+        message: localize(req, "accountDeleteCommitted"),
+      });
+    }
+
     // Cascade Delete Donor Record
     await Donor.findOneAndDelete({ userId });
 

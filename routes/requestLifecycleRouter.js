@@ -26,4 +26,8 @@ router.post("/cards/:id/actions/:action", protect, requireLifecycleV2, idempoten
 router.post("/requests/:id/donors", protect, requireLifecycleV2, idempotency, controller.addDonor);
 router.post("/donor/release-all", protect, requireLifecycleV2, idempotency, controller.releaseAll);
 
+// Phase 1, Step 8: Requests Active / History and the Home dock.
+router.get("/cards", protect, requireLifecycleV2, controller.listCards);
+router.get("/home", protect, requireLifecycleV2, controller.home);
+
 module.exports = router;

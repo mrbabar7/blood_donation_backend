@@ -108,6 +108,11 @@ function createMongoRepo() {
       const r = await DonationRequest.updateOne({ _id: cardId, ...V2, "lc.version": version }, { $set: set });
       return r.modifiedCount === 1;
     },
+    // ---- Requests screens and Home (Step 8). Newest first, capped: a user's own cards.
+    listCardsOfSeeker: (seekerUserId, limit) =>
+      DonationRequest.find({ ...V2, seekerId: seekerUserId }).sort({ createdAt: -1 }).limit(limit).lean(),
+    listCardsOfDonor: (donorId, limit) => DonationRequest.find({ ...V2, donorId }).sort({ createdAt: -1 }).limit(limit).lean(),
+    listOpenCardsOfSeeker: (seekerUserId) => DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.final.status": null }).lean(),
     listOpenCardsOfDonor: (donorId, exceptCardId) =>
       DonationRequest.find({ ...V2, donorId, "lc.final.status": null, _id: { $ne: exceptCardId } }).lean(),
     listOpenCardsOfUnit: (unitId, exceptCardId) =>

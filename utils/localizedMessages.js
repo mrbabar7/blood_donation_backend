@@ -154,6 +154,15 @@ const messages = {
     en: "Donor profile not found",
     ur: "عطیہ دہندہ پروفائل نہیں ملی",
   },
+  availabilityLockedCommitted: {
+    en: "You can't turn off availability while you are committed to a request. Finish or cancel that request first.",
+    ur: "جب آپ کسی درخواست کے لیے پابند ہوں تو دستیابی بند نہیں کر سکتے۔ پہلے وہ درخواست مکمل یا منسوخ کریں۔",
+  },
+  accountDeleteCommitted: {
+    // Owner wording (N-9). The Urdu line is a draft pending the glossary (N-7).
+    en: "You can't delete your account while you are part of an active blood-request commitment. Complete or resolve that commitment first.",
+    ur: "جب تک آپ خون کی درخواست کی کسی فعال commitment کا حصہ ہیں، آپ اپنا اکاؤنٹ حذف نہیں کر سکتے۔ پہلے وہ commitment مکمل یا حل کریں۔",
+  },
   availabilityLocked90Days: {
     en: "Action Blocked: You cannot toggle availability during your post-donation recovery period.",
     ur: "کارروائی روک دی گئی: آپ اپنے عطیہ کے بعد کی بحالی کی مدت کے دوران دستیابی تبدیل نہیں کر سکتے۔",

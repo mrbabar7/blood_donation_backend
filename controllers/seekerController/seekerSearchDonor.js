@@ -140,6 +140,8 @@ exports.searchDonors = async (req, res) => {
       isBlacklisted: { $ne: true },
       appearsInPublicSearch: { $ne: false },
       visibilityScope: { $ne: "hidden" },
+      // A donor under the Commitment Lock is hidden from discovery (D-29, RL-50).
+      commitmentCardId: null,
     };
 
     // Enforced in the query: no opt-in -> no COMPENSATION donor (legacy donors = VOLUNTARY).

@@ -98,6 +98,9 @@ test("base filters exclude self, blocked, suspended, hidden and apply blood/avai
   assert.deepEqual(q.bloodType, { $in: ["O+", "A-"] });
   assert.equal(q.isAvailable, true);
   assert.deepEqual(q.isSuspended, { $ne: true });
+  // Committed donors are hidden from discovery (D-29, RL-50)
+  assert.equal(q.commitmentCardId, null);
+  assert.ok("commitmentCardId" in q);
   assert.deepEqual(q.visibilityScope, { $ne: "hidden" });
   assert.ok(q.province instanceof RegExp && q.province.test("punjab"));
   assert.ok(q.$and[0].$or[0].district.test("LAHORE"));

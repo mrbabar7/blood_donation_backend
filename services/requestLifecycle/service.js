@@ -12,6 +12,7 @@ const timersLib = require("./timers");
 
 const { T } = timersLib;
 const notifications = require("./notifications");
+const lists = require("./lists");
 
 const BLOOD_GROUPS = Object.freeze(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
 // Simple validity: 24 hours, or 2 to 7 days (C2 p.19, Q-SIM-1), or Unlimited (D-20).
@@ -451,6 +452,59 @@ function createRequestLifecycleService({ repo, inApp, push = null, clock = () =>
     return due.length;
   }
 
+  // ---------------------------------------------------------------- lists and Home (Step 8)
+  const LIST_CAP = 300;
+  async function viewsFor(userId, role) {
+    const now = clock();
+    let cards = [];
+    if (role === "donor") {
+      const donor = await repo.getDonorByUserId(userId);
+      if (!donor) return [];
+      cards = await repo.listCardsOfDonor(donor._id, LIST_CAP);
+    } else {
+      cards = await repo.listCardsOfSeeker(userId, LIST_CAP);
+    }
+    return Promise.all(cards.map((c) => view(c, role, now)));
+  }
+
+  /** GET /cards: Requests Active / History with chips, filter and sort (G, N-3, N-4). */
+  async function listCards({ userId, query = {} }) {
+    const q = lists.parseListQuery(query);
+    const views = await viewsFor(userId, q.role);
+    return { ok: true, status: 200, ...lists.listPage(views, q, clock()) };
+  }
+
+  /** GET /home: the dock and sheet for one role (F, N-1, N-6). */
+  async function home({ userId, role }) {
+    const r = role === "donor" ? "donor" : "seeker";
+    const views = await viewsFor(userId, r);
+    return { ok: true, status: 200, ...lists.homeSummary(views, r) };
+  }
+
+  /**
+   * Account deletion (FD 8, Q-LOCK-6, RL-51). Refused while the user is committed,
+   * as a donor (Commitment Lock) or as the seeker of a card from Choose the Seeker
+   * to its final outcome. Otherwise every open card of the user ends as Account
+   * Closed and the other party is notified (T-41). Returns { ok } or a refusal with
+   * the committed card's id, so the app can link to it (K.4).
+   */
+  async function closeAccount({ userId }) {
+    const now = clock();
+    const donor = await repo.getDonorByUserId(userId);
+    const asSeeker = await repo.listOpenCardsOfSeeker(userId);
+    const asDonor = donor ? await repo.listOpenCardsOfDonor(donor._id, null) : [];
+    const committed =
+      (donor && donor.commitmentCardId && String(donor.commitmentCardId)) ||
+      (asSeeker.find((c) => sm.isCommitted(c.lc)) || asDonor.find((c) => sm.isCommitted(c.lc)) || {})._id;
+    if (committed) return err(409, "ACCOUNT_COMMITTED", { cardId: String(committed) });
+    const ended = [];
+    for (const c of [...asSeeker, ...asDonor]) {
+      const saved = await changeCard(c._id, (lc) => sm.endBySystem(lc, "account_closed", now), "v2_end_account_closed", now);
+      if (saved) ended.push(String(saved._id));
+    }
+    return { ok: true, status: 200, ended };
+  }
+
   /** Release All (FD 7): the donor releases every card held as Donor Busy. */
   async function releaseAll({ userId, body = {} }) {
     const donor = await repo.getDonorByUserId(userId);
@@ -516,6 +570,9 @@ function createRequestLifecycleService({ repo, inApp, push = null, clock = () =>
     addDonor,
     runDueTrigger,
     sendDueReminders,
+    listCards,
+    home,
+    closeAccount,
     // Tests drive the effect runner directly for transitions served in later steps.
     __applyEffectsForTest: (saved, effects) => applyEffects(saved, effects, clock()),
   };
