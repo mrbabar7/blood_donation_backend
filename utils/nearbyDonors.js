@@ -85,6 +85,9 @@ function parseNearbyParams(query = {}) {
       geoProvince: str(query.geoProvince),
       geoDistrict: str(query.geoDistrict),
       cursor: str(query.cursor),
+      // "seekability": highest Seekability first inside each group (board 15). The
+      // controller keeps it only while the new Request Lifecycle is on.
+      sortBy: str(query.sortBy) === "seekability" ? "seekability" : "distance",
     },
   };
 }
@@ -106,6 +109,7 @@ function queryFingerprint(p) {
     gp: p.geoProvince.toLowerCase(),
     gd: p.geoDistrict.toLowerCase(),
     l: p.limit,
+    o: p.sortBy === "seekability" ? "s" : undefined,
   };
   return crypto.createHash("sha1").update(JSON.stringify(norm)).digest("hex").slice(0, 12);
 }
@@ -189,7 +193,9 @@ function geoSegmentPipeline(p, ctx, { skip, take }) {
   // Voluntary donors first (green badge), compensation-based donors after them; nearest first
   // inside each group. Only needed when compensation donors were asked for - otherwise every
   // row is voluntary and $geoNear's own distance order already is the final order.
-  if (p.includeCompensation) {
+  if (p.sortBy === "seekability") {
+    pipeline.push(...seekabilityStages({ distanceField: "distM" }));
+  } else if (p.includeCompensation) {
     pipeline.push(...voluntaryFirstStages({ distanceField: "distM" }));
   }
   if (skip) pipeline.push({ $skip: skip });
@@ -207,6 +213,57 @@ function voluntaryFirstStages({ distanceField = null } = {}) {
   sort._id = 1;
   return [
     { $addFields: { _isComp: { $cond: [{ $eq: ["$donorType", "COMPENSATION"] }, 1, 0] } } },
+    { $sort: sort },
+  ];
+}
+
+/**
+ * Sort by Seekability (D-23, D-25; approved 21 Dec 2026): 100% - 10 points per open
+ * request (new-engine Pending and Accepted cards, On Hold included; legacy Pending,
+ * Accepted and On Hold), floor 10%. Donors whose percentage is hidden (committed in
+ * the legacy engine, resting) sort last. Voluntary donors still come first; distance
+ * (geo) or online/available (area) breaks ties, then _id for stable offset cursors.
+ * Same formula as services/requestLifecycle/seekability.js.
+ */
+function seekabilityStages({ distanceField = null } = {}) {
+  const now = new Date();
+  const sort = { _isComp: 1, _seek: -1 };
+  if (distanceField) sort[distanceField] = 1;
+  else Object.assign(sort, AREA_SORT_KEYS);
+  sort._id = 1;
+  return [
+    {
+      $lookup: {
+        from: "donationrequests",
+        let: { d: "$_id" },
+        pipeline: [
+          { $match: { $expr: { $eq: ["$donorId", "$$d"] } } },
+          {
+            $match: {
+              $or: [
+                { engine: "v2", "lc.final.status": null, "lc.stage": { $in: ["pending", "accepted"] } },
+                { engine: { $ne: "v2" }, status: { $in: ["pending", "accepted", "on_hold"] } },
+              ],
+            },
+          },
+          { $count: "n" },
+        ],
+        as: "_openRows",
+      },
+    },
+    {
+      $addFields: {
+        _isComp: { $cond: [{ $eq: ["$donorType", "COMPENSATION"] }, 1, 0] },
+        _seek: {
+          $cond: [
+            { $or: [{ $ne: [{ $ifNull: ["$activeDonationRequestId", null] }, null] }, { $gt: [{ $ifNull: ["$nextAvailableDate", null] }, now] }] },
+            -1,
+            { $max: [10, { $subtract: [100, { $multiply: [10, { $ifNull: [{ $first: "$_openRows.n" }, 0] }] }] }] },
+          ],
+        },
+      },
+    },
+    { $project: { _openRows: 0 } },
     { $sort: sort },
   ];
 }
@@ -308,6 +365,7 @@ function shapeNearbyDonor(donor, { request, now, distanceKmValue }) {
 }
 
 module.exports = {
+  seekabilityStages,
   DEFAULT_LIMIT,
   MAX_LIMIT,
   MAX_OFFSET,

@@ -70,7 +70,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
    * to the matrix's recipients, only when the In-App row was new, so a retry or a
    * second worker never sends a second Push (D-55 C). See notifications.js.
    */
-  async function notify(card, event, version, { to = null, inAppOnly = false } = {}) {
+  async function notify(card, event, version, { to = null, inAppOnly = false, vars = null } = {}) {
     if (!inApp) return;
     const name = event === "on_hold" ? (to === "donor" ? "on_hold_unit" : "on_hold_donor_busy") : event;
     const p = notifications.plan(name, { effectTo: to, inAppOnly });
@@ -89,12 +89,14 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
       const userId = await userOf(n.role);
       if (!userId) continue;
       const eventKey = `v2:${card._id}:${event}:v${version}`;
-      const row = { title: n.title, message: n.message, data: { ...data, role: n.role } };
+      // Texts with a value, e.g. the new appointment date ("{date}")
+      const fill = (x) => (vars ? Object.entries(vars).reduce((acc, [k, v]) => acc.split(`{${k}}`).join(String(v)), x) : x);
+      const row = { title: fill(n.title), message: fill(n.message), data: { ...data, role: n.role } };
       const { created, id } = await inApp.recordOnce({ userId, eventKey, ...row });
       if (!created || !push) continue;
       // Same shape as a stored notification, so the app's inbox can add it live.
       push.emitInApp(userId, { _id: id, userId: String(userId), eventKey, category: "lifecycle", link: "", isRead: false, createdAt: new Date(), ...row });
-      if (p.push.includes(n.role)) await push.pushTo(userId, { title: n.title, message: n.message, category: p.category, data: { ...data, role: n.role } });
+      if (p.push.includes(n.role)) await push.pushTo(userId, { title: row.title, message: row.message, category: p.category, data: { ...data, role: n.role } });
     }
   }
 
@@ -300,7 +302,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
         holdReasons: saved.lc.holdReasons,
         final: saved.lc.final && saved.lc.final.status,
       });
-      for (const e of r.effects) if (e.kind === "notify") await notify(saved, e.event, saved.lc.version, { to: e.to });
+      for (const e of r.effects) if (e.kind === "notify") await notify(saved, e.event, saved.lc.version, { to: e.to, vars: e.vars || null });
       await afterCardChange(saved, now);
       return saved;
     }

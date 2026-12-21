@@ -76,7 +76,11 @@ const EVENTS = {
     push: BOTH,
     text: { seeker: ["Appointment date passed", "The donor was still committed elsewhere when the date ended. Create a new request if you still need blood."], donor: ["Appointment date passed", "The appointment date ended while this request was on hold."] },
   },
-  appointment_date_changed: { push: ["donor"], text: { seeker: ["Date changed", "You changed the appointment date."], donor: ["Appointment date changed", "The seeker changed the appointment date. Open the request to see it."] } },
+  // Q-APT-8: sent once per actual change (the card's new version), with the new date
+  appointment_date_changed: {
+    push: ["donor"],
+    text: { seeker: ["Appointment date changed", "You changed the appointment date to {date}."], donor: ["Appointment date changed", "The seeker changed the appointment date to {date}."] },
+  },
   account_closed: { push: BOTH, text: { seeker: ["Request closed", "This request closed because an account was closed."], donor: ["Request closed", "This request closed because an account was closed."] } },
   // Prompts and reminders: only the person addressed, In-App and Push.
   checkin: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Do you still need blood?", "Your Unlimited request is open. Do you still need blood?"] } },

@@ -754,6 +754,13 @@ function newSimpleCard({ parentRequestId, unitId, validity = {}, now }) {
 }
 
 // ------------------------------------------------------------------ Appointment (FD 10)
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Fri 9 Jan 2026" for a YYYY-MM-DD date (PKT calendar date). */
+function dayLabel(key) {
+  const d = new Date(`${key}T00:00:00Z`);
+  return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
 /** The `lc` of a new Appointment card (T-01, A): Pending with T4 = 24h, capped at the cutoff. */
 function newAppointmentCard({ parentRequestId, unitId, appt, multiUnit = false, now }) {
   const lc = {
@@ -802,7 +809,7 @@ function rescheduleAppointment(lc, now, appt) {
   } else {
     setDeadline(out, "t4", d.startedAt || now, timers.t4End(d.startedAt || now, appt.cutoff));
   }
-  return ok(bump(out), [{ kind: "notify", event: "appointment_date_changed", to: "donor" }]);
+  return ok(bump(out), [{ kind: "notify", event: "appointment_date_changed", to: "donor", vars: { date: dayLabel(appt.date) } }]);
 }
 
 // ------------------------------------------------------------------ Streak (FD 11)

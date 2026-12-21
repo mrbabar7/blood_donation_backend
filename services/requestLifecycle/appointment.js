@@ -13,8 +13,8 @@ const timers = require("./timers");
 const requestability = require("./requestability");
 const { STAGE } = require("./statuses");
 
+// One or more Units (C2 p.23, FD 2); the approved specification sets no maximum.
 const MIN_UNITS = 1;
-const MAX_UNITS = 20;
 
 const err = (status, code, extra = {}) => ({ ok: false, status, code, ...extra });
 const iso = (d) => (d ? new Date(d).toISOString() : null);
@@ -86,7 +86,7 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
     const bloodGroup = String(body.bloodGroup || "").trim().toUpperCase();
     if (!BLOOD_GROUPS.includes(bloodGroup)) return err(400, "INVALID_BLOOD_GROUP");
     const units = body.units == null ? 1 : Number(body.units);
-    if (!Number.isInteger(units) || units < MIN_UNITS || units > MAX_UNITS) return err(400, "INVALID_UNITS");
+    if (!Number.isInteger(units) || units < MIN_UNITS) return err(400, "INVALID_UNITS");
     const times = timesFor(body.date, now);
     if (!times.ok) return times;
     const notes = String(body.notes || "").trim();
@@ -218,6 +218,8 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
     if (body.version != null && Number(body.version) !== (request.version || 0)) return err(409, "REQUEST_CHANGED", { appointment: await appointmentView(request, now) });
     const times = timesFor(body.date, now);
     if (!times.ok) return times;
+    // The same date is not a change: nothing is written and nobody is notified
+    if (times.appt.date === request.appointment.date) return { ok: true, status: 200, unchanged: true, appointment: await appointmentView(request, now) };
     const cards = await repo.listCardsOfRequest(request._id);
     if (cards.some((c) => !!c.lc.acceptedAt)) return err(409, "APPOINTMENT_ACCEPTED", { appointment: await appointmentView(request, now) });
     const open = cards.filter((c) => !sm.isFinal(c.lc));
@@ -274,4 +276,4 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
   return { createAppointmentRequest, getAppointment, changeDate, addAppointmentDonor, appointmentView, cardAppointmentInfo, sendCard, STAGE_PENDING: STAGE.PENDING };
 }
 
-module.exports = { createAppointmentHandlers, MIN_UNITS, MAX_UNITS };
+module.exports = { createAppointmentHandlers, MIN_UNITS };

@@ -233,3 +233,17 @@ test("Mark as Complete races Cancel Arrangement: one final status; Lock and Unit
     assert.equal((await card(a.card.id)).v2OpenPair, undefined, "the pair is free again once final");
   }
 });
+
+test("Seekability sort (real aggregation): fewest open requests first, hidden (resting) last", async (t) => {
+  if (skip(t)) return;
+  const { seekabilityStages } = require("../utils/nearbyDonors");
+  const busy = await donor();
+  const free = await donor();
+  const resting = await donor();
+  await M.Donor.updateOne({ _id: resting.id }, { nextAvailableDate: new Date(Date.now() + 30 * 86400000) });
+  assert.ok((await create(await seeker(), busy.id)).ok);
+  assert.ok((await create(await seeker(), busy.id)).ok);
+  const ids = [busy.id, free.id, resting.id].map((x) => new (require("mongoose").Types.ObjectId)(x));
+  const rows = await M.Donor.aggregate([{ $match: { _id: { $in: ids } } }, ...seekabilityStages()]);
+  assert.deepEqual(rows.map((r) => [String(r._id), r._seek]), [[free.id, 100], [busy.id, 80], [resting.id, -1]]);
+});

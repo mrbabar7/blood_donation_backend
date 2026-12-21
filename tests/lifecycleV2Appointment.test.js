@@ -275,3 +275,26 @@ test("a held Pending T4 resumes with at least 12h, never past the cutoff", async
   assert.equal(lc.deadline.kind, "t4");
   assert.equal(new Date(lc.deadline.at).toISOString(), iso(T0 + 22 * H + 12 * H)); // 4h remained -> 12h
 });
+
+test("date change: each affected donor is told the new date once; the same date changes nothing", async () => {
+  const { w, id } = await appointment({ units: 2, donors: 2 });
+  const notes = () => w.db.notes.filter((n) => n.eventKey.split(":")[2] === "appointment_date_changed");
+  const pushes = () => w.db.pushes.filter((p) => p.data && p.data.event === "appointment_date_changed");
+  const same = await must(w.svc.changeAppointmentDate({ userId: w.seeker, requestId: id, body: { date: DATE } }));
+  assert.equal(same.unchanged, true);
+  assert.equal(notes().length, 0);
+  await must(w.svc.changeAppointmentDate({ userId: w.seeker, requestId: id, body: { date: "2026-01-10" } }));
+  const donorNotes = notes().filter((n) => n.data.role === "donor");
+  assert.equal(donorNotes.length, 2); // one per affected donor
+  assert.match(donorNotes[0].message, /Sat 10 Jan 2026/);
+  assert.equal(pushes().length, 2);
+  assert.match(pushes()[0].message, /Sat 10 Jan 2026/);
+  assert.equal(notes().filter((n) => n.data.role === "donor").length, 2);
+});
+
+test("units: one or more, no upper cap (Q-APT-6; the specification sets no maximum)", async () => {
+  const { w, id } = await appointment({ units: 25 });
+  assert.equal(w.db.units.filter((u) => u.requestId === id).length, 25);
+  const zero = await w.svc.createSimpleRequest({ seekerUserId: w.seeker, body: { method: "appointment", bloodGroup: "O+", date: DATE, units: 0, donorId: w.addDonor(9)._id } });
+  assert.equal(zero.code, "INVALID_UNITS");
+});
