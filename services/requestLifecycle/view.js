@@ -49,10 +49,16 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     unitId: String(lc.unitId),
     bloodGroup: card.requestedBloodType,
     stage: lc.stage || null,
-    label: lc.label || null,
+    // The seeker of a card held as Donor Busy sees "Committed Elsewhere" (FD 5.2, K.2).
+    label: lc.label || (role === "seeker" && (lc.holdReasons || []).includes("donor_busy") ? "committed_elsewhere" : null),
     holdReasons: lc.holdReasons || [],
     final: lc.final && lc.final.status ? { status: lc.final.status, at: iso(lc.final.at), by: lc.final.byKind } : null,
     deadline: deadlineView(lc, now),
+    // While held the countdown is paused: "Paused · [time] kept" (UI/UX C).
+    paused:
+      sm.isHeld(lc) && !sm.isFinal(lc) && lc.deadline && lc.deadline.pausedRemainingMs != null
+        ? { remainingMs: lc.deadline.pausedRemainingMs }
+        : null,
     validity: lc.validity || null,
     allowedActions: sm.allowedActions(lc, role, now).filter((a) => SERVED_ACTIONS.has(a.action)),
     chatState: sm.chatState(lc),

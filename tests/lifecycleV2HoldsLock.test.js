@@ -248,3 +248,14 @@ test("system changes to other cards are recorded in history once", async () => {
   assert.equal(holdEvents.length, 1);
   assert.equal(holdEvents[0].actorRole, "system");
 });
+
+test("held card view: 'Committed Elsewhere' for the seeker and the time kept while paused", async () => {
+  const { w, a, b, seekerB } = await donorWithTwoSeekers();
+  await must(act(w, w.donorUser, a.id, "choose"));
+  const seekerView = (await w.svc.getCard({ userId: seekerB, cardId: b.id })).card;
+  assert.equal(seekerView.label, "committed_elsewhere");
+  assert.ok(seekerView.paused.remainingMs > 0);
+  const donorView = (await w.svc.getCard({ userId: w.donorUser, cardId: b.id })).card;
+  assert.equal(donorView.label, null);
+  assert.equal((await w.svc.getCard({ userId: w.seeker, cardId: a.id })).card.paused, null);
+});
