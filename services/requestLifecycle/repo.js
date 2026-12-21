@@ -16,6 +16,9 @@ const { CaseEvidence, CaseEvidenceAccess } = require("../../models/caseEvidenceM
 const UserRestriction = require("../../models/userRestrictionModel");
 const { isBlockedBetween } = require("../../utils/blocks");
 const legacy = require("../donationLifecycle");
+// Straight from the constants module: the legacy service export is a lazy Proxy
+// that does not expose properties attached to it (found by the real-MongoDB tests).
+const { ACTIVE_STATUSES: LEGACY_ACTIVE_STATUSES } = require("../donationLifecycle/constants");
 const { ENGINE_V2, LEGACY_STATUS_FOR_V2, FINAL } = require("./statuses");
 
 const V2 = { engine: ENGINE_V2 };
@@ -32,7 +35,7 @@ function createMongoRepo() {
 
     // ---- requestability facts (TB-3)
     findOpenLegacyRequest: (seekerUserId, donorId) =>
-      DonationRequest.findOne({ seekerId: seekerUserId, donorId, status: { $in: legacy.constants.ACTIVE_STATUSES } })
+      DonationRequest.findOne({ seekerId: seekerUserId, donorId, status: { $in: LEGACY_ACTIVE_STATUSES } })
         .select("_id status")
         .lean(),
     findOpenV2Card: (seekerUserId, donorId) =>
