@@ -243,7 +243,11 @@ test("edit: notes and location only; never the blood group", async () => {
   assert.equal(r.ok, true);
   assert.equal(r.request.notes, "Bed 7");
   assert.equal(w.db.cards[0].seekerLocation.city, "Karachi"); // reaches the open card
-  assert.equal((await w.svc.getCard({ userId: w.seeker, cardId: card.id })).card.notes, "Bed 7");
+  const seen = (await w.svc.getCard({ userId: w.seeker, cardId: card.id })).card;
+  assert.equal(seen.notes, "Bed 7");
+  // The edit screen gets the request version and the chosen address; donors never see it
+  assert.deepEqual(seen.requestEdit, { version: r.request.version, addressId: "addr2" });
+  assert.equal((await w.svc.getCard({ userId: w.donorUser, cardId: card.id })).card.requestEdit, null);
   const bg = await w.svc.editRequest({ seekerUserId: w.seeker, requestId: request.id, body: { bloodGroup: "A+" } });
   assert.equal(bg.code, "FIELD_NOT_EDITABLE");
   assert.deepEqual(bg.fields, ["bloodGroup"]);

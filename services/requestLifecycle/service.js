@@ -130,6 +130,14 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     const [donor, request] = await Promise.all([repo.getDonor(card.donorId), repo.getRequest(card.lc.parentRequestId)]);
     const v = cardView(card, role, now, { donor });
     v.notes = request ? request.notes || "" : "";
+    // RL-77: what the seeker's "Edit notes and location" screen needs (seeker only).
+    v.requestEdit =
+      role === "seeker" && request
+        ? {
+            version: request.version || 0,
+            addressId: request.location && request.location.addressId ? String(request.location.addressId) : null,
+          }
+        : null;
     // Needs Attention, the Admin outcome and appeal (G.7, G.8)
     v.case = await cases.partyCaseInfo(card, role, now);
     // Streak: "Unit n of N · campaign", the CD and the campaign status (E, G.5, H)
