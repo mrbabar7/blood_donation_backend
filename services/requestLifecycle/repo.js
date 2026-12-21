@@ -95,6 +95,19 @@ function createMongoRepo() {
         .limit(limit)
         .select("_id")
         .lean(),
+    listDueReminderCards: (now, limit) =>
+      DonationRequest.find({ ...V2, "lc.nextReminderAt": { $lte: now } })
+        .sort({ "lc.nextReminderAt": 1 })
+        .limit(limit)
+        .select("_id")
+        .lean(),
+    /** Records sent reminders without changing the card's version (a reminder never changes a state). */
+    markReminders: async (cardId, version, sentKeys, at, nextAt) => {
+      const set = { "lc.nextReminderAt": nextAt };
+      for (const k of sentKeys) set[`lc.reminders.${k}`] = at;
+      const r = await DonationRequest.updateOne({ _id: cardId, ...V2, "lc.version": version }, { $set: set });
+      return r.modifiedCount === 1;
+    },
     listOpenCardsOfDonor: (donorId, exceptCardId) =>
       DonationRequest.find({ ...V2, donorId, "lc.final.status": null, _id: { $ne: exceptCardId } }).lean(),
     listOpenCardsOfUnit: (unitId, exceptCardId) =>

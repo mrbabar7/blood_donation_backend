@@ -8,50 +8,16 @@
 const sm = require("./stateMachine");
 const requestability = require("./requestability");
 const { cardView, SERVED_ACTIONS } = require("./view");
-const { T } = require("./timers");
+const timersLib = require("./timers");
+
+const { T } = timersLib;
+const notifications = require("./notifications");
 
 const BLOOD_GROUPS = Object.freeze(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
 // Simple validity: 24 hours, or 2 to 7 days (C2 p.19, Q-SIM-1), or Unlimited (D-20).
 const VALIDITY_HOURS = Object.freeze([24, 48, 72, 96, 120, 144, 168]);
 const NOTES_MAX = 1000;
 const REASON_MAX = 500;
-
-// In-App text of the events served so far. Step 7 replaces this with the full
-// notification matrix (FD 14.3) and adds Push.
-const MESSAGES = {
-  request_received: { to: "donor", title: "New blood request", message: (c) => `${c.seekerName || "A seeker"} needs ${c.requestedBloodType} blood.` },
-  accepted: { to: "seeker", title: "Request accepted", message: () => "A donor accepted your request." },
-  rejected: { to: "seeker", title: "Donor can't help now", message: () => "The donor can't help now. You can find another donor." },
-  withdrawn: { to: "seeker", title: "Donor withdrew", message: () => "The donor can no longer help. You can find another donor." },
-  cancelled_by_seeker: { to: "donor", title: "Request cancelled", message: () => "The seeker cancelled this request." },
-  seeker_selected: { to: "seeker", title: "The donor chose you", message: () => "The donor chose you. Please confirm the arrangement within 12 hours." },
-  selection_cancelled: { to: "seeker", title: "Selection cancelled", message: () => "The donor cancelled the selection. The request is back to Accepted." },
-  ended_by_seeker: { to: "donor", title: "Request ended", message: () => "The seeker no longer needs this donor." },
-  released: { to: "seeker", title: "Donor released the request", message: () => "The donor released this request. You can find another donor." },
-  on_hold: { to: "seeker", title: "Request on hold", message: () => "This request is on hold for now." },
-  active_again: { to: "both", title: "Request active again", message: () => "This request is active again." },
-  unit_filled: { to: "both", title: "Unit filled", message: () => "This unit was filled by another donor." },
-  donor_donated_elsewhere: { to: "both", title: "Donor donated elsewhere", message: () => "The donor donated for another request." },
-  account_closed: { to: "both", title: "Request closed", message: () => "This request closed because an account was closed." },
-  arrangement_confirmed: { to: "both", title: "Arrangement confirmed", message: () => "The arrangement is confirmed. Phone numbers are now shared." },
-  cancel_arrangement: { to: "donor", title: "Arrangement cancelled", message: () => "The seeker cancelled the arrangement." },
-  cant_proceed: { to: "seeker", title: "Donor can't proceed", message: () => "The donor can't proceed. You can find another donor." },
-  start_time_extended: { to: "donor", title: "Start time extended", message: () => "The seeker gave you 24 more hours to start the donation." },
-  donation_started: { to: "both", title: "Donation started", message: () => "The donation has started. The seeker marks it complete when it is done." },
-  completed: { to: "both", title: "Donation completed", message: () => "Thank you. The donation is complete." },
-  remind_seeker: { to: "seeker", title: "Please confirm the donation", message: () => "The donor asks you to mark the donation as complete if it is done." },
-  confirmation_time_ended: { to: "both", title: "Confirmation time ended", message: () => "The arrangement was not confirmed in time." },
-  donation_not_started: { to: "both", title: "Donation not started", message: () => "The donation was not started in time." },
-  needs_attention: { to: "both", title: "Needs attention", message: () => "An Admin will review this donation." },
-  pending_decision: { to: "seeker", title: "Response time ended", message: () => "The donor hasn't replied yet. Add 24 hours, make it Unlimited, find more donors or remove the request." },
-  back_to_pending: { to: "donor", title: "Request still open", message: () => "The seeker still needs blood. The request is open again." },
-  expired: { to: "seeker", title: "Request expired", message: () => "This request expired. You can find another donor." },
-  a2_opened: { to: "seeker", title: "Keep this donor?", message: () => "The donor hasn't chosen you yet. Keep this donor or end the request with them." },
-  kept: { to: "donor", title: "Seeker kept you", message: () => "The seeker still wants your help. Please choose them when you are ready." },
-  checkin: { to: "seeker", title: "Do you still need blood?", message: () => "Your Unlimited request is open. Do you still need blood?" },
-  checkin_second: { to: "seeker", title: "Do you still need blood?", message: () => "Please answer, or the request ends in 24 hours." },
-  release_prompt: { to: "donor", title: "Release your held requests", message: () => "Please release requests that are on hold for you, so those seekers can find another donor." },
-};
 
 const err = (status, code, extra = {}) => ({ ok: false, status, code, ...extra });
 const str = (v) => (v == null ? "" : String(v).trim());
@@ -65,7 +31,7 @@ function parseValidity(v) {
   return VALIDITY_HOURS.includes(hours) ? { hours, unlimited: false } : null;
 }
 
-function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }) {
+function createRequestLifecycleService({ repo, inApp, push = null, clock = () => new Date() }) {
   // ---------------------------------------------------------------- helpers
   async function resolveLocation(seekerUserId, body) {
     if (body.addressId) {
@@ -95,24 +61,34 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     seekerPhone: str(a.phone),
   });
 
-  async function notify(card, event, version, toOverride) {
-    const m = MESSAGES[event];
-    if (!m || !inApp) return;
-    const to = toOverride || m.to;
-    const targets = [];
-    if (to === "seeker" || to === "both") targets.push(card.seekerId);
-    if (to === "donor" || to === "both") {
-      const donor = await repo.getDonor(card.donorId);
-      if (donor) targets.push(donor.userId);
-    }
-    for (const userId of targets) {
-      await inApp.recordOnce({
-        userId,
-        eventKey: `v2:${card._id}:${event}:v${version}`,
-        title: m.title,
-        message: m.message(card),
-        data: { screen: "RequestCard", params: { cardId: String(card._id) }, requestId: String(card._id), engine: "v2" },
-      });
+  /**
+   * One lifecycle event: In-App once per recipient (the durable record), then Push
+   * to the matrix's recipients, only when the In-App row was new, so a retry or a
+   * second worker never sends a second Push (D-55 C). See notifications.js.
+   */
+  async function notify(card, event, version, { to = null, inAppOnly = false } = {}) {
+    if (!inApp) return;
+    const name = event === "on_hold" ? (to === "donor" ? "on_hold_unit" : "on_hold_donor_busy") : event;
+    const p = notifications.plan(name, { effectTo: to, inAppOnly });
+    if (!p) return;
+    let donorUserId = null;
+    const userOf = async (role) => {
+      if (role === "seeker") return card.seekerId;
+      if (donorUserId == null) {
+        const donor = await repo.getDonor(card.donorId);
+        donorUserId = donor ? donor.userId : "";
+      }
+      return donorUserId || null;
+    };
+    const data = { screen: "RequestCard", engine: "v2", event: name, cardId: String(card._id), params: { cardId: String(card._id) } };
+    for (const n of p.inApp) {
+      const userId = await userOf(n.role);
+      if (!userId) continue;
+      const eventKey = `v2:${card._id}:${event}:v${version}`;
+      const { created } = await inApp.recordOnce({ userId, eventKey, title: n.title, message: n.message, data: { ...data, role: n.role } });
+      if (!created || !push) continue;
+      push.emitInApp(userId, { eventKey, title: n.title, message: n.message, data: { ...data, role: n.role } });
+      if (p.push.includes(n.role)) await push.pushTo(userId, { title: n.title, message: n.message, category: p.category, data: { ...data, role: n.role } });
     }
   }
 
@@ -127,6 +103,12 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
       eventKey: `v2:${card._id}:v${card.lc.version}`,
     });
   }
+
+  /** Every card write carries when its next reminder is due (FD 6.4). */
+  const stamp = (lc) => {
+    lc.nextReminderAt = timersLib.nextReminderAt(lc);
+    return lc;
+  };
 
   /** The caller's role on the card, or null if they are not a participant. */
   async function roleOf(card, userId) {
@@ -173,7 +155,7 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     });
     // Every new Simple Request has its own Unit (D-18 A, D-19)
     const unit = await repo.createUnit({ requestId: request._id, index: 0 });
-    const lc = sm.newSimpleCard({ parentRequestId: request._id, unitId: unit._id, validity, now });
+    const lc = stamp(sm.newSimpleCard({ parentRequestId: request._id, unitId: unit._id, validity, now }));
     let card;
     try {
       card = await repo.createCard({
@@ -261,13 +243,13 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
       if (!card || sm.isFinal(card.lc)) return null;
       const r = apply(card.lc);
       if (!r.ok || r.lc === card.lc) return null;
-      const saved = await repo.casCard(card._id, card.lc.version || 0, r.lc);
+      const saved = await repo.casCard(card._id, card.lc.version || 0, stamp(r.lc));
       if (!saved) continue;
       await record(saved, type, { role: "system" }, now, {
         holdReasons: saved.lc.holdReasons,
         final: saved.lc.final && saved.lc.final.status,
       });
-      for (const e of r.effects) if (e.kind === "notify") await notify(saved, e.event, saved.lc.version, e.to);
+      for (const e of r.effects) if (e.kind === "notify") await notify(saved, e.event, saved.lc.version, { to: e.to });
       return saved;
     }
     return null;
@@ -293,7 +275,7 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     for (const e of effects) {
       switch (e.kind) {
         case "notify":
-          await notify(saved, e.event, saved.lc.version, e.to);
+          await notify(saved, e.event, saved.lc.version, { to: e.to, inAppOnly: !!e.inAppOnly });
           break;
         case "offer_find_another":
           hints.push("find_another_donor");
@@ -335,7 +317,7 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
           break;
         }
         case "prompt_donor_release": // Needs Attention: the donor is asked to release held cards
-          await notify(saved, "release_prompt", saved.lc.version, "donor");
+          await notify(saved, "release_prompt", saved.lc.version);
           break;
         default:
           // lock_start is claimed before the card is written; unit_reopen is part of
@@ -395,6 +377,9 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
 
     const next = result.lc;
     if (next.final && next.final.status) next.final.byUserId = userId;
+    // Mark as Complete: the card remembers when the donor's 90 days end (Q-NOT-21)
+    if (result.effects.some((e) => e.kind === "eligibility_90d")) next.eligibleAgainAt = new Date(now.getTime() + T.NOT_ELIGIBLE);
+    stamp(next);
     // Confirm Arrangement reveals contact details in the same write (Q-DISC-2, T-20)
     const extraSet = result.effects.some((e) => e.kind === "reveal_contact") ? { contactRevealedAt: now } : {};
     const saved = await repo.casCard(card._id, card.lc.version || 0, next, extraSet);
@@ -428,7 +413,7 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     if (!trigger) return { ok: true, trigger: null };
     const result = sm.applyTrigger(card.lc, trigger, now);
     if (!result.ok) return result;
-    const saved = await repo.casCard(card._id, card.lc.version || 0, result.lc);
+    const saved = await repo.casCard(card._id, card.lc.version || 0, stamp(result.lc));
     if (!saved) return { ok: false, code: "REQUEST_CHANGED" };
     await record(saved, `v2_${trigger}`, { role: "system" }, now, {
       from: card.lc.stage,
@@ -437,6 +422,31 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     });
     await applyEffects(saved, result.effects, now);
     return { ok: true, trigger, card: saved };
+  }
+
+  /**
+   * Sends the reminders due on this card (FD 6.4): each once per deadline value,
+   * In-App and Push to the person addressed. Reminders never change a state, so the
+   * card's version stays the same.
+   */
+  async function sendDueReminders(cardId) {
+    const now = clock();
+    const card = await repo.getCard(cardId);
+    if (!card) return 0;
+    const lc = card.lc;
+    const sent = lc.reminders || {};
+    const final = !!(lc.final && lc.final.status);
+    const end = !final && lc.deadline && lc.deadline.at ? new Date(lc.deadline.at).getTime() : null;
+    const due = timersLib
+      .remindersFor(lc)
+      .filter((r) => !sent[r.key] && new Date(r.at).getTime() <= now.getTime() && (end == null || new Date(r.at).getTime() < end));
+    for (const r of due) {
+      const [event, value] = r.key.split(":");
+      await notify(card, event, value);
+    }
+    const after = { ...lc, reminders: { ...sent, ...Object.fromEntries(due.map((r) => [r.key, now])) } };
+    await repo.markReminders(card._id, lc.version || 0, due.map((r) => r.key), now, timersLib.nextReminderAt(after));
+    return due.length;
   }
 
   /** Release All (FD 7): the donor releases every card held as Donor Busy. */
@@ -472,6 +482,7 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
 
     let lc = sm.newSimpleCard({ parentRequestId: request._id, unitId: unit._id, validity: request.validity || {}, now });
     if (unit.state === "in_progress") lc = sm.addHold(lc, "unit_being_arranged", now).lc;
+    stamp(lc);
     let card;
     try {
       card = await repo.createCard({
@@ -502,6 +513,7 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     releaseAll,
     addDonor,
     runDueTrigger,
+    sendDueReminders,
     // Tests drive the effect runner directly for transitions served in later steps.
     __applyEffectsForTest: (saved, effects) => applyEffects(saved, effects, clock()),
   };

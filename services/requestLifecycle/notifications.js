@@ -1,0 +1,99 @@
+// Notification matrix of the new Request Lifecycle as data (FD 14.3; Step 7).
+//
+// Policy (D-55, FD 14.1, 14.2):
+//  - In-App is the durable record, written once per event and recipient
+//    (eventKey). Lifecycle events go In-App to BOTH parties of the card, the person
+//    who acted included (Q-NOT-1). Reminders and prompts go to the person they
+//    address only.
+//  - Push is best effort and goes to the recipients in this table. When a row has
+//    no `push`, the recipients the state machine named for the event are used.
+//  - Push and In-App open the live card; an ended card opens its history view,
+//    which the app renders from the same card screen (Q-NOT-6, Q-NOT-7).
+//  - Texts carry no names, phones or addresses (push payloads are identifiers only).
+const BOTH = ["seeker", "donor"];
+
+// text: { seeker: [title, message], donor: [title, message] }
+const EVENTS = {
+  request_received: {
+    push: ["donor"],
+    category: "requests",
+    text: { seeker: ["Request sent", "Your blood request was sent to the donor."], donor: ["New blood request", "A seeker needs blood. Open the request to respond."] },
+  },
+  accepted: { push: ["seeker"], text: { seeker: ["Request accepted", "The donor accepted your request. You can chat now."], donor: ["You accepted", "You accepted this request."] } },
+  rejected: { push: ["seeker"], text: { seeker: ["Donor can't help now", "The donor can't help now. You can find another donor."], donor: ["Request declined", "You declined this request."] } },
+  withdrawn: { push: ["seeker"], text: { seeker: ["Donor withdrew", "The donor can no longer help. You can find another donor."], donor: ["You withdrew", "You withdrew from this request."] } },
+  cancelled_by_seeker: { push: ["donor"], text: { seeker: ["Request cancelled", "You cancelled this request."], donor: ["Request cancelled", "The seeker cancelled this request."] } },
+  ended_by_seeker: { push: ["donor"], text: { seeker: ["Request ended", "You ended the request with this donor."], donor: ["Request ended", "The seeker no longer needs this donor."] } },
+  released: { push: ["seeker"], text: { seeker: ["Donor released the request", "The donor released this request. You can find another donor."], donor: ["Request released", "You released this request."] } },
+  pending_decision: {
+    push: ["seeker"],
+    text: { seeker: ["Response time ended", "The donor hasn't replied. Add 24 hours, make it Unlimited, find more donors or remove the request."], donor: ["Waiting for the seeker", "The response time ended. The seeker is deciding."] },
+  },
+  back_to_pending: { push: ["donor"], text: { seeker: ["Request open again", "Your request is open again."], donor: ["Request still open", "The seeker still needs blood. The request is open again."] } },
+  a2_opened: { push: ["seeker"], text: { seeker: ["Keep this donor?", "The donor hasn't chosen you yet. Keep this donor or end the request with them."], donor: ["Waiting for the seeker", "The seeker is deciding whether to keep waiting."] } },
+  kept: { push: ["donor"], text: { seeker: ["Donor kept", "You kept this donor."], donor: ["The seeker kept you", "The seeker still wants your help. Choose them when you are ready."] } },
+  expired: { push: ["seeker"], text: { seeker: ["Request expired", "This request expired. You can find another donor."], donor: ["Request expired", "This request expired."] } },
+  seeker_selected: { push: ["seeker"], text: { seeker: ["The donor chose you", "The donor chose you. Please confirm the arrangement within 12 hours."], donor: ["You chose the seeker", "Waiting for the seeker to confirm the arrangement."] } },
+  // Cancel Selection: In-App only (Q-NOT-20)
+  selection_cancelled: { push: [], text: { seeker: ["Selection cancelled", "The donor cancelled the selection. The request is back to Accepted."], donor: ["Selection cancelled", "You cancelled the selection."] } },
+  arrangement_confirmed: { push: BOTH, text: { seeker: ["Arrangement confirmed", "The arrangement is confirmed. Phone numbers are now shared."], donor: ["Arrangement confirmed", "The seeker confirmed. Phone numbers are now shared."] } },
+  cancel_arrangement: { push: ["donor"], text: { seeker: ["Arrangement cancelled", "You cancelled the arrangement."], donor: ["Arrangement cancelled", "The seeker cancelled the arrangement."] } },
+  cant_proceed: { push: ["seeker"], text: { seeker: ["Donor can't proceed", "The donor can't proceed. You can find another donor."], donor: ["Arrangement cancelled", "You told the seeker you can't proceed."] } },
+  confirmation_time_ended: { push: BOTH, text: { seeker: ["Confirmation time ended", "The arrangement was not confirmed in time."], donor: ["Confirmation time ended", "The seeker did not confirm in time."] } },
+  start_time_extended: { push: ["donor"], text: { seeker: ["Start time extended", "You gave the donor 24 more hours."], donor: ["Start time extended", "The seeker gave you 24 more hours to start the donation."] } },
+  donation_started: { push: BOTH, text: { seeker: ["Donation started", "The donor started the donation. Mark it complete when it is done."], donor: ["Donation started", "The seeker will mark the donation complete."] } },
+  donation_not_started: { push: BOTH, text: { seeker: ["Donation not started", "The donation was not started in time."], donor: ["Donation not started", "The donation was not started in time."] } },
+  completed: { push: BOTH, text: { seeker: ["Donation completed", "Thank you. The donation is complete."], donor: ["Donation completed", "Thank you for donating. Your 90-day rest starts now."] } },
+  needs_attention: { push: BOTH, text: { seeker: ["Needs attention", "An Admin will review this donation."], donor: ["Needs attention", "An Admin will review this donation."] } },
+  // Holds (D-55 E): Donor Busy pushes the held seeker (the donor who caused it gets
+  // In-App), Unit Being Arranged the held donor (the seeker gets In-App) (Q-NOT-2, 3).
+  on_hold_donor_busy: {
+    push: ["seeker"],
+    text: { seeker: ["Request on hold", "The donor is committed to another request. This one is on hold."], donor: ["Request on hold", "This request is on hold while you are committed elsewhere."] },
+  },
+  on_hold_unit: {
+    push: ["donor"],
+    text: { seeker: ["Request on hold", "This candidate is on hold while another donor is arranged."], donor: ["Request on hold", "This request is on hold while another donor is arranged for the unit."] },
+  },
+  active_again: { push: BOTH, text: { seeker: ["Request active again", "This request is active again."], donor: ["Request active again", "This request is active again."] } },
+  unit_filled: { push: ["donor"], text: { seeker: ["Unit filled", "This unit was filled by another donor."], donor: ["Unit filled", "This unit was filled by another donor."] } },
+  donor_donated_elsewhere: { push: ["seeker"], text: { seeker: ["Donor donated elsewhere", "The donor donated for another request. You can find another donor."], donor: ["Request closed", "Closed because you donated for another request."] } },
+  account_closed: { push: BOTH, text: { seeker: ["Request closed", "This request closed because an account was closed."], donor: ["Request closed", "This request closed because an account was closed."] } },
+  // Prompts and reminders: only the person addressed, In-App and Push.
+  checkin: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Do you still need blood?", "Your Unlimited request is open. Do you still need blood?"] } },
+  checkin_second: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Do you still need blood?", "Please answer, or the request ends in 24 hours."] } },
+  remind_seeker: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Please confirm the donation", "The donor asks you to mark the donation as complete if it is done."] } },
+  release_prompt: { inApp: ["donor"], push: ["donor"], text: { donor: ["Release your held requests", "Release requests that are on hold for you, so those seekers can find another donor."] } },
+  rem_a1: { inApp: ["donor"], push: ["donor"], text: { donor: ["Choose the seeker or let them know", "Half of your time to choose this seeker has passed."] } },
+  rem_a2: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Decide about this donor", "Keep this donor or end the request with them."] } },
+  rem_t2: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Confirm the arrangement", "Please confirm the arrangement before the time runs out."] } },
+  rem_t3: {
+    inApp: BOTH,
+    push: BOTH,
+    text: { seeker: ["Donor's start deadline is near", "The donor's start deadline is near. Extend it if needed."], donor: ["Tap Donation Started soon", "Tap Donation Started before your deadline."] },
+  },
+  rem_d9: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Is the donation done?", "Mark the donation as complete when it is done."] } },
+  // Eligible again after 90 days: donor, In-App only (Q-NOT-21)
+  eligible_again: { inApp: ["donor"], push: [], category: "eligibility", text: { donor: ["You can donate again", "Your 90-day rest has ended. You can receive blood requests again."] } },
+};
+
+const expand = (to) => (to === "both" ? BOTH : to ? [to] : []);
+
+/**
+ * Who gets what for one event. `effectTo` is the recipient the state machine named
+ * ("seeker" | "donor" | "both"); `inAppOnly` drops Push.
+ * Returns { inApp: [{ role, title, message }], push: [role], category } or null.
+ */
+function plan(event, { effectTo = null, inAppOnly = false } = {}) {
+  const spec = EVENTS[event];
+  if (!spec) return null;
+  const inAppRoles = spec.inApp || BOTH;
+  const pushRoles = inAppOnly ? [] : spec.push == null ? expand(effectTo) : spec.push;
+  return {
+    inApp: inAppRoles.filter((r) => spec.text[r]).map((role) => ({ role, title: spec.text[role][0], message: spec.text[role][1] })),
+    push: pushRoles.filter((r) => inAppRoles.includes(r)),
+    category: spec.category || "status",
+  };
+}
+
+module.exports = { EVENTS, plan };

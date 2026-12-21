@@ -98,6 +98,11 @@ const lifetimeExhausted = (lc, now) => activeLifetimeMs(lc, now) >= T.LIFETIME;
  * once per deadline value: its `key` includes the deadline's time.
  */
 function remindersFor(lc) {
+  // Eligible again (Q-NOT-21): on the completed card, when the 90 days end, donor only.
+  if (lc.final && lc.final.status) {
+    if (!lc.eligibleAgainAt) return [];
+    return [{ key: `eligible_again:${ms(lc.eligibleAgainAt)}`, at: at(lc.eligibleAgainAt), to: ["donor"] }];
+  }
   const d = lc.deadline || {};
   if (!d.kind || !d.at || d.pausedRemainingMs != null) return [];
   const start = ms(d.startedAt);
@@ -125,8 +130,27 @@ function remindersFor(lc) {
   }
 }
 
+/**
+ * When the worker must send this card's next reminder: the earliest one not yet
+ * sent (lc.reminders holds the keys already sent). Null when none is pending.
+ * A reminder whose deadline has already passed is not sent.
+ */
+function nextReminderAt(lc) {
+  const sent = lc.reminders || {};
+  const end = lc.deadline && lc.deadline.at ? ms(lc.deadline.at) : null;
+  let best = null;
+  for (const r of remindersFor(lc)) {
+    if (sent[r.key]) continue;
+    const t = ms(r.at);
+    if (end != null && !(lc.final && lc.final.status) && t >= end) continue;
+    if (best == null || t < best) best = t;
+  }
+  return best == null ? null : at(best);
+}
+
 module.exports = {
   T,
+  nextReminderAt,
   H,
   t1Expiry,
   postAcceptEnd,

@@ -12,7 +12,7 @@ const id = (p) => `${p}${(++seq).toString().padStart(4, "0")}`;
 const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
 function makeWorld() {
-  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], legacyOpen: [], completionBlocked: new Set(), donationLogs: [] };
+  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], legacyOpen: [], completionBlocked: new Set(), donationLogs: [], pushes: [] };
   const clock = { now: T0 };
   const repo = {
     getDonor: async (donorId) => copy(db.donors.find((d) => d._id === String(donorId))) || null,
@@ -88,6 +88,15 @@ function makeWorld() {
           .slice(0, limit)
           .map((c) => ({ _id: c._id })),
       ),
+    listDueReminderCards: async (now, limit) =>
+      copy(db.cards.filter((c) => c.lc.nextReminderAt && new Date(c.lc.nextReminderAt) <= now).slice(0, limit).map((c) => ({ _id: c._id }))),
+    markReminders: async (cid, version, keys, at, nextAt) => {
+      const c = db.cards.find((x) => x._id === String(cid) && (x.lc.version || 0) === version);
+      if (!c) return false;
+      c.lc.reminders = { ...(c.lc.reminders || {}), ...Object.fromEntries(keys.map((k) => [k, at])) };
+      c.lc.nextReminderAt = nextAt;
+      return true;
+    },
     listOpenCardsOfDonor: async (donorId, except) =>
       copy(db.cards.filter((c) => c.donorId === String(donorId) && !c.lc.final.status && c._id !== String(except))),
     listOpenCardsOfUnit: async (unitId, except) =>
@@ -129,7 +138,14 @@ function makeWorld() {
       return { created: true };
     },
   };
-  const svc = createRequestLifecycleService({ repo, inApp, clock: () => new Date(clock.now) });
+  const push = {
+    pushTo: async (userId, n) => {
+      db.pushes.push({ userId: String(userId), ...copy(n) });
+      return true;
+    },
+    emitInApp: () => {},
+  };
+  const svc = createRequestLifecycleService({ repo, inApp, push, clock: () => new Date(clock.now) });
 
   // people
   const seeker = "user-seeker";

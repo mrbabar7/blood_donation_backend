@@ -419,7 +419,11 @@ const requestSchema = new mongoose.Schema(
           donationStartedAt: { type: Date, default: null },
           needsAttentionAt: { type: Date, default: null },
           t3Extensions: { type: Number, default: 0 },
+          // Reminders already sent (key -> time) and when the next one is due (FD 6.4).
           reminders: { type: Map, of: Date, default: undefined },
+          nextReminderAt: { type: Date, default: null },
+          // Completed card: when the donor's 90 days end ("Eligible again", Q-NOT-21).
+          eligibleAgainAt: { type: Date, default: null },
           final: {
             status: { type: String, default: null },
             at: { type: Date, default: null },
@@ -530,6 +534,10 @@ requestSchema.index(
 );
 requestSchema.index({ "lc.unitId": 1, createdAt: 1 }, { partialFilterExpression: { engine: "v2" } });
 requestSchema.index({ donorId: 1, "lc.stage": 1 }, { partialFilterExpression: { engine: "v2" } });
+requestSchema.index(
+  { "lc.nextReminderAt": 1 },
+  { partialFilterExpression: { engine: "v2", "lc.nextReminderAt": { $type: "date" } } },
+);
 requestSchema.index({ v2OpenPair: 1 }, { unique: true, partialFilterExpression: { v2OpenPair: { $type: "string" } } });
 requestSchema.index({ seekerId: 1, donorId: 1, "lc.stage": 1 }, { partialFilterExpression: { engine: "v2" } });
 

@@ -71,8 +71,8 @@ test("create: Simple request with its own Unit and a Pending card to the donor",
   assert.equal(r.card.location.addressLine, "12 Mall Road");
   // history and the donor's In-App notice
   assert.equal(w.db.events[0].type, "v2_created");
-  assert.equal(w.db.notes.length, 1);
-  assert.equal(w.db.notes[0].userId, w.donorUser);
+  // In-App to both parties (Q-NOT-1): the donor's notice and the seeker's own record
+  assert.deepEqual(w.db.notes.map((n) => n.userId).sort(), [w.donorUser, w.seeker].sort());
 });
 
 test("create: validity choices, Unlimited, a chosen address, or typed location", async () => {
@@ -153,8 +153,8 @@ test("Accept: donor accepts, seeker notified once, chat opens, contact stays hid
   assert.equal(r.card.deadline.at, new Date(T0 + 24 * H).toISOString()); // max(A+12h, min(A+24h, T1))
   // only served actions are offered
   assert.deepEqual(names(r.card), ["choose", "cant_help_now"]);
-  const toSeeker = w.db.notes.filter((n) => n.userId === w.seeker);
-  assert.equal(toSeeker.length, 1);
+  const accepted = w.db.notes.filter((n) => n.eventKey.includes(":accepted:"));
+  assert.deepEqual(accepted.map((n) => n.userId).sort(), [w.donorUser, w.seeker].sort()); // once each
   assert.equal(w.db.events.at(-1).type, "v2_accept");
 });
 
@@ -174,7 +174,7 @@ test("stale taps: an old version, a repeated action, or a lost compare-and-set g
   w2.repo.loseNextCas = true;
   const lost = await act(w2, w2.donorUser, c2.id, "accept");
   assert.equal(lost.code, "REQUEST_CHANGED");
-  assert.equal(w2.db.notes.filter((n) => n.userId === w2.seeker).length, 0); // nothing sent
+  assert.equal(w2.db.notes.filter((n) => n.eventKey.includes(":accepted:")).length, 0); // nothing sent
 });
 
 test("authorization: role and stage decide; outsiders get 404", async () => {

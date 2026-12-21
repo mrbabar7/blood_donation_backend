@@ -8,7 +8,8 @@ const svc = () => {
   if (!service) {
     const { createMongoRepo } = require("../services/requestLifecycle/repo");
     const inApp = require("../services/requestLifecycle/inApp");
-    service = createRequestLifecycleService({ repo: createMongoRepo(), inApp });
+    const { createPush } = require("../services/requestLifecycle/push");
+    service = createRequestLifecycleService({ repo: createMongoRepo(), inApp, push: createPush() });
   }
   return service;
 };

@@ -35,7 +35,23 @@ function createLifecycleWorker({ repo, service, isEnabled, clock = () => new Dat
         }
         if (due.length < BATCH) break;
       }
-      if (ran) log.log(`[lifecycle v2] triggers=${ran}`);
+      // Reminders (FD 6.4), once per deadline value
+      let sent = 0;
+      const remindSeen = new Set();
+      for (let b = 0; b < MAX_BATCHES; b += 1) {
+        const due = (await repo.listDueReminderCards(clock(), BATCH)).filter((c) => !remindSeen.has(String(c._id)));
+        if (!due.length) break;
+        for (const c of due) {
+          remindSeen.add(String(c._id));
+          try {
+            sent += await service.sendDueReminders(c._id);
+          } catch (err) {
+            log.error(`[lifecycle v2] reminder failed for ${c._id}:`, err && err.message);
+          }
+        }
+        if (due.length < BATCH) break;
+      }
+      if (ran || sent) log.log(`[lifecycle v2] triggers=${ran} reminders=${sent}`);
       return ran;
     } finally {
       running = false;
@@ -63,8 +79,9 @@ function initLifecycleV2Worker() {
   const { createRequestLifecycleService } = require("./service");
   const { isLifecycleV2Enabled } = require("./flag");
   const inApp = require("./inApp");
+  const { createPush } = require("./push");
   const repo = createMongoRepo();
-  const service = createRequestLifecycleService({ repo, inApp });
+  const service = createRequestLifecycleService({ repo, inApp, push: createPush() });
   const worker = createLifecycleWorker({ repo, service, isEnabled: isLifecycleV2Enabled });
   worker.start();
   return worker;
