@@ -85,9 +85,11 @@ function createRequestLifecycleService({ repo, inApp, push = null, clock = () =>
       const userId = await userOf(n.role);
       if (!userId) continue;
       const eventKey = `v2:${card._id}:${event}:v${version}`;
-      const { created } = await inApp.recordOnce({ userId, eventKey, title: n.title, message: n.message, data: { ...data, role: n.role } });
+      const row = { title: n.title, message: n.message, data: { ...data, role: n.role } };
+      const { created, id } = await inApp.recordOnce({ userId, eventKey, ...row });
       if (!created || !push) continue;
-      push.emitInApp(userId, { eventKey, title: n.title, message: n.message, data: { ...data, role: n.role } });
+      // Same shape as a stored notification, so the app's inbox can add it live.
+      push.emitInApp(userId, { _id: id, userId: String(userId), eventKey, category: "lifecycle", link: "", isRead: false, createdAt: new Date(), ...row });
       if (p.push.includes(n.role)) await push.pushTo(userId, { title: n.title, message: n.message, category: p.category, data: { ...data, role: n.role } });
     }
   }

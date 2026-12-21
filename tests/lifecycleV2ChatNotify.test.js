@@ -121,6 +121,9 @@ test("lifecycle events: In-App once to both parties, Push only to the matrix rec
   assert.equal(notesOf(w, "accepted").length, 2);
   assert.deepEqual(pushesOf(w, "accepted").map((p) => p.userId), [w.seeker]);
 
+  // the live In-App event carries the stored row's id for the inbox
+  for (const e of w.db.emits) assert.ok(e._id && e.title && e.isRead === false && e.data.cardId);
+  assert.equal(w.db.emits.length, w.db.notes.length);
   // one In-App row per event and recipient
   const keys = w.db.notes.map((x) => `${x.userId}|${x.eventKey}`);
   assert.equal(new Set(keys).size, keys.length);

@@ -12,7 +12,7 @@ const id = (p) => `${p}${(++seq).toString().padStart(4, "0")}`;
 const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
 function makeWorld() {
-  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], legacyOpen: [], completionBlocked: new Set(), donationLogs: [], pushes: [] };
+  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], legacyOpen: [], completionBlocked: new Set(), donationLogs: [], pushes: [], emits: [] };
   const clock = { now: T0 };
   const repo = {
     getDonor: async (donorId) => copy(db.donors.find((d) => d._id === String(donorId))) || null,
@@ -135,7 +135,7 @@ function makeWorld() {
     recordOnce: async (n) => {
       if (db.notes.some((x) => x.userId === String(n.userId) && x.eventKey === n.eventKey)) return { created: false };
       db.notes.push({ ...copy(n), userId: String(n.userId) });
-      return { created: true };
+      return { created: true, id: `note${db.notes.length}` };
     },
   };
   const push = {
@@ -143,7 +143,7 @@ function makeWorld() {
       db.pushes.push({ userId: String(userId), ...copy(n) });
       return true;
     },
-    emitInApp: () => {},
+    emitInApp: (userId, payload) => db.emits.push({ userId: String(userId), ...copy(payload) }),
   };
   const svc = createRequestLifecycleService({ repo, inApp, push, clock: () => new Date(clock.now) });
 

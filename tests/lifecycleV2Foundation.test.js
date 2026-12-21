@@ -131,13 +131,13 @@ test("TB-6: notifications accept an event key; old notifications stay valid; one
       if (hit) return { upsertedCount: 0 };
       assert.ok(opts.upsert);
       rows.push({ ...update.$setOnInsert });
-      return { upsertedCount: 1 };
+      return { upsertedCount: 1, upsertedId: `row${rows.length}` };
     },
   };
   const inApp = createInApp({ Notification: Fake });
   const u = oid();
-  assert.deepEqual(await inApp.recordOnce({ userId: u, eventKey: "card:1:accepted", title: "Accepted" }), { created: true });
-  assert.deepEqual(await inApp.recordOnce({ userId: u, eventKey: "card:1:accepted", title: "Accepted" }), { created: false });
+  assert.deepEqual(await inApp.recordOnce({ userId: u, eventKey: "card:1:accepted", title: "Accepted" }), { created: true, id: "row1" });
+  assert.deepEqual(await inApp.recordOnce({ userId: u, eventKey: "card:1:accepted", title: "Accepted" }), { created: false, id: null });
   await inApp.recordOnce({ userId: oid(), eventKey: "card:1:accepted", title: "Accepted" });
   assert.equal(rows.length, 2, "both parties, once each");
   assert.equal(rows[0].category, "lifecycle");

@@ -24,7 +24,8 @@ function createInApp({ Notification } = {}) {
       },
       { upsert: true },
     );
-    return { created: !!(res && (res.upsertedCount || res.upsertedId)) };
+    const created = !!(res && (res.upsertedCount || res.upsertedId));
+    return { created, id: created && res.upsertedId ? String(res.upsertedId) : null };
   }
 
   return { recordOnce };
