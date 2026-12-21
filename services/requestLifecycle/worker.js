@@ -1,0 +1,73 @@
+// The one worker of the new Request Lifecycle (FD 6; Step 6). Each tick reads the
+// cards whose `lc.nextDeadlineAt` has passed (partial index, so only due new-engine
+// cards are scanned) and runs the single trigger due on each: T1 lapse, decision
+// windows, post-Accept window, A2, T2, T3, D-9 and the Unlimited check-ins.
+//
+// Safe to run on several instances, or twice: every change is a compare-and-set on
+// the card's version, so a card another instance already moved is skipped.
+// While the REQUEST_LIFECYCLE_V2 switch is off a tick does nothing at all.
+const INTERVAL_MS = 60 * 1000;
+const BATCH = 100;
+const MAX_BATCHES = 10;
+
+function createLifecycleWorker({ repo, service, isEnabled, clock = () => new Date(), log = console }) {
+  let running = false;
+
+  /** One pass over due cards. Returns how many triggers ran. */
+  async function tick() {
+    if (running) return 0; // never overlap with ourselves
+    running = true;
+    let ran = 0;
+    try {
+      if (!(await isEnabled())) return 0;
+      const seen = new Set();
+      for (let b = 0; b < MAX_BATCHES; b += 1) {
+        const due = (await repo.listDueCards(clock(), BATCH)).filter((c) => !seen.has(String(c._id)));
+        if (!due.length) break;
+        for (const c of due) {
+          seen.add(String(c._id));
+          try {
+            const r = await service.runDueTrigger(c._id);
+            if (r && r.ok && r.trigger) ran += 1;
+          } catch (err) {
+            log.error(`[lifecycle v2] trigger failed for ${c._id}:`, err && err.message);
+          }
+        }
+        if (due.length < BATCH) break;
+      }
+      if (ran) log.log(`[lifecycle v2] triggers=${ran}`);
+      return ran;
+    } finally {
+      running = false;
+    }
+  }
+
+  let timer = null;
+  function start(intervalMs = INTERVAL_MS) {
+    if (timer) return;
+    timer = setInterval(() => {
+      tick().catch((err) => log.error("[lifecycle v2] worker tick failed:", err && err.message));
+    }, intervalMs);
+    if (typeof timer.unref === "function") timer.unref();
+  }
+  function stop() {
+    if (timer) clearInterval(timer);
+    timer = null;
+  }
+  return { tick, start, stop };
+}
+
+/** Production wiring: Mongo repository, the real service and the server switch. */
+function initLifecycleV2Worker() {
+  const { createMongoRepo } = require("./repo");
+  const { createRequestLifecycleService } = require("./service");
+  const { isLifecycleV2Enabled } = require("./flag");
+  const inApp = require("./inApp");
+  const repo = createMongoRepo();
+  const service = createRequestLifecycleService({ repo, inApp });
+  const worker = createLifecycleWorker({ repo, service, isEnabled: isLifecycleV2Enabled });
+  worker.start();
+  return worker;
+}
+
+module.exports = { createLifecycleWorker, initLifecycleV2Worker, INTERVAL_MS };

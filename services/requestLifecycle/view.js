@@ -26,6 +26,14 @@ const SERVED_ACTIONS = new Set([
   "donation_started",
   "mark_complete",
   "remind_seeker",
+  // Step 6: decision windows and Unlimited check-ins
+  "extend_24h",
+  "make_unlimited",
+  "remove",
+  "find_more_donors",
+  "keep",
+  "checkin_still_needed",
+  "checkin_no_longer_needed",
 ]);
 
 const iso = (d) => (d ? new Date(d).toISOString() : null);
@@ -73,6 +81,8 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     version: lc.version || 0,
     t3ExtensionsLeft: Math.max(0, 2 - (lc.t3Extensions || 0)),
     needsAttentionAt: iso(lc.needsAttentionAt),
+    // Unlimited check-in waiting for the seeker's answer (Q-SIM-7)
+    checkIn: lc.checkIn && lc.checkIn.promptedAt ? { promptedAt: iso(lc.checkIn.promptedAt), prompts: lc.checkIn.prompts || 0 } : null,
     createdAt: iso(card.createdAt),
     acceptedAt: iso(lc.acceptedAt),
     contactShared: revealed,

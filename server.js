@@ -127,6 +127,9 @@ if (
 }
 // Durable 12-hour request expiry + "Mark Complete" reminders (services/donationLifecycle/).
 initDonationLifecycleJobs();
+// New Request Lifecycle deadlines (engine "v2"). Each tick does nothing while the
+// REQUEST_LIFECYCLE_V2 switch is off.
+require("./services/requestLifecycle/worker").initLifecycleV2Worker();
 // Durable ring-window expiry: unanswered calls (45 s) become "missed", across restarts.
 startCallExpirySweeper();
 

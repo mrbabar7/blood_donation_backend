@@ -88,6 +88,13 @@ function createMongoRepo() {
     listCardsOfRequest: (requestId) =>
       DonationRequest.find({ ...V2, "lc.parentRequestId": requestId }).sort({ createdAt: 1 }).lean(),
 
+    /** Cards the worker must look at now (indexed on lc.nextDeadlineAt, engine v2 only). */
+    listDueCards: (now, limit) =>
+      DonationRequest.find({ ...V2, "lc.nextDeadlineAt": { $lte: now } })
+        .sort({ "lc.nextDeadlineAt": 1 })
+        .limit(limit)
+        .select("_id")
+        .lean(),
     listOpenCardsOfDonor: (donorId, exceptCardId) =>
       DonationRequest.find({ ...V2, donorId, "lc.final.status": null, _id: { $ne: exceptCardId } }).lean(),
     listOpenCardsOfUnit: (unitId, exceptCardId) =>

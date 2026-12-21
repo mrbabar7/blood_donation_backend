@@ -43,6 +43,13 @@ const MESSAGES = {
   confirmation_time_ended: { to: "both", title: "Confirmation time ended", message: () => "The arrangement was not confirmed in time." },
   donation_not_started: { to: "both", title: "Donation not started", message: () => "The donation was not started in time." },
   needs_attention: { to: "both", title: "Needs attention", message: () => "An Admin will review this donation." },
+  pending_decision: { to: "seeker", title: "Response time ended", message: () => "The donor hasn't replied yet. Add 24 hours, make it Unlimited, find more donors or remove the request." },
+  back_to_pending: { to: "donor", title: "Request still open", message: () => "The seeker still needs blood. The request is open again." },
+  expired: { to: "seeker", title: "Request expired", message: () => "This request expired. You can find another donor." },
+  a2_opened: { to: "seeker", title: "Keep this donor?", message: () => "The donor hasn't chosen you yet. Keep this donor or end the request with them." },
+  kept: { to: "donor", title: "Seeker kept you", message: () => "The seeker still wants your help. Please choose them when you are ready." },
+  checkin: { to: "seeker", title: "Do you still need blood?", message: () => "Your Unlimited request is open. Do you still need blood?" },
+  checkin_second: { to: "seeker", title: "Do you still need blood?", message: () => "Please answer, or the request ends in 24 hours." },
   release_prompt: { to: "donor", title: "Release your held requests", message: () => "Please release requests that are on hold for you, so those seekers can find another donor." },
 };
 
@@ -291,6 +298,9 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
         case "offer_find_another":
           hints.push("find_another_donor");
           break;
+        case "open_add_another_donor": // Find More Donors in the decision window
+          hints.push("add_another_donor");
+          break;
         case "hold_donor_other_cards": // Donor Busy on the donor's other open cards (T-09)
           await holdAll(await repo.listOpenCardsOfDonor(donorId, saved._id), e.reason, now);
           break;
@@ -363,6 +373,11 @@ function createRequestLifecycleService({ repo, inApp, clock = () => new Date() }
     if (!result.ok) {
       if (result.code === "REQUEST_CHANGED") return changed();
       return { ...result, card: await view(card, role, now) };
+    }
+
+    // An action that changes nothing on the card (Find More Donors) only answers.
+    if (result.lc === card.lc) {
+      return { ok: true, status: 200, card: await view(card, role, now), next: await applyEffects(card, result.effects, now) };
     }
 
     // Choose the Seeker: claim the Commitment Lock, then the Unit, before the card

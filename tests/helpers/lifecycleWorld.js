@@ -80,6 +80,14 @@ function makeWorld() {
     setOpenCardsLocation: async (rid, loc) =>
       db.cards.filter((c) => c.lc.parentRequestId === String(rid) && !c.lc.final.status).forEach((c) => (c.seekerLocation = copy(loc))),
     listCardsOfRequest: async (rid) => copy(db.cards.filter((c) => c.lc.parentRequestId === String(rid))),
+    listDueCards: async (now, limit) =>
+      copy(
+        db.cards
+          .filter((c) => c.lc.nextDeadlineAt && new Date(c.lc.nextDeadlineAt) <= now)
+          .sort((a, b) => new Date(a.lc.nextDeadlineAt) - new Date(b.lc.nextDeadlineAt))
+          .slice(0, limit)
+          .map((c) => ({ _id: c._id })),
+      ),
     listOpenCardsOfDonor: async (donorId, except) =>
       copy(db.cards.filter((c) => c.donorId === String(donorId) && !c.lc.final.status && c._id !== String(except))),
     listOpenCardsOfUnit: async (unitId, except) =>
