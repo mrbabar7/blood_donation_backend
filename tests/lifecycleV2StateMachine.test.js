@@ -160,8 +160,8 @@ test("allowedActions per stage and role", () => {
   assert.deepEqual(names(sm.allowedActions(c, "donor", at(4))), ["donation_started", "cant_proceed"]);
 
   const d = started();
-  assert.deepEqual(names(sm.allowedActions(d, "seeker", at(5))), ["mark_complete"]);
-  assert.deepEqual(names(sm.allowedActions(d, "donor", at(5))), ["remind_seeker"]);
+  assert.deepEqual(names(sm.allowedActions(d, "seeker", at(5))), ["mark_complete", "donation_didnt_happen"]);
+  assert.deepEqual(names(sm.allowedActions(d, "donor", at(5))), ["remind_seeker", "cant_proceed"]);
 
   const f = act(p, "seeker", "cancel_request", at(1)).lc;
   assert.deepEqual(sm.allowedActions(f, "seeker", at(2)), []);
@@ -431,15 +431,16 @@ test("T-27 Mark as Complete: Completed, 90-day eligibility, other cards end", ()
   assert.equal(sm.chatState(lc), "read_only");
 });
 
-test("T-31 D-9 lapse at 72h: Needs Attention, no actions until Phase 3", () => {
+test("T-31 D-9 lapse at 72h: Needs Attention with statement buttons and an Admin case", () => {
   const d = started();
   assert.equal(sm.dueTrigger(d, at(75.9)), null);
   assert.equal(sm.dueTrigger(d, at(76)), "d9_lapse");
   const { lc, effects } = trig(d, "d9_lapse", at(76));
   assert.equal(lc.stage, STAGE.NEEDS_ATTENTION);
   assert.equal(lc.nextDeadlineAt, null);
-  assert.deepEqual(kinds(effects), ["notify", "prompt_donor_release"]);
-  assert.deepEqual(sm.allowedActions(lc, "seeker", at(77)), []);
+  assert.deepEqual(kinds(effects), ["notify", "prompt_donor_release", "open_case"]);
+  assert.deepEqual(sm.allowedActions(lc, "seeker", at(77)).map((a) => a.action), ["mark_complete", "donation_didnt_happen"]);
+  assert.deepEqual(sm.allowedActions(lc, "donor", at(77)).map((a) => a.action), ["i_have_donated", "cant_proceed"]);
   assert.equal(sm.isCommitted(lc), true);
   assert.equal(sm.chatState(lc), "open");
 });

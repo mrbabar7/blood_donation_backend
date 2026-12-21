@@ -10,6 +10,8 @@ const {
 } = require("../controllers/admin/donorsController");
 const { listRequests, getRequestDetail, rebroadcastRequest } = require("../controllers/admin/requestsController");
 const { listV2Requests, getV2RequestDetail, getV2Counters } = require("../controllers/admin/lifecycleRequestsController");
+const lifecycleCases = require("../controllers/admin/lifecycleCasesController");
+const { evidenceUpload } = require("../middlewares/evidenceUpload");
 const { getVerificationQueue, approveVerification, rejectVerification } = require("../controllers/admin/verificationController");
 const { getAdminRegions, createRegion, updateRegion, deleteRegion } = require("../controllers/admin/regionsController");
 const { getAuditLog } = require("../controllers/admin/auditLogController");
@@ -82,6 +84,22 @@ router.post("/requests/:id/rebroadcast", requirePermission(PERMISSIONS.SEND_BROA
 router.get("/v2/requests", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listV2Requests);
 router.get("/v2/requests/:id", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getV2RequestDetail);
 router.get("/v2/counters", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getV2Counters);
+// New Request Lifecycle: Needs Attention cases, appeals, evidence, restrictions (FD 13)
+const CASES = requirePermission(PERMISSIONS.HANDLE_CASES);
+router.get("/v2/cases", CASES, lifecycleCases.listCases);
+router.get("/v2/cases/:id", CASES, lifecycleCases.getCase);
+router.post("/v2/cases/:id/assign", CASES, lifecycleCases.assignCase);
+router.post("/v2/cases/:id/contacts", CASES, lifecycleCases.logContact);
+router.post("/v2/cases/:id/evidence", CASES, evidenceUpload, lifecycleCases.addEvidence);
+router.patch("/v2/cases/:id/evidence/:evidenceId", CASES, lifecycleCases.setEvidenceTier);
+router.post("/v2/cases/:id/evidence/:evidenceId/open", CASES, lifecycleCases.openEvidence);
+router.post("/v2/cases/:id/outcome", CASES, lifecycleCases.decideCase);
+router.post("/v2/cases/:id/appeals/:appealId/decide", CASES, lifecycleCases.decideAppeal);
+router.post("/v2/cases/:id/lift-presumed-rest", CASES, lifecycleCases.liftPresumedRest);
+router.post("/v2/cases/:id/legal-hold", CASES, lifecycleCases.setLegalHold);
+router.get("/v2/restrictions", CASES, lifecycleCases.listRestrictions);
+router.post("/v2/restrictions/:id/lift", CASES, lifecycleCases.liftRestriction);
+router.post("/v2/restrictions/:id/appeal-decision", CASES, lifecycleCases.decideRestrictionAppeal);
 
 // Verification
 router.get("/verification-queue", requirePermission(PERMISSIONS.APPROVE_VERIFICATION), getVerificationQueue);

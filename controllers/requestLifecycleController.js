@@ -10,7 +10,14 @@ const svc = () => {
     const inApp = require("../services/requestLifecycle/inApp");
     const { createPush } = require("../services/requestLifecycle/push");
     const { createSupportTickets } = require("../services/requestLifecycle/support");
-    service = createRequestLifecycleService({ repo: createMongoRepo(), inApp, push: createPush(), support: createSupportTickets() });
+    const { createCloudinaryEvidenceStorage } = require("../services/requestLifecycle/evidenceStorage");
+    service = createRequestLifecycleService({
+      repo: createMongoRepo(),
+      inApp,
+      push: createPush(),
+      support: createSupportTickets(),
+      storage: createCloudinaryEvidenceStorage(),
+    });
   }
   return service;
 };
@@ -28,6 +35,18 @@ const MESSAGES = {
   REPORT_NOT_AVAILABLE: "You can report a problem once the request is accepted.",
   TEXT_REQUIRED: "Please describe the problem.",
   TEXT_TOO_LONG: "Please keep the description under 2000 characters.",
+  STATEMENT_GIVEN: "Your statement was already recorded. Statements can't be edited.",
+  SEEKER_RESTRICTED: "Your account is restricted for 7 days. You can hold one active request until then.",
+  DONOR_RESTRICTED: "This donor can't receive requests right now.",
+  NO_CASE: "There is no Admin review for this request.",
+  EVIDENCE_CLOSED: "Files can be added only while an Admin is reviewing or with your appeal.",
+  EVIDENCE_LIMIT: "You can add up to 5 files.",
+  FILE_REQUIRED: "Please choose a file.",
+  NOT_APPEALABLE: "This outcome can't be appealed.",
+  APPEAL_GIVEN: "You already sent an appeal. It can't be edited.",
+  APPEAL_WINDOW_ENDED: "The 7 days to appeal have ended.",
+  REASON_REQUIRED: "Please write the reason for your appeal.",
+  RESTRICTION_ENDED: "This restriction has ended.",
 };
 
 const userIdOf = (req) => String(req.user.id || req.user._id);
@@ -89,6 +108,25 @@ exports.reportProblem = handle(async (req) => {
   if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
   return svc().reportProblem({ userId: userIdOf(req), userName: req.user.name, cardId: req.params.id, body: req.body || {} });
 });
+
+// Needs Attention evidence, appeals and restrictions (FD 13; G.7, G.8).
+exports.addEvidence = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().addPartyEvidence({ userId: userIdOf(req), cardId: req.params.id, file: req.file, note: req.body && req.body.note });
+});
+exports.appeal = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().appealOutcome({ userId: userIdOf(req), cardId: req.params.id, body: req.body || {} });
+});
+exports.myRestrictions = handle(async (req) => svc().myRestrictions({ userId: userIdOf(req) }));
+exports.appealRestriction = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().appealRestriction({ userId: userIdOf(req), restrictionId: req.params.id, body: req.body || {} });
+});
+
+/** The same service instance for the Admin case pages. */
+exports.lifecycleService = () => svc();
+exports.sendResult = send;
 
 /** Used by account deletion (RL-51). Exposed for the deletion controller. */
 exports.closeAccountForUser = (userId) => svc().closeAccount({ userId: String(userId) });

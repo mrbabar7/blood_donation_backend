@@ -73,6 +73,40 @@ const EVENTS = {
     text: { seeker: ["Donor's start deadline is near", "The donor's start deadline is near. Extend it if needed."], donor: ["Tap Donation Started soon", "Tap Donation Started before your deadline."] },
   },
   rem_d9: { inApp: ["seeker"], push: ["seeker"], text: { seeker: ["Is the donation done?", "Mark the donation as complete when it is done."] } },
+  // Failure reports, Needs Attention and the Admin outcome (FD 12, 13; G.7, G.8)
+  failure_reported: {
+    push: null, // the other party, named by the state machine
+    text: {
+      seeker: ["Donation reported as not happened", "Please reply within 24 hours: agree, or mark the donation as complete."],
+      donor: ["Donation reported as not happened", "Please reply within 24 hours: agree with Can't Proceed, or tap I Have Donated Blood."],
+    },
+  },
+  donation_not_completed: { push: BOTH, text: { seeker: ["Donation not completed", "Both of you said the donation didn't happen. You can find another donor."], donor: ["Donation not completed", "Both of you said the donation didn't happen. You stay eligible."] } },
+  admin_outcome_completed: {
+    push: BOTH,
+    text: { seeker: ["Admin outcome: Completed", "An Admin verified the donation. You can appeal within 7 days."], donor: ["Admin outcome: Completed", "An Admin verified your donation. Your 90-day rest counts from the donation date."] },
+  },
+  admin_outcome_not_completed: {
+    push: BOTH,
+    text: { seeker: ["Admin outcome: Not completed", "An Admin recorded that the donation didn't happen. You can find another donor."], donor: ["Admin outcome: Not completed", "An Admin recorded that the donation didn't happen. You can appeal within 7 days."] },
+  },
+  admin_outcome_unverified: {
+    push: BOTH,
+    text: { seeker: ["Admin outcome: Closed – Unverified", "An Admin could not verify the donation. You can find another donor or appeal within 7 days."], donor: ["Admin outcome: Closed – Unverified", "An Admin could not verify the donation. You can appeal within 7 days."] },
+  },
+  appeal_changed: { push: BOTH, text: { seeker: ["Appeal decided", "A different Admin reviewed the appeal and changed the outcome."], donor: ["Appeal decided", "A different Admin reviewed the appeal and changed the outcome."] } },
+  // Addressed to one party (the recipient comes with the event)
+  appeal_upheld: { addressed: true, text: { seeker: ["Appeal decided", "A different Admin reviewed your appeal. The outcome stays the same."], donor: ["Appeal decided", "A different Admin reviewed your appeal. The outcome stays the same."] } },
+  restriction_applied: {
+    addressed: true,
+    text: { seeker: ["Account restricted for 7 days", "You did not respond to Admin contact. You can hold one active request until it ends. You can appeal."], donor: ["Account restricted for 7 days", "You did not respond to Admin contact. You won't get new requests until it ends. You can appeal."] },
+  },
+  restriction_lifted: { addressed: true, text: { seeker: ["Restriction lifted", "An Admin lifted the restriction on your account."], donor: ["Restriction lifted", "An Admin lifted the restriction. You can receive requests again."] } },
+  presumed_rest_lifted: { addressed: true, text: { donor: ["You can donate again", "An Admin ended your 90-day rest early. You can receive requests again."] } },
+  rem_fail: {
+    addressed: true,
+    text: { seeker: ["Please reply about the donation", "12 hours left to reply to the report that the donation didn't happen."], donor: ["Please reply about the donation", "12 hours left to reply to the report that the donation didn't happen."] },
+  },
   // Eligible again after 90 days: donor, In-App only (Q-NOT-21)
   eligible_again: { inApp: ["donor"], push: [], category: "eligibility", text: { donor: ["You can donate again", "Your 90-day rest has ended. You can receive blood requests again."] } },
 };
@@ -87,8 +121,9 @@ const expand = (to) => (to === "both" ? BOTH : to ? [to] : []);
 function plan(event, { effectTo = null, inAppOnly = false } = {}) {
   const spec = EVENTS[event];
   if (!spec) return null;
-  const inAppRoles = spec.inApp || BOTH;
-  const pushRoles = inAppOnly ? [] : spec.push == null ? expand(effectTo) : spec.push;
+  // An addressed event goes, In-App and Push, only to the party named with it.
+  const inAppRoles = spec.addressed ? expand(effectTo) : spec.inApp || BOTH;
+  const pushRoles = inAppOnly ? [] : spec.addressed || spec.push == null ? expand(effectTo) : spec.push;
   return {
     inApp: inAppRoles.filter((r) => spec.text[r]).map((role) => ({ role, title: spec.text[role][0], message: spec.text[role][1] })),
     push: pushRoles.filter((r) => inAppRoles.includes(r)),

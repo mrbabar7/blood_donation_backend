@@ -22,6 +22,10 @@ const T = Object.freeze({
   T2_REMINDER_BEFORE: 3 * H, // REM-T2
   T3_REMINDER_BEFORE: 6 * H, // REM-T3
   REJECTION_BLOCK: 24 * H, // D-21
+  FAIL_RESPONSE: 24 * H, // failure response window, replaces D-9 (Q-FAIL-4, Q-FAIL-6)
+  FAIL_REMINDER: 12 * H, // REM-FAIL at 12h, to the other party
+  APPEAL_WINDOW: 7 * DAY, // Q-ADM-5
+  RESTRICTION: 7 * DAY, // non-cooperation, from case closure (Q-ADM-4)
   NOT_ELIGIBLE: 90 * DAY, // D-24
 });
 
@@ -123,6 +127,12 @@ function remindersFor(lc) {
     case "t3": // REM-T3: 6h before, both parties; re-armed per deadline if more than 6h remain
       if (start != null && end - start <= T.T3_REMINDER_BEFORE) return [];
       return [{ key: key("rem_t3"), at: at(end - T.T3_REMINDER_BEFORE), to: ["donor", "seeker"] }];
+    case "fail": {
+      // REM-FAIL: 12h into the response window, to the party who has not answered
+      if (start == null) return [];
+      const other = lc.failure && lc.failure.reportedBy === "seeker" ? "donor" : "seeker";
+      return [{ key: key("rem_fail"), at: at(start + T.FAIL_REMINDER), to: [other] }];
+    }
     case "d9": // D-9: 24h after Donation Started, to the seeker
       return start == null ? [] : [{ key: key("rem_d9"), at: at(start + T.D9_REMINDER), to: ["seeker"] }];
     default:

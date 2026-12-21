@@ -6,6 +6,7 @@ const { protect } = require("../middlewares/authMiddleware");
 const { isLifecycleV2Enabled, requireLifecycleV2 } = require("../services/requestLifecycle/flag");
 const { idempotency } = require("../middlewares/idempotency");
 const controller = require("../controllers/requestLifecycleController");
+const { evidenceUpload } = require("../middlewares/evidenceUpload");
 
 const router = express.Router();
 
@@ -32,5 +33,11 @@ router.get("/home", protect, requireLifecycleV2, controller.home);
 
 // Phase 1, Step 9: Report a Problem.
 router.post("/cards/:id/problem-report", protect, requireLifecycleV2, idempotency, controller.reportProblem);
+
+// Needs Attention evidence, the Admin outcome appeal and restrictions (FD 13).
+router.post("/cards/:id/evidence", protect, requireLifecycleV2, idempotency, evidenceUpload, controller.addEvidence);
+router.post("/cards/:id/appeal", protect, requireLifecycleV2, idempotency, controller.appeal);
+router.get("/restrictions", protect, requireLifecycleV2, controller.myRestrictions);
+router.post("/restrictions/:id/appeal", protect, requireLifecycleV2, idempotency, controller.appealRestriction);
 
 module.exports = router;

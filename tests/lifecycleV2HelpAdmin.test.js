@@ -158,13 +158,17 @@ test("admin counters: open by stage, On Hold, Needs Attention, ended by exact st
   assert.deepEqual(c, { open: 3, onHold: 1, needsAttention: 1, byStage: { pending: 1, accepted: 1, needs_attention: 1 }, endedByStatus: { expired: 1 } });
 });
 
-test("admin routes are read-only and need the View donors & requests permission", () => {
+test("admin request routes are read-only (View permission); case routes need Handle request cases", () => {
   const router = require("../routes/adminRouter");
   const v2 = router.stack.filter((l) => l.route && l.route.path.startsWith("/v2/"));
-  assert.deepEqual(v2.map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`), ["get /v2/requests", "get /v2/requests/:id", "get /v2/counters"]);
+  const list = v2.map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`);
+  assert.deepEqual(list.slice(0, 3), ["get /v2/requests", "get /v2/requests/:id", "get /v2/counters"]);
+  assert.ok(list.slice(3).every((r) => / \/v2\/(cases|restrictions)/.test(r)), list.join());
   const src = require("fs").readFileSync(require.resolve("../routes/adminRouter"), "utf8");
   for (const p of ["/v2/requests\"", "/v2/requests/:id\"", "/v2/counters\""]) {
     const line = src.split("\n").find((l) => l.includes(`"${p}`));
     assert.match(line, /requirePermission\(PERMISSIONS\.VIEW_DONORS_REQUESTS\)/, p);
   }
+  for (const l of src.split("\n").filter((x) => /router\.\w+\("\/v2\/(cases|restrictions)/.test(x))) assert.match(l, /, CASES, /, l);
+  assert.match(src, /const CASES = requirePermission\(PERMISSIONS\.HANDLE_CASES\)/);
 });

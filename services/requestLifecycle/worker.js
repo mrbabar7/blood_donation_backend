@@ -51,7 +51,16 @@ function createLifecycleWorker({ repo, service, isEnabled, clock = () => new Dat
         }
         if (due.length < BATCH) break;
       }
-      if (ran || sent) log.log(`[lifecycle v2] triggers=${ran} reminders=${sent}`);
+      // Evidence retention (FD 13): files of cases past their 12 months, never on hold
+      let purged = 0;
+      if (typeof service.purgeExpiredEvidence === "function") {
+        try {
+          purged = await service.purgeExpiredEvidence();
+        } catch (err) {
+          log.error("[lifecycle v2] evidence retention failed:", err && err.message);
+        }
+      }
+      if (ran || sent || purged) log.log(`[lifecycle v2] triggers=${ran} reminders=${sent} evidenceDeleted=${purged}`);
       return ran;
     } finally {
       running = false;
@@ -80,8 +89,9 @@ function initLifecycleV2Worker() {
   const { isLifecycleV2Enabled } = require("./flag");
   const inApp = require("./inApp");
   const { createPush } = require("./push");
+  const { createCloudinaryEvidenceStorage } = require("./evidenceStorage");
   const repo = createMongoRepo();
-  const service = createRequestLifecycleService({ repo, inApp, push: createPush() });
+  const service = createRequestLifecycleService({ repo, inApp, push: createPush(), storage: createCloudinaryEvidenceStorage() });
   const worker = createLifecycleWorker({ repo, service, isEnabled: isLifecycleV2Enabled });
   worker.start();
   return worker;

@@ -147,6 +147,8 @@ function baseFilters(p, { currentUserId, blockedIds, toId }) {
     visibilityScope: { $ne: "hidden" },
     // A donor under the Commitment Lock is hidden from discovery (D-29, RL-50).
     commitmentCardId: null,
+    // A donor under a non-cooperation restriction is hidden too (FD 13, Q-ADM-4).
+    requestRestrictedUntil: { $not: { $gt: new Date() } },
   };
   if (blockedIds.length) q.userId.$nin = blockedIds.map(toId);
   if (p.bloodGroups.length) q.bloodType = p.bloodGroups.length > 1 ? { $in: p.bloodGroups } : p.bloodGroups[0];

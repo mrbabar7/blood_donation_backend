@@ -34,6 +34,9 @@ const SERVED_ACTIONS = new Set([
   "keep",
   "checkin_still_needed",
   "checkin_no_longer_needed",
+  // Failure reports and Needs Attention statements (FD 12)
+  "donation_didnt_happen",
+  "i_have_donated",
 ]);
 
 const iso = (d) => (d ? new Date(d).toISOString() : null);
@@ -81,6 +84,15 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     version: lc.version || 0,
     t3ExtensionsLeft: Math.max(0, 2 - (lc.t3Extensions || 0)),
     needsAttentionAt: iso(lc.needsAttentionAt),
+    // Donation Started · failure reported (G.6): who reported, and the reply window
+    failure: lc.failure
+      ? {
+          reportedBy: lc.failure.reportedBy,
+          reportedAt: iso(lc.failure.reportedAt),
+          byMe: lc.failure.reportedBy === role,
+          answeredAt: lc.failure.response ? iso(lc.failure.response.at) : null,
+        }
+      : null,
     // Unlimited check-in waiting for the seeker's answer (Q-SIM-7)
     checkIn: lc.checkIn && lc.checkIn.promptedAt ? { promptedAt: iso(lc.checkIn.promptedAt), prompts: lc.checkIn.prompts || 0 } : null,
     createdAt: iso(card.createdAt),

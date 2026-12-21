@@ -130,7 +130,8 @@ test("T-24 Donation Started: D-9 clock; Remind Seeker from 24h, then every 12h",
   assert.equal((await act(w, w.donorUser, id, "remind_seeker")).reason, "RECENTLY_REMINDED");
   w.advance(12);
   await must(act(w, w.donorUser, id, "remind_seeker"));
-  assert.deepEqual(names((await w.svc.getCard({ userId: w.seeker, cardId: id })).card), ["mark_complete"]);
+  // FD 5.1: seeker Mark as Complete or Donation Didn't Happen
+  assert.deepEqual(names((await w.svc.getCard({ userId: w.seeker, cardId: id })).card), ["mark_complete", "donation_didnt_happen"]);
 });
 
 test("T-27 Mark as Complete: Completed, 90 days Not Eligible, Lock ends, other cards end", async () => {
@@ -169,7 +170,10 @@ test("T-31 Needs Attention at 72h after Donation Started; the donor is asked to 
   assert.equal(w.db.donors[0].commitmentCardId, id); // the Lock stays (FD 8)
   assert.ok(w.db.notes.some((n) => n.userId === w.donorUser && n.eventKey.includes(":release_prompt:")));
   const v = (await w.svc.getCard({ userId: w.seeker, cardId: id })).card;
-  assert.deepEqual(v.allowedActions, []); // statements arrive in Phase 3
+  // Statements only (G.7)
+  assert.deepEqual(names(v), ["mark_complete", "donation_didnt_happen"]);
+  assert.equal(w.db.cases.length, 1);
+  assert.equal(w.db.cases[0].reason, "no_outcome_72h");
   assert.equal(v.deadline, null);
   // a second run finds nothing due
   assert.equal((await w.svc.runDueTrigger(id)).trigger, null);

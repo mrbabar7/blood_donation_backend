@@ -13,6 +13,7 @@ const timersLib = require("./timers");
 const { T } = timersLib;
 const notifications = require("./notifications");
 const lists = require("./lists");
+const { createCaseHandlers } = require("./cases");
 
 const BLOOD_GROUPS = Object.freeze(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
 // Simple validity: 24 hours, or 2 to 7 days (C2 p.19, Q-SIM-1), or Unlimited (D-20).
@@ -32,7 +33,7 @@ function parseValidity(v) {
   return VALIDITY_HOURS.includes(hours) ? { hours, unlimited: false } : null;
 }
 
-function createRequestLifecycleService({ repo, inApp, push = null, support = null, clock = () => new Date() }) {
+function createRequestLifecycleService({ repo, inApp, push = null, support = null, storage = null, clock = () => new Date() }) {
   // ---------------------------------------------------------------- helpers
   async function resolveLocation(seekerUserId, body) {
     if (body.addressId) {
@@ -125,13 +126,23 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     const [donor, request] = await Promise.all([repo.getDonor(card.donorId), repo.getRequest(card.lc.parentRequestId)]);
     const v = cardView(card, role, now, { donor });
     v.notes = request ? request.notes || "" : "";
+    // Needs Attention, the Admin outcome and appeal (G.7, G.8)
+    v.case = await cases.partyCaseInfo(card, role, now);
     return v;
   }
+
+  const cases = createCaseHandlers({ repo, storage, clock, notify, record, applyEffects: (...a) => applyEffects(...a), stamp, roleOf });
 
   // ---------------------------------------------------------------- create (T-01)
   async function createSimpleRequest({ seekerUserId, body = {} }) {
     const now = clock();
     if (body.method != null && body.method !== "simple") return err(400, "METHOD_NOT_AVAILABLE");
+    // Non-cooperation restriction: a restricted seeker holds at most one active Simple request (FD 13)
+    const restriction = await repo.activeRestriction(seekerUserId, "seeker", now);
+    if (restriction) {
+      const open = new Set((await repo.listOpenCardsOfSeeker(seekerUserId)).map((c) => String(c.lc.parentRequestId)));
+      if (open.size >= 1) return err(403, "SEEKER_RESTRICTED", { until: restriction.until });
+    }
     const bloodGroup = str(body.bloodGroup).toUpperCase();
     if (!BLOOD_GROUPS.includes(bloodGroup)) return err(400, "INVALID_BLOOD_GROUP");
     const validity = parseValidity(body.validity);
@@ -322,6 +333,27 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
         case "prompt_donor_release": // Needs Attention: the donor is asked to release held cards
           await notify(saved, "release_prompt", saved.lc.version);
           break;
+        case "open_case": // T-30, T-31: an Admin case opens (FD 13)
+          await cases.openCase(saved, e.reason, now);
+          break;
+        case "case_statement": // a Needs Attention statement reached the case
+          await cases.touch(saved, now);
+          break;
+        case "presumed_not_eligible": {
+          // Closed - Unverified: presumed Not Eligible for 90 days from Donation Started (T-32)
+          const from = new Date(e.from || now);
+          await repo.setPresumedRest(donorId, saved._id, from, new Date(from.getTime() + T.NOT_ELIGIBLE));
+          break;
+        }
+        case "revert_verified_donation": // an appeal changed Completed (Admin-verified)
+          await repo.revertDonation(donorId, saved._id, now);
+          break;
+        case "lift_presumed_rest": // an appeal changed Closed - Unverified
+          await repo.liftPresumedRest(donorId, saved._id, now);
+          break;
+        case "unit_fill_if_open": // an appeal changed the outcome to Completed (Admin-verified)
+          await repo.fillUnitIfOpen(unitId, saved._id, now);
+          break;
         default:
           // lock_start is claimed before the card is written; unit_reopen is part of
           // lock_end; rejection_block is derived from the Rejected card itself.
@@ -354,7 +386,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
       }
     }
 
-    const result = sm.applyAction(card.lc, role, action, now, { reason });
+    const result = sm.applyAction(card.lc, role, action, now, { reason, details: str(body.details).slice(0, 2000) });
     if (!result.ok) {
       if (result.code === "REQUEST_CHANGED") return changed();
       return { ...result, card: await view(card, role, now) };
@@ -445,7 +477,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
       .filter((r) => !sent[r.key] && new Date(r.at).getTime() <= now.getTime() && (end == null || new Date(r.at).getTime() < end));
     for (const r of due) {
       const [event, value] = r.key.split(":");
-      await notify(card, event, value);
+      await notify(card, event, value, { to: r.to && r.to.length === 1 ? r.to[0] : null });
     }
     const after = { ...lc, reminders: { ...sent, ...Object.fromEntries(due.map((r) => [r.key, now])) } };
     await repo.markReminders(card._id, lc.version || 0, due.map((r) => r.key), now, timersLib.nextReminderAt(after));
@@ -607,6 +639,8 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     closeAccount,
     reportProblem,
     // Tests drive the effect runner directly for transitions served in later steps.
+    // Admin cases, appeals, evidence and restrictions (FD 12, 13)
+    ...cases,
     __applyEffectsForTest: (saved, effects) => applyEffects(saved, effects, clock()),
   };
 }

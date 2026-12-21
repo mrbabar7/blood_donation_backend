@@ -96,7 +96,8 @@ test("calls follow the chat: invite only while writable, join while readable (bo
 // ------------------------------------------------------------------ notification matrix
 test("matrix: every event has a text for each In-App recipient; prompts address one party", () => {
   for (const [event, spec] of Object.entries(EVENTS)) {
-    const p = plan(event);
+    const p = plan(event, { effectTo: spec.addressed ? "donor" : null });
+    if (spec.addressed && !spec.text.donor) continue;
     assert.ok(p.inApp.length > 0, event);
     for (const n of p.inApp) assert.ok(n.title && n.message, `${event} ${n.role}`);
     for (const r of p.push) assert.ok((spec.inApp || ["seeker", "donor"]).includes(r), `${event} push ${r}`);

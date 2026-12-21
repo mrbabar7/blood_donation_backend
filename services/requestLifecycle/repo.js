@@ -11,6 +11,9 @@ const RequestUnit = require("../../models/requestUnitModel");
 const RequestEvent = require("../../models/requestEventModel");
 const Address = require("../../models/addressModel");
 const DonationLog = require("../../models/donationLogModel");
+const AdminCase = require("../../models/adminCaseModel");
+const { CaseEvidence, CaseEvidenceAccess } = require("../../models/caseEvidenceModel");
+const UserRestriction = require("../../models/userRestrictionModel");
 const { isBlockedBetween } = require("../../utils/blocks");
 const legacy = require("../donationLifecycle");
 const { ENGINE_V2, LEGACY_STATUS_FOR_V2, FINAL } = require("./statuses");
@@ -160,6 +163,95 @@ function createMongoRepo() {
         },
       ),
     logDonation: (donorId, cardId, at) => DonationLog.create({ donorId, requestId: cardId, date: at }),
+
+    // ---- Admin outcome effects on the donor (T-32, appeals)
+    /** Closed - Unverified: presumed Not Eligible; not a donation (no log, no lives saved). */
+    setPresumedRest: (donorId, cardId, from, until) =>
+      Donor.updateOne(
+        { _id: donorId },
+        { $set: { isAvailable: false, nextAvailableDate: until, availabilityReconciled: false, presumedRestCardId: cardId } },
+      ),
+    /** Ends the presumed rest of this card now; the rest-window job makes the donor available again. */
+    liftPresumedRest: async (donorId, cardId, now) => {
+      const r = await Donor.updateOne(
+        { _id: donorId, presumedRestCardId: cardId },
+        { $set: { nextAvailableDate: now, availabilityReconciled: false, presumedRestCardId: null } },
+      );
+      return r.modifiedCount === 1;
+    },
+    /** An appeal changed Completed (Admin-verified): the donation record of this card is withdrawn. */
+    revertDonation: async (donorId, cardId, now) => {
+      const r = await DonationLog.deleteOne({ donorId, requestId: cardId });
+      await Donor.updateOne(
+        { _id: donorId },
+        { $set: { nextAvailableDate: now, availabilityReconciled: false }, ...(r.deletedCount ? { $inc: { livesSaved: -1 } } : {}) },
+      );
+    },
+    fillUnitIfOpen: (unitId, cardId, at) =>
+      RequestUnit.updateOne(
+        { _id: unitId, state: "open", committedCardId: null },
+        { $set: { state: "filled", committedCardId: cardId, filledAt: at }, $inc: { version: 1 } },
+      ),
+
+    // ---- Admin cases (FD 13). Every case write is a compare-and-set on `version`.
+    createCaseOnce: (doc) =>
+      AdminCase.findOneAndUpdate({ cardId: doc.cardId }, { $setOnInsert: doc }, { upsert: true, new: true }).lean(),
+    getCase: (id) => AdminCase.findById(id).lean(),
+    getCaseByCard: (cardId) => AdminCase.findOne({ cardId }).lean(),
+    updateCase: (id, version, set) =>
+      AdminCase.findOneAndUpdate({ _id: id, version }, { $set: set, $inc: { version: 1 } }, { new: true }).lean(),
+    pushContact: (id, version, contact) =>
+      AdminCase.findOneAndUpdate(
+        { _id: id, version },
+        { $push: { contacts: contact }, $set: { lastActivityAt: contact.at }, $inc: { version: 1 } },
+        { new: true },
+      ).lean(),
+    /** One appeal per party per case: refused when that party already has one. */
+    pushAppeal: (id, role, appeal) =>
+      AdminCase.findOneAndUpdate({ _id: id, "appeals.role": { $ne: role } }, { $push: { appeals: appeal }, $inc: { version: 1 } }, { new: true }).lean(),
+    decideAppeal: (caseId, appealId, set) => {
+      const $set = {};
+      for (const [k, v] of Object.entries(set)) $set[`appeals.$.${k}`] = v;
+      return AdminCase.findOneAndUpdate(
+        { _id: caseId, appeals: { $elemMatch: { _id: appealId, status: "pending" } } },
+        { $set, $inc: { version: 1 } },
+        { new: true },
+      ).lean();
+    },
+    listCasesDueForPurge: (now, limit) =>
+      AdminCase.find({ status: "closed", legalHold: false, retainUntil: { $lte: now } }).limit(limit).lean(),
+
+    // ---- evidence (private storage; access is logged)
+    addEvidence: async (doc) => (await CaseEvidence.create(doc)).toObject(),
+    countEvidence: (caseId, byRole) => CaseEvidence.countDocuments({ caseId, byRole, deletedAt: null }),
+    listEvidence: (caseId) => CaseEvidence.find({ caseId }).sort({ createdAt: 1 }).lean(),
+    getEvidence: (id) => CaseEvidence.findById(id).lean(),
+    setEvidence: (id, set) => CaseEvidence.updateOne({ _id: id }, { $set: set }),
+    logEvidenceAccess: (doc) => CaseEvidenceAccess.create(doc),
+    listEvidenceAccess: (caseId) => CaseEvidenceAccess.find({ caseId }).sort({ at: -1 }).limit(200).lean(),
+
+    // ---- non-cooperation restrictions (FD 13)
+    createRestriction: async (doc) => {
+      try {
+        return (await UserRestriction.create(doc)).toObject();
+      } catch (err) {
+        if (err && err.code === 11000) return null;
+        throw err;
+      }
+    },
+    getRestriction: (id) => UserRestriction.findById(id).lean(),
+    getRestrictionOfCase: (caseId, role) => UserRestriction.findOne({ caseId, role }).lean(),
+    listRestrictionsOfCase: (caseId) => UserRestriction.find({ caseId }).lean(),
+    listActiveRestrictions: (userId, now) => UserRestriction.find({ userId, liftedAt: null, until: { $gt: now } }).lean(),
+    activeRestriction: (userId, role, now) => UserRestriction.findOne({ userId, role, liftedAt: null, until: { $gt: now } }).lean(),
+    /** Conditional update: `cond` must still hold. Returns true when written. */
+    updateRestriction: async (id, cond, set) => {
+      const r = await UserRestriction.updateOne({ _id: id, ...cond }, { $set: set });
+      return r.modifiedCount === 1;
+    },
+    setDonorRestriction: (donorId, until) => Donor.updateOne({ _id: donorId }, { $set: { requestRestrictedUntil: until } }),
+    clearDonorRestriction: (donorId, now) =>
+      Donor.updateOne({ _id: donorId, requestRestrictedUntil: { $gt: now } }, { $set: { requestRestrictedUntil: null } }),
 
     // ---- history (append-only; eventKey makes a retry write nothing)
     appendEvent: async (ev) => {

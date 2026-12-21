@@ -305,7 +305,7 @@ test("every new route sits behind sign-in and the switch; mutations need an Idem
     assert.equal(r.names[1], "requireLifecycleV2", r.path);
     if (r.methods.includes("post")) assert.equal(r.names[2], "idempotency", r.path);
   }
-  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/problem-report", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors"]);
+  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/problem-report", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal"]);
 });
 
 test("a card built by the service validates against the DonationRequest model", () => {

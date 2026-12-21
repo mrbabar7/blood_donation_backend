@@ -5,7 +5,8 @@
 //
 // Sources: FD 5.1 stage matrix, 5.2 held cards, 7 holds, 8 Lock, 9 endings,
 // 12 completion, 17 transitions T-01 to T-27, T-31, T-41, T-42.
-// Not in Phase 1 (Phase 3): failure reports T-28 to T-30, Admin outcome T-32.
+// Failure reports T-28 to T-30, Needs Attention statements and the Admin outcome
+// T-32 (FD 12, 13) complete the Simple lifecycle.
 // Not in Phase 1 (Phases 4-5): Appointment and Streak transitions.
 const { STAGE, FINAL, HOLD, LABEL } = require("./statuses");
 const timers = require("./timers");
@@ -57,6 +58,139 @@ function finish(lc, status, now, byKind, cause = null) {
 
 // Effects a final ending of a committed card has on the rest of the system (FD 8, 9).
 const reopenEffects = () => [{ kind: "lock_end" }, { kind: "reactivate_holds" }, { kind: "unit_reopen" }, { kind: "offer_find_another" }];
+
+// ------------------------------------------------------------------ failure and statements (FD 12)
+const statement = (role, kind, via, now, input = {}) => ({
+  role,
+  kind, // "happened" | "not_happened"
+  via, // the button: mark_complete, donation_didnt_happen, cant_proceed, i_have_donated
+  details: input.details ? String(input.details).slice(0, 2000) : "",
+  at: new Date(now),
+});
+
+/** Enter Needs Attention (T-30, T-31). The Lock and the holds stay; an Admin case opens. */
+function toNeedsAttention(out, now, reason) {
+  out.stage = STAGE.NEEDS_ATTENTION;
+  out.label = null;
+  out.needsAttentionAt = new Date(now);
+  out.needsAttentionReason = reason;
+  clearDeadline(out);
+  return ok(bump(out), [
+    { kind: "notify", event: "needs_attention", to: "both" },
+    { kind: "prompt_donor_release" },
+    { kind: "open_case", reason },
+  ]);
+}
+
+/**
+ * T-28 first failure report; T-29 the other party agrees; T-30 the other party
+ * disagrees; and statements in Needs Attention (Q-FAIL-8). A statement is recorded
+ * once per party and never edited.
+ */
+function failureOrStatement(lc, role, kind, via, now, input) {
+  const out = clone(lc);
+  if (lc.stage === STAGE.NEEDS_ATTENTION) {
+    // One statement per party, recorded as given (G.7)
+    out.statements = [...(lc.statements || [])];
+    if (out.statements.some((x) => x.role === role)) return fail(409, "ACTION_DISABLED", { reason: "STATEMENT_GIVEN" });
+    out.statements.push(statement(role, kind, via, now, input));
+    return ok(bump(out), [{ kind: "case_statement", role }]);
+  }
+  const f = lc.failure;
+  if (!f) {
+    if (kind !== "not_happened") return fail(409, "REQUEST_CHANGED");
+    // T-28: the card stays Donation Started, labelled; 24h response window replaces D-9
+    out.failure = { ...statement(role, kind, via, now, input), reportedBy: role, reportedAt: new Date(now), response: null };
+    out.label = LABEL.FAILURE_REPORTED;
+    setDeadline(out, "fail", now, new Date(t(now) + T.FAIL_RESPONSE));
+    return ok(bump(out), [{ kind: "notify", event: "failure_reported", to: role === "seeker" ? "donor" : "seeker" }]);
+  }
+  if (f.reportedBy === role || f.response) return fail(409, "REQUEST_CHANGED");
+  out.failure = { ...f, response: statement(role, kind, via, now, input) };
+  if (kind === "not_happened") {
+    // T-29: agreement. The Lock ends, holds reactivate, the Unit reopens, the donor stays Eligible
+    out.label = null;
+    const done = finish(out, FINAL.DONATION_NOT_COMPLETED, now, "both", "agreed");
+    return ok(done, [...reopenEffects(), { kind: "notify", event: "donation_not_completed", to: "both" }]);
+  }
+  // T-30: disagreement -> Needs Attention at once
+  return toNeedsAttention(out, now, "failure_disputed");
+}
+
+/** Each party's account so far: the Needs Attention statement, else the failure report or response. */
+function positions(lc) {
+  const p = { seeker: null, donor: null };
+  const f = lc.failure;
+  if (f) {
+    p[f.reportedBy] = "not_happened";
+    if (f.response) p[f.response.role] = f.response.kind;
+  }
+  for (const s of lc.statements || []) p[s.role] = s.kind;
+  return p;
+}
+
+// ------------------------------------------------------------------ Admin outcome (T-32)
+const OUTCOMES = Object.freeze([FINAL.COMPLETED_ADMIN_VERIFIED, FINAL.DONATION_NOT_COMPLETED, FINAL.CLOSED_UNVERIFIED]);
+
+/**
+ * The Admin's outcome on a Needs Attention card (T-32, FD 13). `from` is the date
+ * the 90 days run from: the verified donation date, else Donation Started.
+ */
+function adminOutcome(lc, outcome, now, { verifiedDonationDate = null } = {}) {
+  if (isFinal(lc)) return fail(409, "REQUEST_CHANGED");
+  if (lc.stage !== STAGE.NEEDS_ATTENTION) return fail(409, "NOT_NEEDS_ATTENTION");
+  if (!OUTCOMES.includes(outcome)) return fail(400, "UNKNOWN_OUTCOME");
+  const started = lc.donationStartedAt ? new Date(lc.donationStartedAt) : new Date(now);
+  const out = finish(lc, outcome, now, "admin");
+  if (outcome === FINAL.COMPLETED_ADMIN_VERIFIED) {
+    const from = verifiedDonationDate ? new Date(verifiedDonationDate) : started;
+    out.eligibleAgainAt = new Date(t(from) + T.NOT_ELIGIBLE);
+    return ok(out, [
+      { kind: "lock_end" },
+      { kind: "eligibility_90d", from },
+      { kind: "end_donor_held_cards", status: FINAL.DONOR_DONATED_ELSEWHERE },
+      { kind: "end_unit_candidates", status: FINAL.UNIT_FILLED },
+      { kind: "unit_filled" },
+      { kind: "notify", event: "admin_outcome_completed", to: "both" },
+    ]);
+  }
+  if (outcome === FINAL.DONATION_NOT_COMPLETED) {
+    return ok(out, [...reopenEffects(), { kind: "notify", event: "admin_outcome_not_completed", to: "both" }]);
+  }
+  // Closed - Unverified: the Unit reopens; the donor is presumed Not Eligible for 90 days from Donation Started
+  out.eligibleAgainAt = new Date(t(started) + T.NOT_ELIGIBLE);
+  return ok(out, [...reopenEffects(), { kind: "presumed_not_eligible", from: started }, { kind: "notify", event: "admin_outcome_unverified", to: "both" }]);
+}
+
+/**
+ * An appeal decided by a different Admin changes the outcome (Q-ADM-5). The card
+ * keeps one exact final status; the previous one is kept in the history.
+ */
+function appealChange(lc, newOutcome, now, { verifiedDonationDate = null } = {}) {
+  if (!isFinal(lc) || !OUTCOMES.includes(lc.final.status) || lc.final.byKind !== "admin") return fail(409, "NOT_APPEALABLE");
+  if (!OUTCOMES.includes(newOutcome)) return fail(400, "UNKNOWN_OUTCOME");
+  const prev = lc.final.status;
+  if (prev === newOutcome) return fail(409, "SAME_OUTCOME");
+  const out = clone(lc);
+  const started = lc.donationStartedAt ? new Date(lc.donationStartedAt) : new Date(now);
+  out.final = { ...out.final, status: newOutcome, at: new Date(now), byKind: "admin", cause: "appeal", appealedFrom: prev };
+  const effects = [];
+  if (prev === FINAL.COMPLETED_ADMIN_VERIFIED) effects.push({ kind: "revert_verified_donation" });
+  if (prev === FINAL.CLOSED_UNVERIFIED) effects.push({ kind: "lift_presumed_rest" });
+  if (newOutcome === FINAL.COMPLETED_ADMIN_VERIFIED) {
+    const from = verifiedDonationDate ? new Date(verifiedDonationDate) : started;
+    out.eligibleAgainAt = new Date(t(from) + T.NOT_ELIGIBLE);
+    effects.push({ kind: "eligibility_90d", from }, { kind: "unit_fill_if_open" });
+  } else if (newOutcome === FINAL.CLOSED_UNVERIFIED) {
+    out.eligibleAgainAt = new Date(t(started) + T.NOT_ELIGIBLE);
+    effects.push({ kind: "presumed_not_eligible", from: started });
+  } else {
+    out.eligibleAgainAt = null;
+  }
+  out.reminders = {};
+  effects.push({ kind: "notify", event: "appeal_changed", to: "both" });
+  return ok(bump(out), effects);
+}
 
 // ------------------------------------------------------------------ allowed actions
 const A = (action, enabled = true, reason = null) => ({ action, enabled, reason: enabled ? null : reason });
@@ -130,22 +264,53 @@ function allowedActions(lc, role, now, ctx = {}) {
       }
       break;
 
-    case STAGE.DONATION_STARTED:
-      if (seeker) out.push(A("mark_complete"));
+    case STAGE.DONATION_STARTED: {
+      const f = lc.failure;
+      if (!f) {
+        // FD 5.1: seeker Mark as Complete / Donation Didn't Happen; donor Can't
+        // Proceed / Remind Seeker. Either failure button is a failure report (D-10).
+        if (seeker) {
+          out.push(A("mark_complete"));
+          out.push(A("donation_didnt_happen"));
+        }
+        if (donor) {
+          const since = t(lc.donationStartedAt);
+          const last = t(lc.lastRemindSeekerAt);
+          const nowT = t(now);
+          let reason = null;
+          if (nowT < since + T.D9_REMINDER) reason = "TOO_EARLY";
+          else if (last != null && nowT < last + T.REMIND_SEEKER_GAP) reason = "RECENTLY_REMINDED";
+          out.push(A("remind_seeker", reason == null, reason));
+          out.push(A("cant_proceed"));
+        }
+      } else if (f.reportedBy !== role) {
+        // The other party within the 24h response window: agree or disagree (Q-FAIL-2 to 4)
+        if (seeker) {
+          out.push(A("donation_didnt_happen"));
+          out.push(A("mark_complete"));
+        }
+        if (donor) {
+          out.push(A("cant_proceed"));
+          out.push(A("i_have_donated"));
+        }
+      }
+      // The reporting party has Chat only (Q-FAIL-1).
+      break;
+    }
+
+    case STAGE.NEEDS_ATTENTION: {
+      // Statements only (Q-FAIL-8): recorded as given, one per party, never edited.
+      const given = (lc.statements || []).some((x) => x.role === role);
+      if (seeker) {
+        out.push(A("mark_complete", !given, "STATEMENT_GIVEN"));
+        out.push(A("donation_didnt_happen", !given, "STATEMENT_GIVEN"));
+      }
       if (donor) {
-        const since = t(lc.donationStartedAt);
-        const last = t(lc.lastRemindSeekerAt);
-        const nowT = t(now);
-        let reason = null;
-        if (nowT < since + T.D9_REMINDER) reason = "TOO_EARLY";
-        else if (last != null && nowT < last + T.REMIND_SEEKER_GAP) reason = "RECENTLY_REMINDED";
-        out.push(A("remind_seeker", reason == null, reason));
+        out.push(A("i_have_donated", !given, "STATEMENT_GIVEN"));
+        out.push(A("cant_proceed", !given, "STATEMENT_GIVEN"));
       }
       break;
-
-    case STAGE.NEEDS_ATTENTION:
-      // Statements and the Admin outcome arrive in Phase 3.
-      break;
+    }
     default:
       break;
   }
@@ -249,9 +414,15 @@ function applyAction(lc, role, action, now, input = {}) {
       out.selectedAt = null;
       setDeadline(out, "post_accept", now, timers.afterCancelSelectionEnd(now, out.t1ExpiresAt));
       return ok(bump(out), [{ kind: "lock_end" }, { kind: "reactivate_holds" }, { kind: "notify", event: "selection_cancelled", to: "seeker", inAppOnly: true }]);
+    case "cant_proceed": // donor: T-22 before Donation Started; a failure report after it
+      if (lc.stage === STAGE.DONATION_STARTED || lc.stage === STAGE.NEEDS_ATTENTION) return failureOrStatement(lc, role, "not_happened", action, now, input);
+    // falls through: before Donation Started, one action with two labels (D-36)
     case "cancel_arrangement": // T-22 (seeker)
-    case "cant_proceed": // T-22 (donor), one action with two labels (D-36)
       return ok(finish(lc, FINAL.ARRANGEMENT_CANCELLED, now, role, action), [...reopenEffects(), notifyOther]);
+    case "donation_didnt_happen": // seeker failure report / agreement / statement
+      return failureOrStatement(lc, role, "not_happened", action, now, input);
+    case "i_have_donated": // donor disagreement / statement
+      return failureOrStatement(lc, role, "happened", action, now, input);
 
     // ---- Arrangement Confirmed
     case "extend_start_time": // T-25
@@ -265,7 +436,8 @@ function applyAction(lc, role, action, now, input = {}) {
       return ok(bump(out), [{ kind: "notify", event: "donation_started", to: "both" }]);
 
     // ---- Donation Started
-    case "mark_complete": // T-27
+    case "mark_complete": // T-27; after a donor's failure report or in Needs Attention it is a statement only (Q-FAIL-3)
+      if (lc.failure || lc.stage === STAGE.NEEDS_ATTENTION) return failureOrStatement(lc, role, "happened", action, now, input);
       return ok(finish(lc, FINAL.COMPLETED_SEEKER_CONFIRMED, now, "seeker"), [
         { kind: "lock_end" },
         { kind: "eligibility_90d", from: nowD },
@@ -300,6 +472,7 @@ function dueTrigger(lc, now) {
     if (d.kind === "t2") return "t2_lapse";
     if (d.kind === "t3") return "t3_lapse";
     if (d.kind === "d9") return "d9_lapse";
+    if (d.kind === "fail") return "fail_lapse";
   }
   const c = lc.checkIn || {};
   if (lc.stage === STAGE.PENDING && lc.validity && lc.validity.unlimited) {
@@ -332,11 +505,10 @@ function applyTrigger(lc, trigger, now) {
       return ok(finish(lc, FINAL.CONFIRMATION_TIME_ENDED, now, "system"), [...reopenEffects(), { kind: "notify", event: "confirmation_time_ended", to: "both" }]);
     case "t3_lapse": // T-26
       return ok(finish(lc, FINAL.DONATION_NOT_STARTED, now, "system"), [...reopenEffects(), { kind: "notify", event: "donation_not_started", to: "both" }]);
-    case "d9_lapse": // T-31
-      out.stage = STAGE.NEEDS_ATTENTION;
-      out.needsAttentionAt = new Date(now);
-      clearDeadline(out);
-      return ok(bump(out), [{ kind: "notify", event: "needs_attention", to: "both" }, { kind: "prompt_donor_release" }]);
+    case "d9_lapse": // T-31: 72h with no report and no Mark as Complete
+      return toNeedsAttention(out, now, "no_outcome_72h");
+    case "fail_lapse": // T-30: no response to a failure report within 24h (Q-FAIL-5)
+      return toNeedsAttention(out, now, "failure_unanswered");
     case "checkin_prompt":
       out.checkIn = { ...(out.checkIn || {}), promptedAt: new Date(now), prompts: 1 };
       out.nextDeadlineAt = new Date(t(now) + T.CHECKIN_ANSWER);
@@ -458,4 +630,8 @@ module.exports = {
   clearHold,
   endBySystem,
   newSimpleCard,
+  adminOutcome,
+  appealChange,
+  positions,
+  OUTCOMES,
 };

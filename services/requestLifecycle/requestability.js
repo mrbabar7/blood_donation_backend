@@ -53,6 +53,8 @@ function evaluate(facts, now = new Date()) {
   if (isResting(donor, new Date(now))) return refuse("DONOR_RESTING", { until: new Date(donor.nextAvailableDate) });
   if (!availabilitySwitchOf(donor, new Date(now))) return refuse("DONOR_UNAVAILABLE");
   if (future(donor.acceptBlockedUntil, now)) return refuse("DONOR_RESTRICTED", { until: new Date(donor.acceptBlockedUntil) });
+  // Non-cooperation restriction (FD 13): no new requests while it lasts
+  if (future(donor.requestRestrictedUntil, now)) return refuse("DONOR_RESTRICTED", { until: new Date(donor.requestRestrictedUntil) });
   // The same donor is never in two active requests from the same seeker (D-3)
   if (facts.openLegacyRequest || facts.openV2Card) return refuse("ALREADY_REQUESTED");
   // 24h block after the donor rejected this seeker (D-21)

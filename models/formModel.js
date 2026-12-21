@@ -106,6 +106,13 @@ const donorSchema = new mongoose.Schema(
     // donor can never hold two Locks. Requestability checks both fields (TB-3).
     // Server-managed.
     commitmentCardId: { type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest", default: null },
+    // Non-cooperation restriction (FD 13, Q-ADM-4): until this time the donor gets no
+    // new requests and is hidden from discovery. Set and lifted only by an Admin.
+    // Server-managed.
+    requestRestrictedUntil: { type: Date, default: null },
+    // Closed - Unverified presumed rest (T-32): the card it came from, so an Admin
+    // can lift exactly that rest early (Q-ADM-1, Q-ADM-2). Server-managed.
+    presumedRestCardId: { type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest", default: null },
   },
   { timestamps: true },
 );
@@ -164,6 +171,8 @@ const SERVER_MANAGED_DONOR_FIELDS = [
   "activeDonationRequestId",
   "acceptBlockedUntil",
   "commitmentCardId",
+  "requestRestrictedUntil",
+  "presumedRestCardId",
 ];
 const SERVER_MANAGED_DEFAULTS = {
   badge: null,
@@ -173,6 +182,8 @@ const SERVER_MANAGED_DEFAULTS = {
   activeDonationRequestId: null,
   acceptBlockedUntil: null,
   commitmentCardId: null,
+  requestRestrictedUntil: null,
+  presumedRestCardId: null,
 };
 
 donorSchema.post("init", function (doc) {
@@ -418,6 +429,26 @@ const requestSchema = new mongoose.Schema(
           confirmedAt: { type: Date, default: null },
           donationStartedAt: { type: Date, default: null },
           needsAttentionAt: { type: Date, default: null },
+          needsAttentionReason: { type: String, default: null },
+          // Failure report (T-28) and the other party's answer (T-29, T-30).
+          failure: { type: mongoose.Schema.Types.Mixed, default: null },
+          // Needs Attention statements, one per party, never edited (G.7).
+          statements: {
+            type: [
+              new mongoose.Schema(
+                {
+                  role: { type: String, enum: ["seeker", "donor"] },
+                  kind: { type: String, enum: ["happened", "not_happened"] },
+                  via: String,
+                  details: String,
+                  at: Date,
+                },
+                { _id: false },
+              ),
+            ],
+            default: undefined,
+          },
+          caseId: { type: mongoose.Schema.Types.ObjectId, ref: "AdminCase", default: null },
           t3Extensions: { type: Number, default: 0 },
           // Reminders already sent (key -> time) and when the next one is due (FD 6.4).
           reminders: { type: Map, of: Date, default: undefined },
@@ -430,6 +461,8 @@ const requestSchema = new mongoose.Schema(
             byUserId: { type: mongoose.Schema.Types.ObjectId, default: null },
             byKind: { type: String, enum: [null, "seeker", "donor", "system", "admin"], default: null },
             cause: { type: String, default: null },
+            // An appeal changed the Admin outcome; the earlier status (Q-ADM-5).
+            appealedFrom: { type: String, default: null },
           },
           // Optimistic concurrency: every transition is a compare-and-set on this.
           version: { type: Number, default: 0 },
