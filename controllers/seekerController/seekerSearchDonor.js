@@ -6,6 +6,7 @@ const { blockedEitherWay } = require("../../utils/blocks");
 const { donorVisibleTo, exactAreaRegex } = require("../../utils/donorMatching");
 const { effectiveAvailability } = require("../../utils/donorAvailability");
 const { attachSubscriptionState, reconcileStaleInBackground } = require("../../services/donorAvailabilityService");
+const { attachLifecycleState } = require("../../services/requestLifecycle/discovery");
 
 // Verbose search logging is development-only (it prints the raw query, which
 // contains user and blocked-user ids).
@@ -144,6 +145,8 @@ exports.searchDonors = async (req, res) => {
       commitmentCardId: null,
       // A donor under a non-cooperation restriction is hidden too (FD 13, Q-ADM-4).
       requestRestrictedUntil: { $not: { $gt: new Date() } },
+      // A donor who turned the Availability switch off is never listed (FD 15).
+      availabilitySwitch: { $ne: false },
     };
 
     // Enforced in the query: no opt-in -> no COMPENSATION donor (legacy donors = VOLUNTARY).
@@ -308,6 +311,7 @@ exports.searchDonors = async (req, res) => {
       const totalDonors = merged.length;
       const paged = merged.slice(skip, skip + limitNum).map(applyDistancePrivacy);
       await attachSubscriptionState(currentUserId, paged);
+      await attachLifecycleState(currentUserId, paged);
       reconcileStaleInBackground(staleDonors);
 
       return res.status(200).json({
@@ -419,6 +423,7 @@ exports.searchDonors = async (req, res) => {
       };
     });
     await attachSubscriptionState(currentUserId, donorsWithStatus);
+    await attachLifecycleState(currentUserId, donorsWithStatus);
     reconcileStaleInBackground(stalePlain);
 
     // 6. Sort Online & Available Donors First

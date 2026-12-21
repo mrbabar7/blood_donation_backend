@@ -160,6 +160,8 @@ function homeSummary(views, role) {
     role,
     activeCount: active.length,
     needsYouCount: needs.length,
+    // Seeker Home "Fulfilled" stat (D): completed cards of this role
+    completedCount: views.filter((v) => v.final && HISTORY_GROUPS.completed.includes(v.final.status)).length,
     top: top ? { ...top, needsYou: needsYou(top) } : null,
     // F: "swipe the dock sideways to step through the Needs you items"
     needsYou: needs.map((v) => v.id),

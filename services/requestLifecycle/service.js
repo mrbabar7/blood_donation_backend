@@ -499,18 +499,39 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     return Promise.all(cards.map((c) => view(c, role, now)));
   }
 
+  /**
+   * The donor's eligibility strip (G.1, E): eligible or resting, the Availability
+   * switch, committed or not, and a non-cooperation restriction. Null for seekers.
+   */
+  async function eligibilityOf(userId, role) {
+    if (role !== "donor") return null;
+    const donor = await repo.getDonorByUserId(userId);
+    if (!donor) return null;
+    const now = clock();
+    const future = (d) => !!d && new Date(d).getTime() > now.getTime();
+    const { availabilitySwitchOf } = require("../../utils/availabilitySwitch");
+    return {
+      eligible: !future(donor.nextAvailableDate),
+      restingUntil: future(donor.nextAvailableDate) ? new Date(donor.nextAvailableDate).toISOString() : null,
+      lastDonationDate: donor.lastDonationDate ? new Date(donor.lastDonationDate).toISOString() : null,
+      available: availabilitySwitchOf(donor, now),
+      committed: !!(donor.commitmentCardId || donor.activeDonationRequestId),
+      restrictedUntil: future(donor.requestRestrictedUntil) ? new Date(donor.requestRestrictedUntil).toISOString() : null,
+    };
+  }
+
   /** GET /cards: Requests Active / History with chips, filter and sort (G, N-3, N-4). */
   async function listCards({ userId, query = {} }) {
     const q = lists.parseListQuery(query);
     const views = await viewsFor(userId, q.role);
-    return { ok: true, status: 200, ...lists.listPage(views, q, clock()) };
+    return { ok: true, status: 200, ...lists.listPage(views, q, clock()), eligibility: await eligibilityOf(userId, q.role) };
   }
 
   /** GET /home: the dock and sheet for one role (F, N-1, N-6). */
   async function home({ userId, role }) {
     const r = role === "donor" ? "donor" : "seeker";
     const views = await viewsFor(userId, r);
-    return { ok: true, status: 200, ...lists.homeSummary(views, r) };
+    return { ok: true, status: 200, ...lists.homeSummary(views, r), eligibility: await eligibilityOf(userId, r) };
   }
 
   /**

@@ -24,6 +24,7 @@ const { blockedEitherWay } = require("../../utils/blocks");
 const { distanceKm } = require("../../utils/donorMatching");
 const { effectiveAvailability } = require("../../utils/donorAvailability");
 const { attachSubscriptionState, reconcileStaleInBackground } = require("../../services/donorAvailabilityService");
+const { attachLifecycleState } = require("../../services/requestLifecycle/discovery");
 const {
   parseNearbyParams,
   encodeCursor,
@@ -154,6 +155,7 @@ exports.getNearbyDonors = async (req, res) => {
     // whose window ended while the scheduled job lagged get their transition
     // persisted in the background.
     await attachSubscriptionState(currentUserId, donors);
+    await attachLifecycleState(currentUserId, donors);
     reconcileStaleInBackground(donorDocs.filter((doc) => effectiveAvailability(doc, now).needsReconcile));
 
     res.set("Cache-Control", "private, no-store");

@@ -210,3 +210,23 @@ test("Availability switch: cannot be turned off while committed; switching off r
     DonationRequest.countDocuments = orig.count;
   }
 });
+
+// ------------------------------------------------------------------ discovery card states (D)
+test("discovery: open card, 24h rejection block and pending/accepted counts per donor; nothing while the switch is off", async () => {
+  const { lifecycleFor, attachLifecycleState } = require("../services/requestLifecycle/discovery");
+  const at = new Date("2026-01-05T04:00:00Z");
+  const map = lifecycleFor(["d1", "d2", "d3"], {
+    open: [{ _id: "card9", donorId: "d1" }],
+    rejected: [{ donorId: "d2", lc: { final: { at } } }],
+    counts: [
+      { _id: { donorId: "d3", stage: "pending" }, n: 2 },
+      { _id: { donorId: "d3", stage: "accepted" }, n: 1 },
+    ],
+  });
+  assert.equal(map.get("d1").openCardId, "card9");
+  assert.equal(map.get("d2").rejectionBlockUntil, "2026-01-06T04:00:00.000Z");
+  assert.deepEqual([map.get("d3").pending, map.get("d3").accepted], [2, 1]);
+  const donors = [{ _id: "507f1f77bcf86cd799439011" }];
+  await attachLifecycleState("507f1f77bcf86cd799439012", donors, { enabled: async () => false });
+  assert.equal("lifecycle" in donors[0], false);
+});

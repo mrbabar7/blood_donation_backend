@@ -16,6 +16,8 @@ exports.showLandingPageDonors = async (req, res) => {
       commitmentCardId: null,
       // A donor under a non-cooperation restriction is hidden too (FD 13, Q-ADM-4).
       requestRestrictedUntil: { $not: { $gt: new Date() } },
+      // A donor who turned the Availability switch off is never listed (FD 15).
+      availabilitySwitch: { $ne: false },
     };
 
     if (currentUserId) {

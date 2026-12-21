@@ -149,6 +149,8 @@ function baseFilters(p, { currentUserId, blockedIds, toId }) {
     commitmentCardId: null,
     // A donor under a non-cooperation restriction is hidden too (FD 13, Q-ADM-4).
     requestRestrictedUntil: { $not: { $gt: new Date() } },
+    // A donor who turned the Availability switch off is never listed (FD 15).
+    availabilitySwitch: { $ne: false },
   };
   if (blockedIds.length) q.userId.$nin = blockedIds.map(toId);
   if (p.bloodGroups.length) q.bloodType = p.bloodGroups.length > 1 ? { $in: p.bloodGroups } : p.bloodGroups[0];
