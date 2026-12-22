@@ -65,6 +65,8 @@ test("licence renewal: the owner sends a renewed licence; approval updates it an
   assert.equal(mine.role, "owner");
   assert.equal(mine.status, "suspended");
   assert.ok(mine.permissions.includes("licence.renew"));
+  assert.equal(mine.mainBranch.licence.number, branch.licence.number);
+  assert.equal(mine.mainBranch.licence.expiryDate, branch.licence.expiryDate);
 
   // Strangers can't see or start anything.
   const stranger = await h.makeUser();
