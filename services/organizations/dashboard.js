@@ -58,6 +58,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
     .select("branchId stock stockUpdatedAt createdAt isVerified isSuspended organizationId")
     .lean();
   const listingOf = (b) => listings.find((l) => String(l.branchId) === String(b._id)) || null;
+  const expiring = can("inventory.view") ? await require("./inventory").expiringByBranch(myBranches.map((b) => b._id), { now }) : new Map();
 
   const branches = myBranches.map((b) => {
     const l = listingOf(b);
@@ -72,6 +73,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
       listingId: l ? String(l._id) : null,
       stock: can("inventory.view") ? stockView(l) : null,
       stockUpdatedAt: l ? l.stockUpdatedAt || null : null,
+      expiringUnits: can("inventory.view") ? expiring.get(String(b._id)) || 0 : null,
     };
   });
 
@@ -167,6 +169,7 @@ function alertsFor({ org, role, branches, reservations, openRequests, team, now 
       else if (now - at > LIMITS.stockStaleDays * DAY) out.push({ code: "STOCK_STALE", severity: "warning", branchId: b.id, data: { days: Math.floor((now - at) / DAY) } });
       const empty = b.stock.filter((s) => s.level === "none").map((s) => s.bloodGroup);
       const low = b.stock.filter((s) => s.level === "low").map((s) => s.bloodGroup);
+      if (b.expiringUnits > 0) out.push({ code: "STOCK_EXPIRING", severity: "warning", branchId: b.id, data: { units: b.expiringUnits } });
       if (at && (empty.length || low.length)) out.push({ code: "STOCK_LOW", severity: "info", branchId: b.id, data: { empty, low } });
     }
   }

@@ -71,6 +71,8 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
       Activity: require("../../models/organizationActivityModel"),
       Invitation: require("../../models/organizationInvitationModel"),
       Notification: require("../../models/notificationModel"),
+      Lot: require("../../models/inventoryLotModel"),
+      Movement: require("../../models/inventoryMovementModel"),
     };
     for (const m of Object.values(h.M)) await m.syncIndexes();
     process.env.ORG_TWO_PERSON_APPROVAL = twoPerson ? "on" : "off";

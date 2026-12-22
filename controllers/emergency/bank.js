@@ -66,6 +66,18 @@ const updateBank = async (req, res) => {
       }
     }
 
+    // A branch that counts units in the organization's inventory (F6) shows levels worked
+    // out from its stock, so they can't be typed here.
+    if (existing.branchId && req.body && req.body.stock !== undefined) {
+      if (await require("../../services/organizations/inventory").usesInventory(existing.branchId)) {
+        return res.status(409).json({
+          success: false,
+          code: "USES_INVENTORY",
+          message: "This branch counts its blood units, so its levels follow its stock. Update the inventory instead.",
+        });
+      }
+    }
+
     // Same validation as create, but only for the field groups actually sent
     // (the stock-only PUT from manage-stock sends none of them).
     const check = validateDirectoryInput(req.body, { isUpdate: true });
