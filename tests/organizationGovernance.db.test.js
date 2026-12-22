@@ -7,10 +7,8 @@ const h = require("./helpers/orgHarness")({ dbName: "orggovernance" });
 
 const R = (id, rest = "") => `/organizations/requests/${id}${rest}`;
 const AR = (id, rest = "") => `/admin/organization-requests/${id}${rest}`;
-const withTwoPerson = async (fn) => {
-  process.env.ORG_TWO_PERSON_APPROVAL = "on";
-  try { return await fn(); } finally { process.env.ORG_TWO_PERSON_APPROVAL = "off"; }
-};
+// Two-person approval is always on; kept as a wrapper so the tests read the same.
+const withTwoPerson = async (fn) => fn();
 
 test("approval needs a second admin; any change withdraws the proposal; nobody reviews their own application", async (t) => {
   if (h.skip(t)) return;
@@ -189,6 +187,8 @@ test("an owner who deletes their account or is banned: the blood bank is suspend
   r = await h.call(heir, "POST", R(id, "/accept"), accept);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   r = await h.call(admin, "POST", AR(id, "/approve"), { identityVerified: true });
+  assert.equal(r.body.request.status, "submitted", "the first admin only proposes");
+  r = await h.call(await h.makeAdmin("platform_admin"), "POST", AR(id, "/approve"), { identityVerified: true });
   assert.equal(r.body.request.status, "approved");
   org = await h.M.Organization.findById(orgId);
   assert.equal(org.status, "verified", "back once a new owner is confirmed");
@@ -240,4 +240,23 @@ test("the applicant's old listing becomes the verified listing; pending reservat
   assert.ok((await h.publicBankIds()).includes(String(mineOld._id)));
   assert.ok(!(await h.publicBankIds()).includes(String(othersOld._id)));
   assert.equal(await h.M.BloodBank.countDocuments({ organizationId: approved.org._id }), 1);
+});
+
+test("two-person approval can't be switched off by configuration", async (t) => {
+  if (h.skip(t)) return;
+  const before = process.env.ORG_TWO_PERSON_APPROVAL;
+  process.env.ORG_TWO_PERSON_APPROVAL = "off";
+  try {
+    const admin = await h.makeAdmin();
+    const { app } = await h.claimed(admin);
+    await h.passAllChecks(admin, app.id);
+    await h.passVideo(admin, app.id);
+    const r = await h.call(admin, "POST", h.A(app.id, "/approve"), {});
+    assert.equal(r.status, 200);
+    assert.equal(r.body.application.status, "in_review", "still only proposed");
+    assert.equal(r.body.application.twoPersonApproval, true);
+  } finally {
+    if (before === undefined) delete process.env.ORG_TWO_PERSON_APPROVAL;
+    else process.env.ORG_TWO_PERSON_APPROVAL = before;
+  }
 });

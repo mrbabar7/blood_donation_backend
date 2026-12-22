@@ -89,7 +89,6 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
       ChatFlag: require("../../models/chatModerationModels").ChatFlag,
     };
     for (const m of Object.values(h.M)) await m.syncIndexes();
-    process.env.ORG_TWO_PERSON_APPROVAL = twoPerson ? "on" : "off";
     injectAuth();
     injectAdminAuth();
     const capture = async (n) => { h.notes.push(n); };

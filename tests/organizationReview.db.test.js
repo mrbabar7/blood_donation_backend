@@ -78,8 +78,6 @@ test.before(async () => {
     Reservation: require("../models/reservationModel"),
   };
   for (const m of Object.values(M)) await m.syncIndexes();
-  // Most tests approve in one step; the two-person rule has its own test.
-  process.env.ORG_TWO_PERSON_APPROVAL = "off";
   injectAuth();
   injectAdminAuth();
   const review = require("../services/organizations/review");
@@ -210,6 +208,14 @@ async function act(admin, method, url, body) {
   return r;
 }
 
+/** Two-person approval: this admin proposes, a second admin confirms. Returns the confirm. */
+async function approveFully(admin, id) {
+  const r = await act(admin, "POST", A(id, "/approve"), {});
+  if (r.status !== 200) return r;
+  assert.equal(r.body.application.status, "in_review", "approval is only proposed by the first admin");
+  return act(await makeAdmin(), "POST", A(id, "/approve/confirm"), {});
+}
+
 async function claimed(admin, over) {
   const s = await submittedApp(over);
   const r = await act(admin, "POST", A(s.app.id, "/claim"), {});
@@ -324,7 +330,7 @@ test("approval is refused until every check and the video call passed", async (t
   assert.equal(r.body.code, "VIDEO_NOT_SCHEDULED");
 
   const before = notes.length;
-  r = await act(admin, "POST", A(app.id, "/approve"), {});
+  r = await approveFully(admin, app.id);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.application.status, "approved");
   assert.equal(r.body.application.organizationRecord.status, "verified");
@@ -364,7 +370,7 @@ test("an authorization letter check is required when the applicant isn't the own
   let r = await act(admin, "POST", A(app.id, "/approve"), {});
   assert.deepEqual(r.body.errors.blockers.map((b) => b.check), ["authorization"]);
   await act(admin, "PUT", A(app.id, "/checks/authorization"), { result: "passed" });
-  r = await act(admin, "POST", A(app.id, "/approve"), {});
+  r = await approveFully(admin, app.id);
   assert.equal(r.status, 200);
 });
 
@@ -502,7 +508,7 @@ test("suspend and reinstate a verified organization; only verified counts as act
   assert.equal((await act(admin, "POST", A(app.id, "/suspend"), { reason: "Not approved yet" })).body.code, "NOT_APPROVED");
   await passAllChecks(admin, app.id);
   await passVideo(admin, app.id);
-  await act(admin, "POST", A(app.id, "/approve"), {});
+  await approveFully(admin, app.id);
   const orgId = (await M.Application.findById(app.id)).organizationId;
   assert.equal(access.isOrganizationActive(await M.Organization.findById(orgId)), true);
 
@@ -531,7 +537,7 @@ test("licence expiry: owners are warned once, and an expired licence suspends th
   const { app } = await claimed(admin, { licence: { expiryDate: day(20) } });
   await passAllChecks(admin, app.id);
   await passVideo(admin, app.id);
-  assert.equal((await act(admin, "POST", A(app.id, "/approve"), {})).status, 200);
+  assert.equal((await approveFully(admin, app.id)).status, 200);
   const orgId = (await M.Application.findById(app.id)).organizationId;
 
   const before = notes.length;
@@ -605,7 +611,7 @@ async function approvedBank(admin, over) {
   const { app, user } = await claimed(admin, over);
   await passAllChecks(admin, app.id);
   await passVideo(admin, app.id);
-  const r = await act(admin, "POST", A(app.id, "/approve"), {});
+  const r = await approveFully(admin, app.id);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const stored = await M.Application.findById(app.id);
   const bank = await M.BloodBank.findOne({ branchId: stored.branchId });

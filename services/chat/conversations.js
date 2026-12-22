@@ -483,7 +483,8 @@ async function typing(userId, id, isTyping, { now = Date.now() } = {}) {
   if (!isId(id) || !isId(userId)) return;
   const key = `${userId}:${id}`;
   let entry = typingCache.get(key);
-  if (!entry || now - entry.at > 30000) {
+  // Access is re-checked at least every 5 seconds, so revoked staff stop within moments.
+  if (!entry || now - entry.at > 5000) {
     const User = require("../../models/userMode");
     const user = await User.findById(userId).select("name chatMutedUntil").lean();
     if (!user) return;

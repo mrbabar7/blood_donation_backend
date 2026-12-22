@@ -500,3 +500,34 @@ test("donor and seeker chat: new photos are private to the two people in the req
   r = await h.call(donorUser, "GET", url);
   assert.equal(r.status, 404);
 });
+
+test("typing reaches only the other side, and stops for people without access", async (t) => {
+  if (h.skip(t)) return;
+  const chat = require("../services/chat/conversations");
+  const admin = await h.makeAdmin();
+  const s = await h.approvedOrg(admin);
+  const front = await join(s.user, s.orgId, "front_desk");
+  const seeker = await h.makeUser({ name: "Typing Seeker" });
+  const stranger = await h.makeUser();
+  const res = await reservation(s, seeker);
+  const c = (await open(seeker, "bloodbank_reservation", res._id)).body.conversation;
+  let now = Date.now();
+  h.emits.length = 0;
+  await chat.typing(String(seeker._id), c.id, true, { now });
+  const toFront = h.emits.filter((e) => e.event === "conv:typing" && e.userId === String(front._id));
+  assert.equal(toFront.length, 1);
+  assert.equal(toFront[0].payload.side, "user");
+  assert.equal(toFront[0].payload.name, "", "the requester's name isn't sent with typing");
+  assert.ok(!h.emits.some((e) => e.userId === String(seeker._id)), "not echoed to the sender");
+  h.emits.length = 0;
+  await chat.typing(String(front._id), c.id, true, { now: now + 1 });
+  assert.ok(h.emits.some((e) => e.event === "conv:typing" && e.userId === String(seeker._id) && e.payload.side === "org"));
+  h.emits.length = 0;
+  await chat.typing(String(stranger._id), c.id, true, { now });
+  assert.equal(h.emits.length, 0, "strangers can't send typing");
+  // Revoked staff stop within seconds.
+  await h.M.Membership.updateOne({ userId: front._id, organizationId: s.org._id }, { $set: { status: "revoked" } });
+  h.emits.length = 0;
+  await chat.typing(String(front._id), c.id, true, { now: now + 6000 });
+  assert.equal(h.emits.length, 0);
+});

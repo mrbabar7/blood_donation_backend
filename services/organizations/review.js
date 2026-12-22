@@ -123,8 +123,8 @@ function requireMine(app, admin) {
   }
 }
 
-/** Two-person approval is on unless ORG_TWO_PERSON_APPROVAL=off (for a one-person team). */
-const twoPersonApproval = () => String(process.env.ORG_TWO_PERSON_APPROVAL || "on").toLowerCase() !== "off";
+/** Two different admins must approve every organization. There is no switch to turn this off. */
+const twoPersonApproval = () => true;
 
 /** A staff member can't review an application made from their own user account. */
 async function requireNoConflict(app, admin) {
@@ -528,9 +528,8 @@ async function requestCorrections(admin, id, body = {}, { now = Date.now() } = {
 }
 
 /**
- * Approve. With two-person approval (the default) the assigned reviewer proposes approval
- * and a different admin confirms it with confirmApproval; any change in between withdraws
- * the proposal. Without it, the reviewer approves directly.
+ * Approve. The assigned reviewer proposes approval and a different admin confirms it with
+ * confirmApproval; any change in between withdraws the proposal.
  */
 async function approve(admin, id, body = {}, { now = Date.now() } = {}) {
   const app = await load(id);
@@ -538,7 +537,6 @@ async function approve(admin, id, body = {}, { now = Date.now() } = {}) {
   requireMine(app, admin);
   const blockers = approvalBlockers(app, { now });
   if (blockers.length) throw new ApplicationError(400, "NOT_READY", "This application can't be approved yet.", { blockers });
-  if (!twoPersonApproval()) return finalizeApproval(app, admin, now);
   if (app.review.approval && app.review.approval.requestedBy) {
     throw new ApplicationError(409, "APPROVAL_PENDING", "Approval is already waiting for a second admin.");
   }

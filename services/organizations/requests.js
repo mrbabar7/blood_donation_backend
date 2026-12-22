@@ -51,7 +51,8 @@ let audit = (entry) => require("../../controllers/admin/auditLogController").wri
 function setNotifier(fn) { notifyUser = fn; }
 function setAuditWriter(fn) { audit = fn; }
 
-const twoPersonApproval = () => String(process.env.ORG_TWO_PERSON_APPROVAL || "on").toLowerCase() !== "off";
+// Ownership transfers always need two different admins; there is no switch to turn this off.
+const twoPersonApproval = () => true;
 
 async function tell(userId, title, message, link) {
   if (!userId) return;
