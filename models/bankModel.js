@@ -50,6 +50,13 @@ const BloodBankSchema = new mongoose.Schema(
       type: [{ bloodGroup: String, level: { type: String, enum: ["high", "medium", "low", "none"], default: "none" } }],
       default: [],
     },
+
+    // Set only on listings published by the blood bank review (F2): the verified
+    // organization and branch this listing shows. Listings without it are legacy
+    // listings from the old form; they are never public and must re-register
+    // (services/organizations/listing.js). Existing records are not changed.
+    organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", default: null },
+    branchId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationBranch", default: null },
   },
   { timestamps: true },
 );
@@ -57,5 +64,7 @@ const BloodBankSchema = new mongoose.Schema(
 // Matches BloodBankDiscovery.js's find({ isVerified: true }).sort({ createdAt: -1 }).
 BloodBankSchema.index({ isVerified: 1, createdAt: -1 });
 BloodBankSchema.index({ isVerified: 1, createdAt: -1, _id: -1 }); // paginated listing (cursor tie-breaker)
+// One public listing per verified branch.
+BloodBankSchema.index({ branchId: 1 }, { unique: true, partialFilterExpression: { branchId: { $type: "objectId" } } });
 
 module.exports = mongoose.model("BloodBank", BloodBankSchema);

@@ -4,6 +4,7 @@ const BloodBank = require("../../models/bankModel");
 const Ambulance = require("../../models/ambulanceModel");
 const { writeAuditLog } = require("./auditLogController");
 const { createNotification } = require("../notificationController");
+const { LEGACY_MESSAGE } = require("../../services/organizations/listing");
 
 const MODELS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance };
 const LABELS = { hospitals: "hospital", bloodbanks: "blood bank", ambulances: "ambulance service" };
@@ -11,7 +12,23 @@ const isId = (v) => mongoose.isValidObjectId(v);
 const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Fields an admin may NOT overwrite through the generic edit endpoint.
-const PROTECTED = new Set(["_id", "__v", "user", "createdAt", "updatedAt", "isSuspended", "suspendReason", "suspendedAt", "formType"]);
+const PROTECTED = new Set(["_id", "__v", "user", "createdAt", "updatedAt", "isSuspended", "suspendReason", "suspendedAt", "formType", "organizationId", "branchId"]);
+
+// Blood banks (F2): a listing goes live only through the blood bank review. Legacy listings
+// (no organizationId) can't be verified or restored here; verified ones are suspended and
+// reinstated from Blood bank applications, so the listing and the organization never disagree.
+const BANK_MANAGED = "This blood bank is managed from Blood bank applications. Suspend or reinstate it there.";
+
+async function bloodBankBlock(req, id, action) {
+  if (req.params.type !== "bloodbanks") return null;
+  const doc = await BloodBank.findById(id).select("organizationId").lean();
+  if (!doc) return null;
+  if (doc.organizationId) return { code: "MANAGED_BY_ORGANIZATION", message: BANK_MANAGED };
+  if (action === "verify") return { code: "LEGACY_BLOOD_BANK", message: LEGACY_MESSAGE };
+  return null;
+}
+
+const refuse = (res, block) => res.status(409).json({ success: false, ...block });
 
 // { a: { b: 1 } } -> { "a.b": 1 } so editing one nested field never wipes its siblings.
 function flatten(obj, prefix = "", out = {}) {
@@ -104,6 +121,10 @@ exports.updateEntry = async (req, res) => {
       set[k] = flat[k];
     });
     if (Object.keys(set).length === 0) return res.status(400).json({ success: false, message: "Nothing to update." });
+    if ("isVerified" in set) {
+      const block = await bloodBankBlock(req, req.params.id, "verify");
+      if (block) return refuse(res, block);
+    }
 
     const update = { $set: set };
     // Verifying a suspended listing also lifts the suspension.
@@ -132,6 +153,8 @@ exports.suspendEntry = async (req, res) => {
     if (!isId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid id." });
     const reason = String(req.body.reason || "").trim().slice(0, 300);
     if (!reason) return res.status(400).json({ success: false, message: "Add a reason — it's kept in the audit log." });
+    const block = await bloodBankBlock(req, req.params.id, "suspend");
+    if (block) return refuse(res, block);
     const doc = await Model.findByIdAndUpdate(req.params.id, { $set: { isSuspended: true, isVerified: false, suspendReason: reason, suspendedAt: new Date() } }, { new: true });
     if (!doc) return res.status(404).json({ success: false, message: "Not found." });
     await notifyOwner(doc, "Your listing was suspended", `${doc.name} is hidden from the directory. Reason: ${reason}. Contact support if you think this is a mistake.`);
@@ -148,6 +171,8 @@ exports.restoreEntry = async (req, res) => {
     const Model = modelFor(req, res);
     if (!Model) return;
     if (!isId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid id." });
+    const block = await bloodBankBlock(req, req.params.id, "verify");
+    if (block) return refuse(res, block);
     const doc = await Model.findByIdAndUpdate(req.params.id, { $set: { isSuspended: false, isVerified: true, suspendReason: "", suspendedAt: null } }, { new: true });
     if (!doc) return res.status(404).json({ success: false, message: "Not found." });
     await notifyOwner(doc, "Your listing is live again", `${doc.name} is visible in the directory again.`);
@@ -181,6 +206,13 @@ exports.bulk = async (req, res) => {
     const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).filter(isId).slice(0, 200);
     if (ids.length === 0) return res.status(400).json({ success: false, message: "Select at least one listing." });
     let result;
+    if (req.params.type === "bloodbanks" && ["verify", "restore", "suspend"].includes(action)) {
+      return res.status(409).json({
+        success: false,
+        code: "BLOOD_BANK_REVIEW_REQUIRED",
+        message: "Blood banks are verified, suspended and reinstated from Blood bank applications, one at a time.",
+      });
+    }
     if (action === "verify" || action === "restore") {
       result = await Model.updateMany({ _id: { $in: ids } }, { $set: { isVerified: true, isSuspended: false, suspendReason: "", suspendedAt: null } });
     } else if (action === "suspend") {

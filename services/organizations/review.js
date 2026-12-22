@@ -19,6 +19,7 @@ const v = require("./validation");
 const storage = require("./documentStorage");
 const rc = require("./reviewConfig");
 const { ApplicationError } = require("./applications");
+const listing = require("./listing");
 
 const isId = (x) => mongoose.isValidObjectId(x);
 const nameOf = (admin) => String((admin && admin.name) || "Reviewer");
@@ -26,6 +27,16 @@ const str = (x, max) => (typeof x === "string" ? x.trim().slice(0, max) : "");
 
 // Injected so tests (and the app) can swap them; both must never block a review action.
 let notifyUser = (payload) => require("../../controllers/notificationController").createNotification(payload);
+// The public listing follows the organization. A failure here never undoes a decision;
+// the daily job syncs every verified or suspended organization again.
+async function syncListing(app, now) {
+  try {
+    await listing.syncListing(app, { now });
+  } catch (err) {
+    console.error(`[organizations] Couldn't sync the public listing for application ${app._id}:`, err.message);
+  }
+}
+
 let audit = (entry) => require("../../controllers/admin/auditLogController").writeAuditLog(entry);
 function setNotifier(fn) { notifyUser = fn; }
 function setAuditWriter(fn) { audit = fn; }
@@ -472,6 +483,7 @@ async function approve(admin, id, body = {}, { now = Date.now() } = {}) {
   );
   await Branch.updateMany({ organizationId: app.organizationId, status: "under_review" }, { $set: { status: "active" } });
   await Membership.updateMany({ organizationId: app.organizationId, role: "owner", status: "pending" }, { $set: { status: "active" } });
+  await syncListing(next, now);
   await record(next, admin, "approved");
   await auditLog(admin, `Approved the blood bank ${displayName(app)} (licence ${app.licence.number})`);
   await tellApplicant(next, "Your blood bank is verified", `${displayName(app)} has been approved and is now a verified blood bank on the platform.`);
@@ -528,6 +540,7 @@ async function suspend(admin, id, body = {}, { now = Date.now() } = {}) {
     { new: true },
   );
   if (!done) throw new ApplicationError(409, "NOT_VERIFIED", "Only a verified organization can be suspended.");
+  await syncListing(app, now);
   await record(app, admin, "suspended", { reason });
   await auditLog(admin, `Suspended the blood bank ${displayName(app)}: ${reason}`);
   await tellApplicant(app, "Your blood bank is suspended", `${displayName(app)} has been suspended and is hidden from the platform. Open the app to see why.`);
@@ -549,6 +562,7 @@ async function reinstate(admin, id, body = {}, { now = Date.now() } = {}) {
     { new: true },
   );
   if (!done) throw new ApplicationError(409, "NOT_SUSPENDED", "This organization isn't suspended.");
+  await syncListing(app, now);
   await record(app, admin, "reinstated", { note });
   await auditLog(admin, `Reinstated the blood bank ${displayName(app)}`);
   await tellApplicant(app, "Your blood bank is active again", `${displayName(app)} has been reinstated and is verified again.`);
@@ -580,6 +594,7 @@ async function runLicenceExpiry({ now = Date.now() } = {}) {
       );
       if (done) {
         suspended += 1;
+        await syncListing(app, now);
         await record(app, null, "suspended", { reason: "licence_expired" }, "system");
         await tellApplicant(app, "Your blood bank is suspended", `The licence for ${displayName(app)} has expired, so it is hidden from the platform until it is renewed.`);
       }
@@ -589,6 +604,12 @@ async function runLicenceExpiry({ now = Date.now() } = {}) {
       await record(app, null, "licence_expiry_warning", { expiryDate: expiry }, "system");
       await tellApplicant(app, "Your licence expires soon", `The licence for ${displayName(app)} expires on ${expiry}. Renew it to stay verified.`);
     }
+  }
+  // Repairs any listing a failed sync left behind (verified and suspended organizations).
+  const live = await Organization.find({ status: { $in: ["verified", "suspended"] } }).select("applicationId").lean();
+  for (const org of live) {
+    const app = org.applicationId ? await Application.findById(org.applicationId).lean() : null;
+    if (app && app.status === "approved") await syncListing(app, now);
   }
   return { suspended, warned };
 }

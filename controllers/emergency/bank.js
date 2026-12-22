@@ -1,6 +1,7 @@
 const BloodBankModel = require("../../models/bankModel");
 const { resolveImageField, deleteStoredImage, ImageUploadError } = require("../../utils/imageUpload");
-const { ORG_TYPES, validateDirectoryInput, errorMessage, pick } = require("../../utils/directoryValidation");
+const { validateDirectoryInput, errorMessage, pick } = require("../../utils/directoryValidation");
+const { isLegacyBloodBank, isPublicBloodBank, LEGACY_MESSAGE } = require("../../services/organizations/listing");
 
 // Fields an owner may write on update. `stock` is the stock-only PUT from manage-stock.
 // Anything else (isVerified, user, formType, the removed whatsapp field...) is ignored.
@@ -9,48 +10,14 @@ const WRITABLE = ["name", "orgType", "timing", "operatingDays", "image", "open24
 const sendInvalid = (res, errors) =>
   res.status(400).json({ success: false, message: errorMessage(errors), errors });
 
-const registerBank = async (req, res) => {
-  try {
-    const { name, orgType, timing, operatingDays, image, open24h, openMinutes, closeMinutes } = req.body;
-
-    // Phone (required), website (optional), categories and the normalized
-    // Province + City + Full Address (+ coordinates) — see utils/directoryValidation.js.
-    const check = validateDirectoryInput(req.body);
-    if (!check.ok) return sendInvalid(res, check.errors);
-    const { phone, website, category, address, addressDetails, location } = check.clean;
-
-    // Decodes the base64 photo (if any) to disk under public/images/bloodbank
-    // and returns the URL to store — see utils/imageUpload.js.
-    const savedImageUrl = (await resolveImageField(image, null, "bloodbank")) || "";
-
-    const newEntry = new BloodBankModel({
-      user: req.user.id,
-      name,
-      orgType,
-      timing,
-      phone,
-      category,
-      operatingDays,
-      website,
-      address,
-      addressDetails,
-      image: savedImageUrl,
-      ...(location ? { location } : {}),
-      open24h,
-      openMinutes,
-      closeMinutes,
-      // Fixed server-side: the client can no longer choose a formType (e.g. "partner").
-      formType: ORG_TYPES.bloodbank,
-    });
-
-    await newEntry.save();
-    res.status(201).json({ success: true, data: newEntry });
-  } catch (error) {
-    if (error instanceof ImageUploadError || error.name === "ValidationError") {
-      return res.status(400).json({ success: false, message: error.message });
-    }
-    res.status(500).json({ success: false, message: error.message });
-  }
+// New blood banks register through Other Services (organization applications) and the
+// blood bank review. The old form no longer creates listings.
+const registerBank = async (_req, res) => {
+  return res.status(410).json({
+    success: false,
+    code: "USE_ORGANIZATION_REGISTRATION",
+    message: "Blood banks now register under Other Services, where our team verifies each one before it goes live.",
+  });
 };
 
 // Fetch all blood bank facilities registered by the authenticated user
@@ -61,9 +28,16 @@ const getBankByEmail = async (req, res) => {
     const data = await BloodBankModel.find({
       user: req.user.id,
       formType: type,
-    }).sort({ createdAt: -1 });
+    }).sort({ createdAt: -1 }).lean();
 
-    res.json({ success: true, count: data.length, data });
+    // Legacy listings are hidden until the owner registers again; the app explains why.
+    const withState = data.map((b) => ({
+      ...b,
+      isLegacy: isLegacyBloodBank(b),
+      isPublic: isPublicBloodBank(b),
+      ...(isLegacyBloodBank(b) ? { legacyNotice: LEGACY_MESSAGE } : {}),
+    }));
+    res.json({ success: true, count: withState.length, data: withState });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -78,6 +52,18 @@ const updateBank = async (req, res) => {
         success: false,
         message: "Blood bank record not found or unauthorized.",
       });
+    }
+
+    // A verified listing shows what the review checked, so only its stock can change here.
+    if (!isLegacyBloodBank(existing)) {
+      const extra = Object.keys(req.body || {}).filter((k) => k !== "stock");
+      if (extra.length) {
+        return res.status(409).json({
+          success: false,
+          code: "MANAGED_BY_ORGANIZATION",
+          message: "This blood bank's details were verified by our team. Only its stock can be updated here.",
+        });
+      }
     }
 
     // Same validation as create, but only for the field groups actually sent
@@ -109,9 +95,18 @@ const updateBank = async (req, res) => {
 // Delete a specific blood bank facility owned by the user
 const deleteBank = async (req, res) => {
   try {
+    const own = await BloodBankModel.findOne({ _id: req.params.id, user: req.user.id }).select("organizationId").lean();
+    if (own && !isLegacyBloodBank(own)) {
+      return res.status(409).json({
+        success: false,
+        code: "MANAGED_BY_ORGANIZATION",
+        message: "A verified blood bank can't be deleted here. Contact our team.",
+      });
+    }
     const deleted = await BloodBankModel.findOneAndDelete({
       _id: req.params.id,
       user: req.user.id,
+      organizationId: null,
     });
 
     if (!deleted) {

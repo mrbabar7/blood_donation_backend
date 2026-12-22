@@ -2,6 +2,7 @@ const BloodBank = require("../../models/bankModel");
 const Hospital = require("../../models/hospitalModel");
 const Ambulance = require("../../models/ambulanceModel");
 const { cached } = require("../../utils/ttlCache");
+const { PUBLIC_BLOOD_BANK_FILTER } = require("../../services/organizations/listing");
 const { DIRECTORY_CACHE_MS } = require("../../utils/directoryList");
 
 // Tiny payload for the Directories main screen ("N listed" under each category card):
@@ -10,7 +11,7 @@ const getDirectoryCounts = async (req, res) => {
   try {
     const counts = await cached("directory:counts", DIRECTORY_CACHE_MS, async () => {
       const [bloodbanks, hospitals, ambulances] = await Promise.all([
-        BloodBank.countDocuments({ isVerified: true }),
+        BloodBank.countDocuments({ ...PUBLIC_BLOOD_BANK_FILTER }),
         Hospital.countDocuments({ isVerified: true }),
         Ambulance.countDocuments({ isVerified: true }),
       ]);

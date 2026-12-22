@@ -13,6 +13,8 @@ const DonationLog = require("../models/donationLogModel");
 const STATS_CACHE_MS = Number(process.env.STATS_CACHE_MS) || 60 * 1000;
 let statsCache = { at: 0, payload: null };
 
+const { PUBLIC_BLOOD_BANK_FILTER } = require("../services/organizations/listing");
+
 exports.getPlatformStats = async (req, res) => {
   try {
     if (statsCache.payload && Date.now() - statsCache.at < STATS_CACHE_MS) {
@@ -22,7 +24,8 @@ exports.getPlatformStats = async (req, res) => {
       Donor.countDocuments(),
       DonationRequest.countDocuments({ status: "completed" }),
       Hospital.countDocuments(),
-      BloodBank.countDocuments(),
+      // Only blood banks that are public (passed the blood bank review).
+      BloodBank.countDocuments({ ...PUBLIC_BLOOD_BANK_FILTER }),
       Ambulance.countDocuments(),
       // Average time from a request being created to being marked completed,
       // in minutes — powers the guest home's "Avg. match time" stat. Only

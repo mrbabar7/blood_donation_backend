@@ -3,6 +3,7 @@ const BloodBank = require("../models/bankModel");
 const userModel = require("../models/userMode");
 const { createNotification } = require("./notificationController");
 const { isBlockedBetween } = require("../utils/blocks");
+const { isPublicBloodBank } = require("../services/organizations/listing");
 
 const GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 
@@ -17,9 +18,10 @@ exports.createReservation = async (req, res) => {
 
     const bank = await BloodBank.findById(bankId);
     if (!bank) return res.status(404).json({ success: false, message: "Blood bank not found." });
-    // Only a verified, unsuspended blood bank takes reservations (F2). Discovery already hides
-    // the others; this stops a direct request by id.
-    if (!bank.isVerified || bank.isSuspended) {
+    // Only a blood bank that passed the blood bank review, and isn't suspended, takes
+    // reservations (F2). Legacy listings never do. Discovery already hides the others;
+    // this stops a direct request by id.
+    if (!isPublicBloodBank(bank)) {
       return res.status(403).json({ success: false, code: "BANK_NOT_VERIFIED", message: "This blood bank isn't taking reservations right now." });
     }
     if (String(bank.user) === String(userId)) return res.status(400).json({ success: false, message: "You can't reserve from your own listing." });
