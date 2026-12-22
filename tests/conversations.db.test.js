@@ -422,3 +422,81 @@ test("presence is shared only with donor and seeker chat partners", async (t) =>
   assert.ok(forDonor.includes(String(seeker._id)));
   assert.deepEqual(await presenceAudience(stranger._id), [String(stranger._id)]);
 });
+
+test("donor and seeker chat shows its donation request: status and steps for the two people only", async (t) => {
+  if (h.skip(t)) return;
+  const { DonationRequest, Donor } = require("../models/formModel");
+  const seeker = await h.makeUser();
+  const donorUser = await h.makeUser();
+  const stranger = await h.makeUser();
+  const donor = await Donor.collection.insertOne({ userId: donorUser._id, fullName: "D" });
+  const at = new Date("2026-12-22T08:00:00Z");
+  const req = await DonationRequest.collection.insertOne({
+    seekerId: seeker._id, donorId: donor.insertedId, status: "donation_started", requestedBloodType: "B+",
+    seekerName: "S", seekerPhone: "03001234567", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "12 Mall Road" },
+    requestedAt: at, lockedAt: new Date(at.getTime() + 3600000), donationStartedAt: new Date(at.getTime() + 7200000),
+  });
+  const id = String(req.insertedId);
+  let r = await h.call(seeker, "GET", `/chat/${id}/context`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.context.status, "donation_started");
+  assert.equal(r.body.context.side, "seeker");
+  assert.equal(r.body.context.bloodGroup, "B+");
+  assert.equal(r.body.context.canWrite, true);
+  assert.deepEqual(r.body.context.history.map((x) => x.status), ["pending", "locked", "donation_started"]);
+  assert.ok(!JSON.stringify(r.body).includes("03001234567"), "no contact details");
+  assert.ok(!JSON.stringify(r.body).includes("Mall Road"), "no address");
+  r = await h.call(donorUser, "GET", `/chat/${id}/context`);
+  assert.equal(r.body.context.side, "donor");
+  r = await h.call(stranger, "GET", `/chat/${id}/context`);
+  assert.equal(r.status, 403);
+  // A finished request stays readable but closed for writing.
+  await DonationRequest.collection.updateOne({ _id: req.insertedId }, { $set: { status: "completed", completedAt: new Date(at.getTime() + 9000000) } });
+  r = await h.call(seeker, "GET", `/chat/${id}/context`);
+  assert.equal(r.body.context.canWrite, false);
+  assert.equal(r.body.context.history.at(-1).status, "completed");
+  // Blocking hides it.
+  await h.M.Block.create({ blockerId: donorUser._id, blockedId: seeker._id });
+  r = await h.call(seeker, "GET", `/chat/${id}/context`);
+  assert.equal(r.status, 403);
+  // A request that was never accepted has no chat.
+  const pending = await DonationRequest.collection.insertOne({ seekerId: stranger._id, donorId: donor.insertedId, status: "pending" });
+  r = await h.call(stranger, "GET", `/chat/${pending.insertedId}/context`);
+  assert.equal(r.status, 403);
+});
+
+test("donor and seeker chat: new photos are private to the two people in the request", async (t) => {
+  if (h.skip(t)) return;
+  const { DonationRequest, Donor } = require("../models/formModel");
+  const seeker = await h.makeUser();
+  const donorUser = await h.makeUser();
+  const stranger = await h.makeUser();
+  const donor = await Donor.collection.insertOne({ userId: donorUser._id, fullName: "D" });
+  const req = await DonationRequest.collection.insertOne({
+    seekerId: seeker._id, donorId: donor.insertedId, status: "accepted", requestedBloodType: "O-",
+    seekerName: "S", seekerPhone: "0300", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "x" },
+  });
+  const id = String(req.insertedId);
+  const dataUri = `data:image/png;base64,${h.PNG.toString("base64")}`;
+  let r = await h.call(seeker, "POST", `/chat/${id}/messages`, { image: { dataUri, width: 10, height: 10 } });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const url = r.body.message.image.url;
+  assert.match(url, new RegExp(`^/chat/${id}/image/[a-f0-9]{32}$`));
+  assert.equal(r.body.message.image.storage, undefined, "storage reference stays on the server");
+  assert.equal(r.body.message.image.private, true);
+  const stored = await h.M.ChatMessage.findById(r.body.message._id).lean();
+  assert.match(stored.image.storage.publicId, /^chat_private_ds\//);
+  r = await h.call(donorUser, "GET", url);
+  assert.equal(r.status, 200);
+  r = await h.call(stranger, "GET", url);
+  assert.equal(r.status, 404);
+  r = await h.call(donorUser, "GET", `/chat/${id}/messages`);
+  assert.ok(!JSON.stringify(r.body).includes("chat_private_ds"));
+  // A PDF dressed up as a photo is refused.
+  r = await h.call(seeker, "POST", `/chat/${id}/messages`, { image: { dataUri: `data:image/png;base64,${h.PDF.toString("base64")}` } });
+  assert.equal(r.status, 400);
+  // Deleted for everyone: the photo is gone for both.
+  await h.M.ChatMessage.updateOne({ _id: stored._id }, { $set: { deletedForEveryone: true } });
+  r = await h.call(donorUser, "GET", url);
+  assert.equal(r.status, 404);
+});

@@ -64,6 +64,11 @@ const messageSchema = new mongoose.Schema(
           url: { type: String, required: true },
           width: Number,
           height: Number,
+          // Private photos (services/chatImages.js): url is a server path and the file
+          // is fetched with this storage reference after an access check.
+          key: { type: String, default: undefined },
+          storage: { type: new mongoose.Schema({ provider: String, publicId: String, format: String }, { _id: false }), default: undefined },
+          mimeType: { type: String, default: undefined },
         },
         { _id: false },
       ),
