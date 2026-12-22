@@ -24,10 +24,27 @@ async function run() {
   }
 }
 
+// Every 15 minutes: reservations nobody answered in time, and holds that ran out (F8).
+let reservationsRunning = false;
+async function runReservations() {
+  if (reservationsRunning) return;
+  reservationsRunning = true;
+  try {
+    const r = await require("./reservations").expireDue();
+    if (r.expired) console.log(`[reservations] closed ${r.expired} expired reservation(s)`);
+  } catch (err) {
+    console.error("[reservations] error:", err.message);
+  } finally {
+    reservationsRunning = false;
+  }
+}
+
 const initLicenceExpiryCron = () => {
   cron.schedule("10 21 * * *", run, { timezone: "UTC" });
+  cron.schedule("*/15 * * * *", runReservations);
   setTimeout(run, 30000).unref?.();
 };
 
 module.exports = initLicenceExpiryCron;
 module.exports.run = run;
+module.exports.runReservations = runReservations;

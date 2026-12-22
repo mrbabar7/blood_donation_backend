@@ -64,6 +64,12 @@ router.post("/workspace/:orgId/inventory/lots/:lotId/discard", protect, inv, w.d
 router.post("/workspace/:orgId/inventory/lots/:lotId/count", protect, inv, w.countLot);
 router.post("/workspace/:orgId/inventory/lots/:lotId/transfer", protect, inv, w.transferLot);
 router.put("/workspace/:orgId/inventory/levels", protect, inv, w.setLevels);
+router.get("/workspace/:orgId/reservations", protect, w.reservations);
+router.get("/workspace/:orgId/reservations/:id", protect, w.reservation);
+router.post("/workspace/:orgId/reservations/:id/confirm", protect, inv, w.confirmReservation);
+router.post("/workspace/:orgId/reservations/:id/decline", protect, inv, w.declineReservation);
+router.post("/workspace/:orgId/reservations/:id/fulfil", protect, inv, w.fulfilReservation);
+router.post("/workspace/:orgId/reservations/:id/no-show", protect, inv, w.noShowReservation);
 router.get("/workspace/:orgId/team", protect, w.team);
 router.post("/workspace/:orgId/team/invitations", protect, perUser("org:invite", 30, 60 * 60 * 1000), w.invite);
 router.post("/workspace/:orgId/team/invitations/:invitationId/cancel", protect, w.cancelInvitation);

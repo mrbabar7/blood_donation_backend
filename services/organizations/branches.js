@@ -120,9 +120,17 @@ async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}
   const l = await BloodBank.findOne({ branchId: branch._id }).select("_id name").lean();
   let closed = 0;
   if (l) {
-    const pending = await Reservation.find({ bankId: l._id, status: "pending" }).lean();
+    // Waiting and held reservations both end: nobody will be there to hand the blood over.
+    const pending = await Reservation.find({ bankId: l._id, status: { $in: ["pending", "confirmed"] } }).lean();
     for (const r of pending) {
-      const ok = await Reservation.findOneAndUpdate({ _id: r._id, status: "pending" }, { $set: { status: "cancelled", closedReason: "branch_closed", respondedAt: new Date(now) } });
+      const ok = await Reservation.findOneAndUpdate(
+        { _id: r._id, status: r.status },
+        {
+          $set: { status: "cancelled", closedReason: "branch_closed", respondedAt: new Date(now) },
+          $push: { history: { status: "cancelled", at: new Date(now), by: "system", note: "branch_closed" } },
+          $inc: { revision: 1 },
+        },
+      );
       if (!ok) continue;
       closed += 1;
       try {

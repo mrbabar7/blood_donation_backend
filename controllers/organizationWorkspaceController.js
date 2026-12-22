@@ -95,3 +95,14 @@ exports.discardLot = handle(async (req) => ({ lot: await inventory.discard(req.u
 exports.countLot = handle(async (req) => ({ lot: await inventory.count(req.user, req.params.orgId, req.params.lotId, body(req)) }));
 exports.transferLot = handle(async (req) => inventory.transfer(req.user, req.params.orgId, req.params.lotId, body(req)));
 exports.setLevels = handle(async (req) => inventory.setLevels(req.user, req.params.orgId, body(req)));
+
+// Blood reservations (F8).
+const reservations = require("../services/organizations/reservations");
+exports.reservations = handle(async (req) =>
+  reservations.list(req.user, req.params.orgId, { branchId: q(req).branchId || null, status: q(req).status || "open", before: q(req).before, limit: q(req).limit }),
+);
+exports.reservation = handle(async (req) => reservations.get(req.user, req.params.orgId, req.params.id));
+exports.confirmReservation = handle(async (req) => reservations.confirm(req.user, req.params.orgId, req.params.id, body(req)));
+exports.declineReservation = handle(async (req) => reservations.decline(req.user, req.params.orgId, req.params.id, body(req)));
+exports.fulfilReservation = handle(async (req) => reservations.fulfil(req.user, req.params.orgId, req.params.id, body(req)));
+exports.noShowReservation = handle(async (req) => reservations.noShow(req.user, req.params.orgId, req.params.id, body(req)));
