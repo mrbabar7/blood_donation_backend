@@ -421,6 +421,35 @@ test("corrections unlock only the requested items, and resubmission re-checks ev
   assert.ok(view.history.some((h) => h.type === "resubmitted"));
 });
 
+test("the app can resend whole sections from what it was shown while corrections are open", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const admin = await makeAdmin();
+  const { app, user } = await claimed(admin);
+  let r = await act(admin, "POST", A(app.id, "/corrections"), {
+    items: [{ section: "branch", field: "hours", reason: "Your licence says you close at 20:00." }],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const mine = (await call(user, "GET", `/organizations/applications/${app.id}`)).body.application;
+  // The mobile wizard rebuilds each section from the view it was given.
+  const b = mine.branch;
+  const branchPayload = {
+    name: b.name, phone: b.phone, province: b.province, city: b.city, fullAddress: b.fullAddress,
+    location: b.location, open24h: b.open24h, openMinutes: b.openMinutes, closeMinutes: b.closeMinutes, operatingDays: b.operatingDays,
+  };
+  const rep = mine.representative;
+  r = await call(user, "PUT", `/organizations/applications/${app.id}/sections/representative`, {
+    data: { fullName: rep.fullName, designation: rep.designation, cnic: rep.cnic, isOwner: rep.isOwner },
+  });
+  assert.equal(r.status, 200, `unchanged representative: ${JSON.stringify(r.body)}`);
+  r = await call(user, "PUT", `/organizations/applications/${app.id}/sections/branch`, { data: { ...branchPayload, phone: "042 999 888 777" } });
+  assert.equal(r.body.code, "NOT_REQUESTED");
+  r = await call(user, "PUT", `/organizations/applications/${app.id}/sections/branch`, { data: { ...branchPayload, closeMinutes: 1200 } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.application.branch.closeMinutes, 1200);
+  r = await call(user, "PUT", `/organizations/applications/${app.id}/sections/branch`, { data: { ...branchPayload, open24h: true, openMinutes: null, closeMinutes: null } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+});
+
 test("resubmitting a licence number another organization holds is refused", async (t) => {
   if (skipReason) return t.skip(skipReason);
   const admin = await makeAdmin();
