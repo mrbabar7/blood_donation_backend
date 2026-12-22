@@ -1,0 +1,66 @@
+const mongoose = require("mongoose");
+
+// A person's application to register an organization (feature F1).
+// Draft: saved section by section and resumable; never visible to Admin.
+// Submitted: complete and validated; the Organization, its main Branch and a pending
+// Owner membership exist, and the application waits for Admin review (F2 adds the
+// review statuses). Withdrawn: ended by the applicant; kept for history.
+const APPLICATION_STATUSES = ["draft", "submitted", "withdrawn"];
+
+const applicationSchema = new mongoose.Schema(
+  {
+    applicantId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    type: { type: String, enum: ["bloodbank", "ambulance", "hospital"], required: true },
+    status: { type: String, enum: APPLICATION_STATUSES, default: "draft" },
+    // Increases on every change, so the app can refuse to overwrite a newer save.
+    revision: { type: Number, default: 0 },
+    organization: {
+      legalName: { type: String, default: "" },
+      tradingName: { type: String, default: "" },
+      legalForm: { type: String, default: "" },
+      registrationNumber: { type: String, default: "" },
+      registrationAuthority: { type: String, default: "" },
+    },
+    branch: {
+      name: { type: String, default: "" },
+      phone: { type: String, default: "" },
+      province: { type: String, default: "" },
+      city: { type: String, default: "" },
+      fullAddress: { type: String, default: "" },
+      location: { type: new mongoose.Schema({ latitude: Number, longitude: Number }, { _id: false }), default: null },
+      open24h: { type: Boolean, default: false },
+      openMinutes: { type: Number, default: null },
+      closeMinutes: { type: Number, default: null },
+      operatingDays: { type: [String], default: [] },
+    },
+    representative: {
+      fullName: { type: String, default: "" },
+      designation: { type: String, default: "" },
+      cnic: { type: String, default: "" }, // 13 digits
+      isOwner: { type: Boolean, default: null },
+    },
+    licence: {
+      number: { type: String, default: "" },
+      issueDate: { type: String, default: "" },
+      expiryDate: { type: String, default: "" },
+    },
+    declarationAccepted: { type: Boolean, default: false },
+    submittedAt: { type: Date, default: null },
+    withdrawnAt: { type: Date, default: null },
+    organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", default: null },
+    branchId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationBranch", default: null },
+    // Facts for the Admin reviewer (F2), never shown to the applicant, for example
+    // "another organization is already registered at this address".
+    reviewFlags: {
+      type: [{ code: String, detail: String, relatedBranchId: mongoose.Schema.Types.ObjectId, _id: false }],
+      default: [],
+    },
+  },
+  { timestamps: true },
+);
+
+applicationSchema.index({ applicantId: 1, status: 1, updatedAt: -1 });
+applicationSchema.index({ status: 1, submittedAt: 1 });
+
+module.exports = mongoose.model("OrganizationApplication", applicationSchema);
+module.exports.APPLICATION_STATUSES = APPLICATION_STATUSES;

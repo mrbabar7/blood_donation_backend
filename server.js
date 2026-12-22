@@ -166,6 +166,7 @@ const ourHeroesRouter = require("./routes/ourHeroesRouter");
 app.use("/our-heroes", ourHeroesRouter);
 app.use("/api/our-heroes", ourHeroesRouter);
 app.use("/reservations", require("./routes/reservationRouter"));
+app.use("/organizations", require("./routes/organizationRouter"));
 app.use("/pages", require("./routes/publicPagesRouter"));
 app.use("/announcements", require("./routes/announcementsPublicRouter"));
 app.use("/", require("./routes/seoPublicRouter"));

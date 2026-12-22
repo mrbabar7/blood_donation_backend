@@ -1,0 +1,49 @@
+const mongoose = require("mongoose");
+
+// One location of an organization, with its own licence. The first branch comes from
+// the application; more branches are added in a later feature (F5).
+// The licence key (normalized licence number) is unique among branches that count
+// for duplicate checks, so the same licence can't be registered twice.
+const BRANCH_STATUSES = ["under_review", "withdrawn"];
+
+const branchSchema = new mongoose.Schema(
+  {
+    organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", required: true },
+    status: { type: String, enum: BRANCH_STATUSES, default: "under_review" },
+    isMain: { type: Boolean, default: false },
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    phone: { type: String, required: true, trim: true },
+    address: {
+      province: { type: String, required: true },
+      city: { type: String, required: true, trim: true },
+      fullAddress: { type: String, required: true, trim: true },
+      // Lowercased, punctuation-free address + city, for the duplicate-address flag.
+      key: { type: String, default: "" },
+    },
+    location: {
+      latitude: { type: Number, required: true },
+      longitude: { type: Number, required: true },
+    },
+    open24h: { type: Boolean, default: false },
+    openMinutes: { type: Number, default: null, min: 0, max: 1439 },
+    closeMinutes: { type: Number, default: null, min: 0, max: 1439 },
+    operatingDays: { type: [String], default: [] },
+    licence: {
+      number: { type: String, required: true, trim: true },
+      key: { type: String, required: true },
+      authorityCode: { type: String, required: true },
+      authorityName: { type: String, required: true },
+      issueDate: { type: String, required: true }, // YYYY-MM-DD
+      expiryDate: { type: String, required: true }, // YYYY-MM-DD
+    },
+    dedupeActive: { type: Boolean, default: true },
+  },
+  { timestamps: true },
+);
+
+branchSchema.index({ "licence.key": 1 }, { unique: true, partialFilterExpression: { dedupeActive: true } });
+branchSchema.index({ organizationId: 1 });
+branchSchema.index({ "address.key": 1 }, { partialFilterExpression: { dedupeActive: true } });
+
+module.exports = mongoose.model("OrganizationBranch", branchSchema);
+module.exports.BRANCH_STATUSES = BRANCH_STATUSES;
