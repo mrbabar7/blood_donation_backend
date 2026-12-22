@@ -93,7 +93,7 @@ async function list(user, orgId, { now = Date.now() } = {}) {
   const canManage = members.roleCan(membership.role, "staff.manage");
   const ms = await Membership.find({ organizationId: org._id, status: "active" }).sort({ createdAt: 1 }).lean();
   const users = await User.find({ _id: { $in: ms.map((m) => m.userId) } }).select("name email phone").lean();
-  const roleOrder = { owner: 0, manager: 1, inventory_officer: 2, front_desk: 3, dispatcher: 2, driver: 3 };
+  const roleOrder = { owner: 0, manager: 1, inventory_officer: 2, front_desk: 3, dispatcher: 2, driver: 3, coordinator: 2, reception: 3 };
   const can = manageableRoles(membership.role, org.type);
   const rows = ms
     .map((m) => {
@@ -300,7 +300,7 @@ async function leave(user, orgId, { now = Date.now() } = {}) {
 }
 
 function roleLabel(role) {
-  return { manager: "a manager", inventory_officer: "an inventory officer", front_desk: "front desk staff", dispatcher: "a dispatcher", driver: "a driver" }[role] || role;
+  return { manager: "a manager", inventory_officer: "an inventory officer", front_desk: "front desk staff", dispatcher: "a dispatcher", driver: "a driver", coordinator: "a care coordinator", reception: "reception staff" }[role] || role;
 }
 
 module.exports = {

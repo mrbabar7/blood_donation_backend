@@ -147,11 +147,11 @@ const skipIfNoDb = (t) => {
 
 // ---- tests ------------------------------------------------------------------------
 
-test("config is public and says Punjab, Blood Bank and Ambulance are open", async (t) => {
+test("config is public and says Punjab, Blood Bank, Ambulance and Hospital are open", async (t) => {
   if (skipIfNoDb(t)) return;
   const r = await call(null, "GET", "/organizations/config");
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.config.openTypes, ["bloodbank", "ambulance"]);
+  assert.deepEqual(r.body.config.openTypes, ["bloodbank", "ambulance", "hospital"]);
   assert.deepEqual(r.body.config.provinces.filter((p) => p.enabled).map((p) => p.name), ["Punjab"]);
 });
 
@@ -163,7 +163,6 @@ test("only signed-in, verified people can start; only open types; at most 3 open
   assert.equal(r1.status, 403);
   assert.equal(r1.body.code, "ACCOUNT_NOT_VERIFIED");
   const u = await makeUser();
-  assert.equal((await call(u, "POST", "/organizations/applications", { type: "hospital" })).body.code, "TYPE_NOT_OPEN");
   assert.equal((await call(u, "POST", "/organizations/applications", { type: "pharmacy" })).body.code, "BAD_TYPE");
   for (let i = 0; i < 3; i++) await createApp(u);
   const r4 = await call(u, "POST", "/organizations/applications", { type: "bloodbank" });

@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 // verified account; they accept or decline in the app. Ownership never moves through an
 // invitation (that is an ownership transfer, F2).
 const INVITATION_STATUSES = ["pending", "accepted", "declined", "cancelled", "expired"];
-const INVITABLE_ROLES = ["manager", "inventory_officer", "front_desk", "dispatcher", "driver"];
+const INVITABLE_ROLES = ["manager", "inventory_officer", "front_desk", "dispatcher", "driver", "coordinator", "reception"];
 
 const invitationSchema = new mongoose.Schema(
   {

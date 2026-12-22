@@ -131,6 +131,19 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
     trips = { waiting, underWay, completedToday, missedToday, oldestWaitingAt: oldest ? oldest.createdAt : null };
   }
 
+  // Hospitals: departments, services, beds and patient requests.
+  let hospital = null;
+  let careRequests = null;
+  if (can("departments.view")) {
+    const scopeOrNull = (membership.branchIds || []).length || branchId ? scopeIds : null;
+    hospital = await require("./hospitalCare").careSummary(org._id, scopeOrNull, { now });
+  }
+  if (can("intake.view")) {
+    const scopeOrNull = (membership.branchIds || []).length || branchId ? scopeIds : null;
+    await require("./careRequests").expireDue({ now, organizationId: org._id });
+    careRequests = await require("./careRequests").summary(org._id, scopeOrNull, { now });
+  }
+
   const [teamRows, openRequests, feed] = await Promise.all([
     Membership.aggregate([{ $match: { organizationId: org._id, status: "active" } }, { $group: { _id: "$role", n: { $sum: 1 } } }]),
     Request.find({ organizationId: org._id, open: true }).select("type status").lean(),
@@ -155,9 +168,11 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
     reservations,
     fleet,
     trips,
+    hospital,
+    careRequests,
     team,
     requests: openRequests.map((r) => ({ id: String(r._id), type: r.type, status: r.status })),
-    alerts: alertsFor({ org, role, branches: branchId ? branches.filter((b) => b.id === String(branchId)) : branches, reservations, fleet, trips, openRequests, team, now }),
+    alerts: alertsFor({ org, role, branches: branchId ? branches.filter((b) => b.id === String(branchId)) : branches, reservations, fleet, trips, hospital, careRequests, openRequests, team, now }),
     activity: feed.items,
     generatedAt: new Date(now),
   };
@@ -167,7 +182,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
  * What needs attention, most urgent first. Each alert has a code the app turns into text
  * and an action, and the branch it concerns when there is one.
  */
-function alertsFor({ org, role, branches, reservations, fleet = null, trips = null, openRequests, team, now }) {
+function alertsFor({ org, role, branches, reservations, fleet = null, trips = null, hospital = null, careRequests = null, openRequests, team, now }) {
   const out = [];
   const can = (p) => members.roleCan(role, p, org.type);
   if (org.status === "suspended") out.push({ code: "SUSPENDED", severity: "critical", data: { reason: org.suspension.code || "admin" } });
@@ -198,6 +213,16 @@ function alertsFor({ org, role, branches, reservations, fleet = null, trips = nu
     }
   }
   if (trips && trips.waiting > 0) out.push({ code: "TRIPS_WAITING", severity: "critical", data: { count: trips.waiting } });
+  if (careRequests && careRequests.waiting > 0) {
+    out.push({ code: "CARE_REQUESTS_WAITING", severity: careRequests.waitingBeds > 0 ? "critical" : "warning", data: { count: careRequests.waiting, beds: careRequests.waitingBeds } });
+  }
+  if (hospital && org.status === "verified") {
+    if (hospital.branchesWithoutDepartments > 0 && can("departments.manage")) out.push({ code: "NO_DEPARTMENTS", severity: "warning", data: { count: hospital.branchesWithoutDepartments } });
+    else if (hospital.departments > 0 && hospital.services === 0 && can("departments.manage")) out.push({ code: "NO_SERVICES", severity: "warning", data: {} });
+    if (hospital.bedsNotReported > 0 && can("availability.update")) out.push({ code: "BEDS_NOT_REPORTED", severity: "warning", data: { count: hospital.bedsNotReported } });
+    if (hospital.bedsStale > 0 && can("availability.update")) out.push({ code: "BEDS_STALE", severity: "warning", data: { count: hospital.bedsStale, hours: require("./hospitalCare").LIMITS.staleHours } });
+    if (hospital.services > 0 && hospital.accepting === 0) out.push({ code: "NO_SERVICE_ACCEPTING", severity: "info", data: {} });
+  }
   if (fleet && org.status === "verified") {
     if (fleet.vehicles === 0 && can("fleet.manage")) out.push({ code: "NO_VEHICLES", severity: "warning", data: {} });
     if (fleet.registrationExpired.length) out.push({ code: "VEHICLE_REGISTRATION_EXPIRED", severity: "critical", data: { plates: fleet.registrationExpired } });

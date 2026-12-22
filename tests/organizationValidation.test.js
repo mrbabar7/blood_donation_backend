@@ -14,9 +14,10 @@ test("Punjab is the only open province; every province is known so more can open
   assert.equal(config.isProvinceEnabled("Sindh"), false);
   assert.deepEqual(config.licensingAuthorityFor("Punjab", "bloodbank"), { code: "PBTA", name: "Punjab Blood Transfusion Authority" });
   assert.equal(config.licensingAuthorityFor("Sindh", "bloodbank"), null);
-  assert.deepEqual(config.OPEN_TYPES, ["bloodbank", "ambulance"]);
+  assert.deepEqual(config.OPEN_TYPES, ["bloodbank", "ambulance", "hospital"]);
   assert.equal(config.licensingAuthorityFor("Punjab", "ambulance").code, "PES");
-  assert.equal(config.licensingAuthorityFor("Punjab", "hospital"), null);
+  assert.equal(config.licensingAuthorityFor("Punjab", "hospital").code, "PHC");
+  assert.equal(config.licensingAuthorityFor("Sindh", "hospital"), null);
 });
 
 test("branch: a province that isn't open yet is refused with a clear message", () => {

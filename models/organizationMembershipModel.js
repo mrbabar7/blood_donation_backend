@@ -7,7 +7,7 @@ const mongoose = require("mongoose");
 // owner: one per organization, full control. manager: runs the organization day to day.
 // inventory_officer: blood stock. front_desk: reservations and requests. (F4)
 // Blood banks: inventory_officer, front_desk. Ambulance services: dispatcher, driver.
-const MEMBERSHIP_ROLES = ["owner", "manager", "inventory_officer", "front_desk", "dispatcher", "driver"];
+const MEMBERSHIP_ROLES = ["owner", "manager", "inventory_officer", "front_desk", "dispatcher", "driver", "coordinator", "reception"];
 const MEMBERSHIP_STATUSES = ["pending", "active", "revoked"];
 
 const membershipSchema = new mongoose.Schema(

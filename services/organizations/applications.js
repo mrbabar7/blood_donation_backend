@@ -225,7 +225,8 @@ async function legacyListingsFor(userId, id) {
     legacyListingId: { $ne: null },
     status: { $nin: ["withdrawn", "rejected"] },
   }).distinct("legacyListingId");
-  const list = await BloodBank.find({ user: userId, organizationId: null, _id: { $nin: taken } })
+  const owner = await require("./listing").legacyOwnerFilter(app.type, userId);
+  const list = await BloodBank.find({ ...owner, organizationId: null, _id: { $nin: taken } })
     .select("name address phone createdAt isVerified")
     .sort({ createdAt: -1 })
     .lean();
@@ -407,7 +408,7 @@ const digitsOf = (x) => String(x || "").replace(/\D/g, "").slice(-10);
  * marked; one of them may be linked to this application.
  */
 async function legacyFlagsFor(branchData, applicantId) {
-  if (branchData.type && !["bloodbank", "ambulance"].includes(branchData.type)) return [];
+  if (branchData.type && !["bloodbank", "ambulance", "hospital"].includes(branchData.type)) return [];
   const BloodBank = require("./listing").listingModelFor(branchData.type || "bloodbank");
   const or = [];
   const phone = digitsOf(branchData.phone);
@@ -421,7 +422,9 @@ async function legacyFlagsFor(branchData, applicantId) {
     });
   }
   if (!or.length) return [];
-  const found = await BloodBank.find({ organizationId: null, $or: or }).select("_id user name phone location").limit(10).lean();
+  const found = await BloodBank.find({ organizationId: null, $or: or }).select("_id user email name phone location").limit(10).lean();
+  const ownKey = branchData.type === "hospital" ? (await require("./listing").legacyOwnerFilter("hospital", applicantId)).email : null;
+  const isOwn = (b) => (branchData.type === "hospital" ? !!ownKey && b.email === ownKey : String(b.user) === String(applicantId));
   return found
     .filter((b) => {
       const samePhone = phone.length >= 7 && digitsOf(b.phone).endsWith(phone.slice(-7));
@@ -429,9 +432,9 @@ async function legacyFlagsFor(branchData, applicantId) {
       return samePhone || near;
     })
     .map((b) => ({
-      code: String(b.user) === String(applicantId) ? "OWN_LEGACY_LISTING" : "LEGACY_LISTING_MATCH",
+      code: isOwn(b) ? "OWN_LEGACY_LISTING" : "LEGACY_LISTING_MATCH",
       detail:
-        String(b.user) === String(applicantId)
+        isOwn(b)
           ? `The applicant's own old listing "${b.name}" matches this branch.`
           : `An old listing by another account ("${b.name}") matches this branch's phone or location.`,
       relatedListingId: b._id,

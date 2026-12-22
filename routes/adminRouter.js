@@ -129,6 +129,10 @@ router.get("/ambulance-oversight/trips", canReview, orgOversight.ambulanceTrips)
 router.get("/ambulance-oversight/vehicles", canReview, orgOversight.vehiclesToCheck);
 router.post("/ambulance-oversight/vehicles/:vehicleId/verify", canReview, orgOversight.verifyVehicle);
 router.get("/ambulance-oversight/:orgId", canReview, orgOversight.ambulanceDetail);
+// Oversight of verified hospitals (services/organizations/hospitalOversight.js).
+router.get("/hospital-oversight", canReview, orgOversight.hospitalList);
+router.get("/hospital-oversight/requests", canReview, orgOversight.hospitalRequests);
+router.get("/hospital-oversight/:orgId", canReview, orgOversight.hospitalDetail);
 
 // Directory management (ongoing, all statuses — not just new submissions)
 router.get("/directories/:type", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listAll);

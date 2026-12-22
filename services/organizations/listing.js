@@ -8,7 +8,8 @@
 // untouched, but are never shown in Find Services, never counted publicly and never take
 // reservations. Their owners re-register through Other Services.
 //
-// Only blood banks are affected; hospitals and ambulances keep their own rules.
+// Only blood banks are affected; older hospital and ambulance listings stay public as
+// directory entries (call or visit), and only verified organizations take requests.
 const BloodBank = require("../../models/bankModel");
 const Organization = require("../../models/organizationModel");
 const Branch = require("../../models/organizationBranchModel");
@@ -18,16 +19,28 @@ const { invalidate } = require("../../utils/ttlCache");
 // Public directory caches (utils/directoryList.js, DirectoryCounts.js), cleared whenever
 // a listing's visibility changes so a suspension takes effect at once on this server.
 function clearDirectoryCaches() {
-  for (const key of ["directory:bloodbanks", "directory:bloodbanks:geo", "directory:ambulances", "directory:ambulances:geo", "directory:ambulances:bookable", "directory:ambulances:bookable:geo", "directory:counts"]) invalidate(key);
+  for (const key of ["directory:bloodbanks", "directory:bloodbanks:geo", "directory:ambulances", "directory:ambulances:geo", "directory:ambulances:bookable", "directory:ambulances:bookable:geo", "directory:hospitals", "directory:hospitals:geo", "directory:hospitals:bookable", "directory:hospitals:bookable:geo", "directory:counts"]) invalidate(key);
 }
 
-// Where each organization type's public listings live. Hospitals join in their phase.
+// Where each organization type's public listings live.
 const LISTING_MODELS = {
   bloodbank: () => BloodBank,
   ambulance: () => require("../../models/ambulanceModel"),
+  hospital: () => require("../../models/hospitalModel"),
 };
 /** The listing model of an organization type (blood banks when unknown, as before). */
 const listingModelFor = (type) => (LISTING_MODELS[type] || LISTING_MODELS.bloodbank)();
+
+/**
+ * Mongo filter for the listings a person created with the old forms. Blood bank and
+ * ambulance listings record the account; hospital listings were tied to its email.
+ */
+async function legacyOwnerFilter(type, userId) {
+  if (type !== "hospital") return { user: userId };
+  const User = require("../../models/userMode");
+  const u = await User.findById(userId).select("email").lean();
+  return u && u.email ? { email: String(u.email).toLowerCase() } : { _id: null };
+}
 
 /** Mongo filter every public blood bank query uses. */
 const PUBLIC_BLOOD_BANK_FILTER = Object.freeze({
@@ -99,8 +112,9 @@ async function syncListing(app, { now = Date.now() } = {}) {
   const Model = listingModelFor(org.type);
   if (LISTING_MODELS[org.type] && org.status === "verified" && app.legacyListingId && !(await Model.exists({ branchId: main._id }))) {
     await Model.findOneAndUpdate(
-      { _id: app.legacyListingId, user: app.applicantId, organizationId: null },
-      { $set: { organizationId: org._id, branchId: main._id } },
+      { _id: app.legacyListingId, ...(await legacyOwnerFilter(org.type, app.applicantId)), organizationId: null },
+      // A hospital listing's email was its owner key; the hospital's team runs it now.
+      { $set: { organizationId: org._id, branchId: main._id, ...(org.type === "hospital" ? { email: "" } : {}) } },
     );
   }
   const owner = await ownerUserId(org._id, app.applicantId);
@@ -136,6 +150,7 @@ const pktToday = (now) => new Date(now + 5 * 3600 * 1000).toISOString().slice(0,
 async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clearCaches = true } = {}) {
   const Model = listingModelFor(org.type);
   const ambulance = org.type === "ambulance";
+  const hospital = org.type === "hospital";
   const existing = await Model.findOne({ branchId: branch._id }).select("_id").lean();
   const reason = hiddenReason(org, branch, now);
   if (!existing && reason) return null;
@@ -146,10 +161,10 @@ async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clear
   const orgName = org.tradingName || org.legalName;
   const details = {
     name: branch.isMain ? orgName : `${orgName} (${branch.name})`,
-    orgType: legalForm ? legalForm.label : ambulance ? "Ambulance service" : "Blood bank",
+    orgType: legalForm ? legalForm.label : ambulance ? "Ambulance service" : hospital ? "Hospital" : "Blood bank",
     timing: timingOf(branch) || "See opening days",
     phone: branch.phone,
-    category: [ambulance ? "Ambulance" : "Blood bank"],
+    category: [ambulance ? "Ambulance" : hospital ? "Hospital" : "Blood bank"],
     operatingDays: branch.operatingDays || [],
     address: [branch.address.fullAddress, branch.address.city, branch.address.province].filter(Boolean).join(", "),
     addressDetails: { province: branch.address.province, city: branch.address.city, fullAddress: branch.address.fullAddress, source: "manual" },
@@ -160,6 +175,13 @@ async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clear
   };
   const owner = ownerId || (await ownerUserId(org._id));
   if (!existing && !owner) return null;
+  if (hospital) {
+    // Hospital listings show departments as categories and carry what the public search
+    // filters on; services/organizations/hospitalCare.js keeps them current.
+    const care = await require("./hospitalCare").listingFacts(branch._id);
+    Object.assign(details, care, { category: care.departmentLabels.length ? care.departmentLabels : ["Hospital"], orgType: hospitalSector(org) });
+    delete details.departmentLabels;
+  }
   if (ambulance) {
     // The ambulance listing keeps its older required clock fields; they follow the hours.
     const at = (m) => new Date(Date.UTC(2000, 0, 1, Math.floor(m / 60), m % 60));
@@ -170,12 +192,36 @@ async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clear
     { branchId: branch._id },
     {
       $set: { ...details, ...visibility, organizationId: org._id },
-      $setOnInsert: { user: owner, formType: ambulance ? "ambulance" : "bloodbank" },
+      $setOnInsert: { user: owner, formType: ambulance ? "ambulance" : hospital ? "Hospital" : "bloodbank" },
     },
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
   ).lean();
   if (clearCaches) clearDirectoryCaches();
   return saved;
+}
+
+// The hospital listing's sector, from the legal form (the older form asked for it).
+function hospitalSector(org) {
+  if (org.legalForm === "government") return "Government";
+  if (["trust", "society", "not_for_profit_company"].includes(org.legalForm)) return "Trust / Charitable";
+  return "Private";
+}
+
+/**
+ * A hospital listing as shown to the public. Listings of verified hospitals take patient
+ * requests in the app (`bookable`) and never show the owner account or contact email;
+ * older listings stay as call-or-visit entries.
+ */
+function publicHospital(doc) {
+  if (!doc) return doc;
+  const out = { ...doc };
+  for (const k of ["suspendReason", "isSuspended", "__v"]) delete out[k];
+  if (out.organizationId) {
+    delete out.user;
+    delete out.email;
+  }
+  out.bookable = !!doc.organizationId;
+  return out;
 }
 
 /** Syncs every branch of an organization (after a branch is added, changed or closed). */
@@ -239,7 +285,9 @@ async function closeLegacyReservations({ now = Date.now(), limit = 500 } = {}) {
 
 module.exports = {
   listingModelFor,
+  legacyOwnerFilter,
   publicAmbulance,
+  publicHospital,
   publicBloodBank,
   PRIVATE_LISTING_FIELDS,
   closeLegacyReservations,

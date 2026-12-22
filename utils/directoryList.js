@@ -16,6 +16,8 @@
 //    `minLevel=medium` asks for at least that level), `hasOPlus=1` (older form of
 //    bloodGroup=O+).
 //  - `toPublic` (optional) turns each stored listing into what the public may see.
+//  - `extraAnd` (optional) adds filter clauses a directory builds from its own query
+//    parameters (hospitals: service, department, free beds).
 const mongoose = require("mongoose");
 const { withDistance, haversineKm, validCoord } = require("./geo");
 const { cached } = require("./ttlCache");
@@ -52,7 +54,7 @@ function decodeNearCursor(raw) {
 const BLOOD_GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 const LEVELS_FROM = { low: ["low", "medium", "high"], medium: ["medium", "high"], high: ["high"] };
 
-async function listDirectory({ Model, key, baseFilter, req, res, supportsStock = false, toPublic = (x) => x }) {
+async function listDirectory({ Model, key, baseFilter, req, res, supportsStock = false, toPublic = (x) => x, extraAnd = [] }) {
   const q = req.query || {};
   const send = (status, body) => res.status(status).json(body.data ? { ...body, data: body.data.map(toPublic) } : body);
 
@@ -77,6 +79,7 @@ async function listDirectory({ Model, key, baseFilter, req, res, supportsStock =
     const levels = LEVELS_FROM[q.minLevel] || LEVELS_FROM.low;
     and.push({ stock: { $elemMatch: { bloodGroup: group, level: { $in: levels } } } });
   }
+  and.push(...extraAnd);
   const queryFilter = and.length ? { ...baseFilter, $and: and } : { ...baseFilter };
 
   const lat = parseFloat(q.lat);

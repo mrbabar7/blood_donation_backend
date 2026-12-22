@@ -120,7 +120,7 @@ async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}
   const l = org.type === "bloodbank" ? await BloodBank.findOne({ branchId: branch._id }).select("_id name").lean() : null;
   let closed = 0;
   // Ambulance stations: open requests and trips there end, and the requester is told.
-  if (org.type === "ambulance") closed = await require("./trips").closeForBranch(branch._id, "branch_closed", { now });
+  if (org.type !== "bloodbank") closed = await require("./typeHooks").closeForBranch(org, branch._id, "branch_closed", { now });
   if (l) {
     // Waiting and held reservations both end: nobody will be there to hand the blood over.
     const pending = await Reservation.find({ bankId: l._id, status: { $in: ["pending", "confirmed"] } }).lean();

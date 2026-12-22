@@ -97,6 +97,31 @@ router.post("/ambulance-trips", protect, perUser("amb:request", 10, 60 * 60 * 10
 router.get("/ambulance-trips", protect, w.myAmbulanceTrips);
 router.get("/ambulance-trips/:id", protect, w.myAmbulanceTrip);
 router.post("/ambulance-trips/:id/cancel", protect, w.cancelMyAmbulanceTrip);
+
+// Hospitals: departments, services, availability, beds and patient requests.
+const hc = perUser("org:care", 300, 10 * 60 * 1000);
+router.get("/workspace/:orgId/care", protect, w.care);
+router.post("/workspace/:orgId/care/departments", protect, hc, w.addDepartment);
+router.put("/workspace/:orgId/care/departments/:deptId", protect, hc, w.updateDepartment);
+router.post("/workspace/:orgId/care/departments/:deptId/remove", protect, hc, w.removeDepartment);
+router.post("/workspace/:orgId/care/departments/:deptId/services", protect, hc, w.addService);
+router.put("/workspace/:orgId/care/departments/:deptId/services/:serviceId", protect, hc, w.updateService);
+router.post("/workspace/:orgId/care/departments/:deptId/services/:serviceId/remove", protect, hc, w.removeService);
+router.post("/workspace/:orgId/care/departments/:deptId/services/:serviceId/availability", protect, hc, w.setServiceAvailability);
+router.put("/workspace/:orgId/care/beds/:branchId", protect, hc, w.setBeds);
+router.get("/workspace/:orgId/care-requests", protect, w.careRequests);
+router.get("/workspace/:orgId/care-requests/:id", protect, w.careRequest);
+router.post("/workspace/:orgId/care-requests/:id/accept", protect, hc, w.acceptCareRequest);
+router.post("/workspace/:orgId/care-requests/:id/decline", protect, hc, w.declineCareRequest);
+router.post("/workspace/:orgId/care-requests/:id/complete", protect, hc, w.completeCareRequest);
+router.post("/workspace/:orgId/care-requests/:id/no-show", protect, hc, w.noShowCareRequest);
+router.post("/workspace/:orgId/care-requests/:id/cancel", protect, hc, w.cancelCareRequest);
+router.post("/hospital-requests", protect, perUser("care:request", 20, 60 * 60 * 1000), w.requestCare);
+router.get("/hospital-requests", protect, w.myCareRequests);
+router.get("/hospital-requests/:id", protect, w.myCareRequest);
+router.post("/hospital-requests/:id/cancel", protect, w.cancelMyCareRequest);
+router.get("/hospitals/catalogue", w.hospitalCatalogue);
+router.get("/hospitals/:listingId/care", w.hospitalCarePublic);
 router.get("/workspace/:orgId/team", protect, w.team);
 router.post("/workspace/:orgId/team/invitations", protect, perUser("org:invite", 30, 60 * 60 * 1000), w.invite);
 router.post("/workspace/:orgId/team/invitations/:invitationId/cancel", protect, w.cancelInvitation);

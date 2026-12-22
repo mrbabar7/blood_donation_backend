@@ -12,7 +12,9 @@ const HospitalSchema = new mongoose.Schema({
   },
   email: {
     type: String,
-    required: true,
+    // The older form always sets it from the account (controllers/emergency/hospital.js)
+    // and uses it as the owner key. Listings of verified hospitals have none.
+    default: "",
     lowercase: true,
     trim: true,
   },
@@ -84,7 +86,20 @@ const HospitalSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
+  // Set when the listing belongs to a verified hospital (Other Services); older listings
+  // have none and stay as call-or-visit entries.
+  organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", default: null },
+  branchId: { type: mongoose.Schema.Types.ObjectId, default: null },
+  // What the public search filters on, kept current by services/organizations/hospitalCare.js.
+  departmentKeys: { type: [String], default: [] },
+  serviceKeys: { type: [String], default: [] },
+  // Services currently taking requests in the app.
+  requestableServiceKeys: { type: [String], default: [] },
+  bedsFree: { type: mongoose.Schema.Types.Mixed, default: {} },
+  availabilityUpdatedAt: { type: Date, default: null },
 });
+
+HospitalSchema.index({ branchId: 1 }, { unique: true, partialFilterExpression: { branchId: { $type: "objectId" } } });
 
 // Matches HospitalDiscovery.js's find({ isVerified: true }).sort({ createdAt: -1 }).
 HospitalSchema.index({ isVerified: 1, createdAt: -1 });

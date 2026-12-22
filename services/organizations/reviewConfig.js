@@ -42,9 +42,12 @@ const CHECKS = Object.freeze({
 const METHODS_BY_AUTHORITY = Object.freeze({
   PBTA: Object.freeze(["pbta_website", "pbta_phone", "pbta_letter", "pbta_office_visit"]),
   PES: Object.freeze(["pes_phone", "pes_letter", "pes_office_visit"]),
+  // Punjab Healthcare Commission: its HCE portal (os.phc.org.pk/verify.aspx) shows regular
+  // licences by number; conditional licences are confirmed by phone or letter.
+  PHC: Object.freeze(["phc_portal", "phc_phone", "phc_letter", "phc_office_visit"]),
 });
 const PBTA_METHODS = Object.freeze(Object.values(METHODS_BY_AUTHORITY).flat());
-const AUTHORITY_OF_TYPE = Object.freeze({ bloodbank: "PBTA", ambulance: "PES" });
+const AUTHORITY_OF_TYPE = Object.freeze({ bloodbank: "PBTA", ambulance: "PES", hospital: "PHC" });
 /** Methods that fit the licensing authority of an organization type. */
 function methodsFor(type) {
   return METHODS_BY_AUTHORITY[AUTHORITY_OF_TYPE[type]] || [];
@@ -109,6 +112,10 @@ const LABELS = Object.freeze({
   pes_phone: "Phone call to Rescue 1122",
   pes_letter: "Letter from Rescue 1122",
   pes_office_visit: "Rescue 1122 office visit",
+  phc_portal: "PHC licence check on its HCE portal",
+  phc_phone: "Phone call to the Punjab Healthcare Commission",
+  phc_letter: "Letter from the Punjab Healthcare Commission",
+  phc_office_visit: "Punjab Healthcare Commission office visit",
   google_meet: "Google Meet",
   whatsapp_video: "WhatsApp video call",
   zoom: "Zoom",

@@ -133,3 +133,33 @@ exports.requestAmbulance = handle(async (req) => ({ trip: await trips.create(req
 exports.myAmbulanceTrips = handle(async (req) => ({ trips: await trips.mine(req.user) }));
 exports.myAmbulanceTrip = handle(async (req) => ({ trip: await trips.getForRequester(req.user, req.params.id) }));
 exports.cancelMyAmbulanceTrip = handle(async (req) => ({ trip: await trips.cancelByRequester(req.user, req.params.id, body(req)) }));
+
+// Hospitals: departments, services, availability and beds.
+const hospitalCare = require("../services/organizations/hospitalCare");
+exports.care = handle(async (req) => hospitalCare.overview(req.user, req.params.orgId, { branchId: q(req).branchId || null }));
+exports.addDepartment = handle(async (req) => ({ department: await hospitalCare.addDepartment(req.user, req.params.orgId, body(req)) }), 201);
+exports.updateDepartment = handle(async (req) => ({ department: await hospitalCare.updateDepartment(req.user, req.params.orgId, req.params.deptId, body(req)) }));
+exports.removeDepartment = handle(async (req) => hospitalCare.removeDepartment(req.user, req.params.orgId, req.params.deptId, body(req)));
+exports.addService = handle(async (req) => ({ department: await hospitalCare.addService(req.user, req.params.orgId, req.params.deptId, body(req)) }), 201);
+exports.updateService = handle(async (req) => ({ department: await hospitalCare.updateService(req.user, req.params.orgId, req.params.deptId, req.params.serviceId, body(req)) }));
+exports.removeService = handle(async (req) => ({ department: await hospitalCare.removeService(req.user, req.params.orgId, req.params.deptId, req.params.serviceId, body(req)) }));
+exports.setServiceAvailability = handle(async (req) => ({ department: await hospitalCare.setServiceAvailability(req.user, req.params.orgId, req.params.deptId, req.params.serviceId, body(req)) }));
+exports.setBeds = handle(async (req) => ({ beds: await hospitalCare.setBeds(req.user, req.params.orgId, req.params.branchId, body(req)) }));
+
+// Hospitals: patient requests.
+const careRequests = require("../services/organizations/careRequests");
+exports.careRequests = handle(async (req) => careRequests.list(req.user, req.params.orgId, { branchId: q(req).branchId || null, status: q(req).status || "open", before: q(req).before, limit: q(req).limit }));
+exports.careRequest = handle(async (req) => ({ request: await careRequests.get(req.user, req.params.orgId, req.params.id) }));
+exports.acceptCareRequest = handle(async (req) => ({ request: await careRequests.accept(req.user, req.params.orgId, req.params.id, body(req)) }));
+exports.declineCareRequest = handle(async (req) => ({ request: await careRequests.decline(req.user, req.params.orgId, req.params.id, body(req)) }));
+exports.completeCareRequest = handle(async (req) => ({ request: await careRequests.complete(req.user, req.params.orgId, req.params.id, body(req)) }));
+exports.noShowCareRequest = handle(async (req) => ({ request: await careRequests.noShow(req.user, req.params.orgId, req.params.id, body(req)) }));
+exports.cancelCareRequest = handle(async (req) => ({ request: await careRequests.cancelByStaff(req.user, req.params.orgId, req.params.id, body(req)) }));
+// Asking a verified hospital (any signed-in donor or seeker).
+exports.requestCare = handle(async (req) => ({ request: await careRequests.create(req.user, body(req)) }), 201);
+exports.myCareRequests = handle(async (req) => ({ requests: await careRequests.mine(req.user) }));
+exports.myCareRequest = handle(async (req) => ({ request: await careRequests.getForRequester(req.user, req.params.id) }));
+exports.cancelMyCareRequest = handle(async (req) => ({ request: await careRequests.cancelByRequester(req.user, req.params.id, body(req)) }));
+// Public: what a hospital offers now, and the catalogue.
+exports.hospitalCarePublic = handle(async (req) => hospitalCare.publicCare(req.params.listingId));
+exports.hospitalCatalogue = handle(async () => ({ catalogue: require("../services/organizations/hospitalCatalogue").publicCatalogue() }));

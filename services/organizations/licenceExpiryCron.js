@@ -55,10 +55,27 @@ async function runTrips() {
   }
 }
 
+// Every 5 minutes: hospital requests nobody answered, bed holds that ran out and
+// appointments left open long after their time (reads also do this).
+let careRunning = false;
+async function runCareRequests() {
+  if (careRunning) return;
+  careRunning = true;
+  try {
+    const n = await require("./careRequests").expireDue();
+    if (n) console.log(`[hospital] closed ${n} request(s)`);
+  } catch (err) {
+    console.error("[hospital] error:", err.message);
+  } finally {
+    careRunning = false;
+  }
+}
+
 const initLicenceExpiryCron = () => {
   cron.schedule("10 21 * * *", run, { timezone: "UTC" });
   cron.schedule("*/15 * * * *", runReservations);
   cron.schedule("* * * * *", runTrips);
+  cron.schedule("*/5 * * * *", runCareRequests);
   setTimeout(run, 30000).unref?.();
 };
 
@@ -66,3 +83,4 @@ module.exports = initLicenceExpiryCron;
 module.exports.run = run;
 module.exports.runReservations = runReservations;
 module.exports.runTrips = runTrips;
+module.exports.runCareRequests = runCareRequests;

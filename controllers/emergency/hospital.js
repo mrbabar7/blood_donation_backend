@@ -101,6 +101,10 @@ exports.updateHospital = async (req, res) => {
         message: "Hospital record not found or unauthorized.",
       });
     }
+    // A verified hospital's listing follows its branches in Other Services.
+    if (existing.organizationId) {
+      return res.status(409).json({ success: false, code: "MANAGED_BY_ORGANIZATION", message: "Edit this hospital's branches in Other Services." });
+    }
 
     // Same validation as create, but only for the field groups actually sent.
     const check = validateDirectoryInput(req.body, { isUpdate: true });
@@ -142,9 +146,14 @@ exports.deleteHospital = async (req, res) => {
   try {
     const { id } = req.params;
 
+    const managed = await Hospital.findOne({ _id: id, email: req.user.email }).select("organizationId").lean();
+    if (managed && managed.organizationId) {
+      return res.status(409).json({ success: false, code: "MANAGED_BY_ORGANIZATION", message: "A verified hospital can't be deleted here. Contact our team." });
+    }
     const deletedHospital = await Hospital.findOneAndDelete({
       _id: id,
       email: req.user.email,
+      organizationId: null,
     });
 
     if (!deletedHospital) {

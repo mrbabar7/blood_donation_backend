@@ -76,6 +76,10 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
       Ambulance: require("../../models/ambulanceModel"),
       Vehicle: require("../../models/ambulanceVehicleModel"),
       Trip: require("../../models/ambulanceTripModel"),
+      Hospital: require("../../models/hospitalModel"),
+      Department: require("../../models/hospitalDepartmentModel"),
+      Availability: require("../../models/hospitalAvailabilityModel"),
+      CareRequest: require("../../models/hospitalCareRequestModel"),
     };
     for (const m of Object.values(h.M)) await m.syncIndexes();
     process.env.ORG_TWO_PERSON_APPROVAL = twoPerson ? "on" : "off";
@@ -87,6 +91,8 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     require("../../services/organizations/branches").setNotifier(capture);
     require("../../services/organizations/reservations").setNotifier(capture);
     require("../../services/organizations/trips").setNotifier(capture);
+    require("../../services/organizations/careRequests").setNotifier(capture);
+    require("../../services/organizations/hospitalOversight").setAuditWriter(auditCapture);
     require("../../services/organizations/oversight").setAuditWriter(auditCapture);
     require("../../services/organizations/ambulanceOversight").setAuditWriter(auditCapture);
     for (const svc of ["review", "requests"]) {
@@ -214,7 +220,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
       assert.equal(r.status, 200, `${key}: ${JSON.stringify(r.body)}`);
     }
     const stored = await h.M.Application.findById(id).select("type").lean();
-    const method = stored && stored.type === "ambulance" ? "pes_phone" : "pbta_website";
+    const method = stored && stored.type === "ambulance" ? "pes_phone" : stored && stored.type === "hospital" ? "phc_portal" : "pbta_website";
     const r = await h.call(admin, "PUT", A(id, "/checks/licence_pbta"), { result: "passed", method, reference: "Authority register" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
   };
@@ -245,7 +251,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     const stored = await h.M.Application.findById(app.id).lean();
     const org = await h.M.Organization.findById(stored.organizationId).lean();
     const branch = await h.M.Branch.findById(stored.branchId).lean();
-    const listing = await (org.type === "ambulance" ? h.M.Ambulance : h.M.BloodBank).findOne({ branchId: stored.branchId }).lean();
+    const listing = await (org.type === "ambulance" ? h.M.Ambulance : org.type === "hospital" ? h.M.Hospital : h.M.BloodBank).findOne({ branchId: stored.branchId }).lean();
     return { app, user: u, org, branch, listing, orgId: String(org._id) };
   };
 

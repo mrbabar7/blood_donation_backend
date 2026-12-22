@@ -68,11 +68,11 @@ async function record(app, admin, type, data = {}, actorType = "admin") {
 const ORG_FEED = new Set(["approved", "suspended", "reinstated", "licence_expiry_warning"]);
 
 function displayName(app) {
-  return (app.organization && (app.organization.tradingName || app.organization.legalName)) || (app.type === "ambulance" ? "your ambulance service" : "your blood bank");
+  return (app.organization && (app.organization.tradingName || app.organization.legalName)) || (app.type === "ambulance" ? "your ambulance service" : app.type === "hospital" ? "your hospital" : "your blood bank");
 }
 /** "blood bank" or "ambulance service", for messages. */
 function kindOf(app) {
-  return app && app.type === "ambulance" ? "ambulance service" : "blood bank";
+  return app && app.type === "ambulance" ? "ambulance service" : app && app.type === "hospital" ? "hospital" : "blood bank";
 }
 
 async function tellApplicant(app, title, message) {
@@ -549,7 +549,7 @@ async function approve(admin, id, body = {}, { now = Date.now() } = {}) {
   await auditLog(admin, `Proposed approval of the ${kindOf(app)} ${displayName(app)}; waiting for a second admin`);
   try {
     await require("../adminNotificationService").notifyAdmins({
-      title: app.type === "ambulance" ? "Ambulance service approval needs a second admin" : "Blood bank approval needs a second admin",
+      title: `${kindOf(app).replace(/^./, (c) => c.toUpperCase())} approval needs a second admin`,
       message: `${nameOf(admin)} proposed approving ${displayName(app)}. Another admin must confirm it.`,
       link: `/organization-applications/${app._id}`,
       category: "verification",
@@ -663,7 +663,7 @@ async function suspend(admin, id, body = {}, { now = Date.now() } = {}) {
   if (!done) throw new ApplicationError(409, "NOT_VERIFIED", "Only a verified organization can be suspended.");
   await syncListing(app, now);
   // Requests nobody answered yet go back to the requester; trips under way are finished.
-  if (org.type === "ambulance") await require("./trips").closeWaiting(org._id, "service_suspended", { now });
+  await require("./typeHooks").closeWaiting(org, "service_suspended", { now });
   await record(app, admin, "suspended", { reason });
   await auditLog(admin, `Suspended the ${kindOf(app)} ${displayName(app)}: ${reason}`);
   await tellApplicant(app, `Your ${kindOf(app)} is suspended`, `${displayName(app)} has been suspended and is hidden from the platform. Open the app to see why.`);
@@ -727,7 +727,7 @@ async function runLicenceExpiry({ now = Date.now() } = {}) {
       if (done) {
         suspended += 1;
         await syncListing(app, now);
-        if (org.type === "ambulance") await require("./trips").closeWaiting(org._id, "service_suspended", { now });
+        await require("./typeHooks").closeWaiting(org, "service_suspended", { now });
         await record(app, null, "suspended", { reason: "licence_expired" }, "system");
         await tellApplicant(app, `Your ${kindOf(app)} is suspended`, `The licence for ${displayName(app)} has expired, so it is hidden from the platform until it is renewed.`);
       }
