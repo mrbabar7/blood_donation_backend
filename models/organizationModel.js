@@ -32,8 +32,10 @@ const organizationSchema = new mongoose.Schema(
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
     suspension: {
       reason: { type: String, default: "" },
-      code: { type: String, default: "" }, // "admin" | "licence_expired"
+      code: { type: String, default: "" }, // "admin" | "licence_expired" | "owner_left"
       at: { type: Date, default: null },
+      // The admin who suspended it; a different admin reinstates (separation of duties).
+      by: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
     },
   },
   { timestamps: true },

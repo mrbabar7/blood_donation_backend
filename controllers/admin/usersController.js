@@ -180,6 +180,8 @@ exports.banUser = async (req, res) => {
     await revokeAllForUser(id, "admin_ban");
     await Donor.updateOne({ userId: id }, { $set: { isSuspended: true, appearsInPublicSearch: false } });
     emitToUser(id, "account_suspended", { reason });
+    // A banned person stops acting for any organization; one they owned is suspended.
+    await require("../../services/organizations/members").handleMemberLost(id, "banned").catch((e) => console.error("org member removal failed:", e.message));
 
     await writeAuditLog({ actorId: req.admin._id, actorName: req.admin.name, action: `Banned user ${user.name}: ${reason}`, category: "users" });
     res.status(200).json({ success: true });

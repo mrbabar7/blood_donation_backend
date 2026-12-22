@@ -21,7 +21,9 @@ exports.list = handle(async (req) => ({
   counts: await review.queueCounts(),
 }));
 exports.get = handle(async (req) => ({ application: await review.getForAdmin(req.params.id) }));
-exports.documentLink = handle(async (req) => ({ link: await review.documentLinkForAdmin(req.admin, req.params.id, req.params.documentId) }));
+exports.documentLink = handle(async (req) => ({
+  link: require("../../services/organizations/documentAccess").withUrl(await review.documentLinkForAdmin(req.admin, req.params.id, req.params.documentId), req),
+}));
 exports.claim = handle(async (req) => ({ application: await review.claim(req.admin, req.params.id, body(req)) }));
 exports.release = handle(async (req) => ({ application: await review.release(req.admin, req.params.id, body(req)) }));
 exports.setCheck = handle(async (req) => ({ application: await review.setCheck(req.admin, req.params.id, req.params.check, body(req)) }));
@@ -29,6 +31,8 @@ exports.scheduleVideo = handle(async (req) => ({ application: await review.sched
 exports.recordVideo = handle(async (req) => ({ application: await review.recordVideo(req.admin, req.params.id, body(req)) }));
 exports.requestCorrections = handle(async (req) => ({ application: await review.requestCorrections(req.admin, req.params.id, body(req)) }));
 exports.approve = handle(async (req) => ({ application: await review.approve(req.admin, req.params.id, body(req)) }));
+exports.confirmApproval = handle(async (req) => ({ application: await review.confirmApproval(req.admin, req.params.id, body(req)) }));
+exports.cancelApproval = handle(async (req) => ({ application: await review.cancelApproval(req.admin, req.params.id, body(req)) }));
 exports.reject = handle(async (req) => ({ application: await review.reject(req.admin, req.params.id, body(req)) }));
 exports.suspend = handle(async (req) => ({ application: await review.suspend(req.admin, req.params.id, body(req)) }));
 exports.reinstate = handle(async (req) => ({ application: await review.reinstate(req.admin, req.params.id, body(req)) }));

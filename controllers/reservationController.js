@@ -107,9 +107,13 @@ exports.respondToReservation = async (req, res) => {
     if (!["confirm", "decline"].includes(action)) return res.status(400).json({ success: false, message: "Invalid action." });
     const r = await BankReservation.findById(req.params.id);
     if (!r) return res.status(404).json({ success: false, message: "Reservation not found." });
-    const bank = await BloodBank.findOne({ _id: r.bankId, user: userId }).select("_id name");
+    const bank = await BloodBank.findOne({ _id: r.bankId, user: userId }).select("_id name organizationId isVerified isSuspended");
     if (!bank) return res.status(403).json({ success: false, message: "You don't manage this blood bank." });
     if (r.status !== "pending") return res.status(400).json({ success: false, message: "This reservation was already answered." });
+    // Only a verified, active blood bank confirms reservations (F2). It can still decline.
+    if (action === "confirm" && !isPublicBloodBank(bank)) {
+      return res.status(403).json({ success: false, code: "BANK_NOT_VERIFIED", message: "Only a verified, active blood bank can confirm reservations." });
+    }
 
     r.status = action === "confirm" ? "confirmed" : "declined";
     r.respondedAt = new Date();

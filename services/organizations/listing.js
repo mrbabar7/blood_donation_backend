@@ -59,10 +59,21 @@ async function syncListing(app, { now = Date.now() } = {}) {
     : await Branch.findOne({ organizationId: org._id, isMain: true }).lean();
   if (!branch) return null;
 
-  const existing = await BloodBank.findOne({ branchId: branch._id }).select("_id").lean();
+  let existing = await BloodBank.findOne({ branchId: branch._id }).select("_id").lean();
   const verified = org.status === "verified";
   const suspended = org.status === "suspended";
   if (!existing && !verified) return null;
+
+  // First publication: if the applicant chose their old listing, that record becomes the
+  // verified listing, so its history, reviews and stock carry over.
+  if (!existing && app.legacyListingId) {
+    const claimed = await BloodBank.findOneAndUpdate(
+      { _id: app.legacyListingId, user: app.applicantId, organizationId: null },
+      { $set: { organizationId: org._id, branchId: branch._id } },
+      { new: true },
+    ).lean();
+    if (claimed) existing = { _id: claimed._id };
+  }
 
   const visibility = verified
     ? { isVerified: true, isSuspended: false, suspendReason: "", suspendedAt: null }
@@ -104,7 +115,57 @@ async function syncListing(app, { now = Date.now() } = {}) {
   return saved;
 }
 
+/**
+ * Closes pending reservations at legacy listings: they can't be confirmed by an
+ * unverified blood bank, so requesters are told to choose a verified one instead.
+ * Safe to run repeatedly; runs with the daily licence job.
+ */
+async function closeLegacyReservations({ now = Date.now(), limit = 500 } = {}) {
+  const Reservation = require("../../models/reservationModel");
+  const notify = require("../../controllers/notificationController").createNotification;
+  const pending = await Reservation.find({ status: "pending" }).select("bankId").limit(5000).lean();
+  if (!pending.length) return { closed: 0 };
+  const bankIds = [...new Set(pending.map((r) => String(r.bankId)))];
+  const legacy = await BloodBank.find({ _id: { $in: bankIds }, organizationId: null }).select("_id user name").lean();
+  if (!legacy.length) return { closed: 0 };
+  const list = await Reservation.find({ status: "pending", bankId: { $in: legacy.map((b) => b._id) } }).limit(limit).lean();
+  let closed = 0;
+  const owners = new Map();
+  for (const r of list) {
+    const done = await Reservation.findOneAndUpdate(
+      { _id: r._id, status: "pending" },
+      { $set: { status: "cancelled", closedReason: "bank_reverification", respondedAt: new Date(now) } },
+    );
+    if (!done) continue;
+    closed += 1;
+    try {
+      await notify({
+        userId: r.userId,
+        title: "Reservation closed",
+        message: `${r.bankName} is being re-verified and can't confirm reservations right now. Please choose a verified blood bank in Find Services.`,
+        link: "/directories",
+        category: "status",
+      });
+    } catch (_) { /* best effort */ }
+    const bank = legacy.find((b) => String(b._id) === String(r.bankId));
+    if (bank) owners.set(String(bank.user), bank.name);
+  }
+  for (const [userId, name] of owners) {
+    try {
+      await notify({
+        userId,
+        title: "Pending reservations closed",
+        message: `Pending reservations at ${name} were closed because the listing must be registered again under Other Services.`,
+        link: "/organization",
+        critical: true,
+      });
+    } catch (_) { /* best effort */ }
+  }
+  return { closed };
+}
+
 module.exports = {
+  closeLegacyReservations,
   PUBLIC_BLOOD_BANK_FILTER,
   LEGACY_MESSAGE,
   isLegacyBloodBank,

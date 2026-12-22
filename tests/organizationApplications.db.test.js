@@ -283,8 +283,21 @@ test("documents: content-checked types, 10 MB limit, private storage, one curren
 
   const link = await call(u, "GET", `${url}/${docs[0].id}/link`);
   assert.equal(link.status, 200);
-  assert.match(link.body.link.url, /^memory:\/\//);
-  assert.equal(link.body.link.expiresInSeconds, 300);
+  assert.match(link.body.link.url, /\/organizations\/document-view\/[A-Za-z0-9_-]{40,}$/);
+  assert.equal(link.body.link.expiresInSeconds, 120);
+  assert.ok(!/memory:|cloudinary/.test(link.body.link.url), "the storage address never leaves the server");
+  // The viewer streams the file, uncached, to the first device that opens it.
+  const viewUrl = base + link.body.link.path;
+  let v = await fetch(viewUrl, { headers: { "user-agent": "phone-A" } });
+  assert.equal(v.status, 200);
+  assert.equal(v.headers.get("content-type"), "application/pdf");
+  assert.match(v.headers.get("cache-control"), /no-store/);
+  assert.ok(Buffer.from(await v.arrayBuffer()).equals(PDF));
+  v = await fetch(viewUrl, { headers: { "user-agent": "phone-A" } });
+  assert.equal(v.status, 200, "the same device may reopen it briefly");
+  v = await fetch(viewUrl, { headers: { "user-agent": "someone-else" } });
+  assert.equal(v.status, 410, "a forwarded link doesn't open elsewhere");
+  assert.equal((await fetch(base + "/organizations/document-view/not-a-token")).status, 404);
   assert.ok(await M.Event.exists({ applicationId: app.id, type: "document_viewed" }), "opening a document is logged");
 
   const removed = await call(u, "DELETE", `${url}/${docs[0].id}`);

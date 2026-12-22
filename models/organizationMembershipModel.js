@@ -4,7 +4,9 @@ const mongoose = require("mongoose");
 // person can act for an organization. The applicant gets an Owner membership in
 // "pending" status at submission; it becomes active only when Admin verifies the
 // organization (F2). Staff invitations, more roles and revocation come in F4.
-const MEMBERSHIP_ROLES = ["owner"];
+// owner: one per organization, full control. manager: runs the organization day to day.
+// inventory_officer: blood stock. front_desk: reservations and requests. (F4)
+const MEMBERSHIP_ROLES = ["owner", "manager", "inventory_officer", "front_desk"];
 const MEMBERSHIP_STATUSES = ["pending", "active", "revoked"];
 
 const membershipSchema = new mongoose.Schema(

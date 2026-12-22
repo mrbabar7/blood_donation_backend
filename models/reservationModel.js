@@ -14,6 +14,8 @@ const reservationSchema = new mongoose.Schema(
     requesterPhone: { type: String, default: "" },
     status: { type: String, enum: ["pending", "confirmed", "declined", "cancelled"], default: "pending" },
     respondedAt: { type: Date, default: null },
+    // Why the platform closed it, e.g. "bank_reverification" for legacy listings (F2).
+    closedReason: { type: String, default: "" },
   },
   { timestamps: true }
 );

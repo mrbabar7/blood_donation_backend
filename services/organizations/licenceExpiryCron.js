@@ -11,6 +11,9 @@ async function run() {
   try {
     const r = await runLicenceExpiry();
     if (r.suspended || r.warned) console.log(`[licence-expiry] suspended ${r.suspended}, warned ${r.warned}`);
+    // Pending reservations at old (unverified) blood bank listings are closed with a notice.
+    const l = await require("./listing").closeLegacyReservations();
+    if (l.closed) console.log(`[legacy-listings] closed ${l.closed} pending reservation(s)`);
   } catch (err) {
     console.error("[licence-expiry] error:", err.message);
   } finally {

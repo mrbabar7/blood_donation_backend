@@ -76,6 +76,18 @@ function createCloudinaryDocumentStorage() {
         expires_at: Math.floor(Date.now() / 1000) + ttlSeconds,
       });
     },
+    /** The file's bytes, fetched server-side through a 60-second signed link. */
+    async read(storage) {
+      const c = configure();
+      const url = c.utils.private_download_url(storage.publicId, storage.format, {
+        type: "authenticated",
+        resource_type: "image",
+        expires_at: Math.floor(Date.now() / 1000) + 60,
+      });
+      const res = await fetch(url);
+      if (!res.ok) throw new DocumentError("The document couldn't be loaded.", 502, "STORAGE_READ_FAILED");
+      return Buffer.from(await res.arrayBuffer());
+    },
     async remove(storage) {
       const c = configure();
       await c.uploader.destroy(storage.publicId, { type: "authenticated", resource_type: "image", invalidate: true });
@@ -97,6 +109,11 @@ function createMemoryDocumentStorage() {
     async signedUrl(storage, ttlSeconds = LINK_TTL_SECONDS) {
       if (!files.has(storage.publicId)) throw new DocumentError("File not found.", 404, "NOT_FOUND");
       return `memory://${storage.publicId}.${storage.format}?expires=${ttlSeconds}`;
+    },
+    async read(storage) {
+      const b = files.get(storage.publicId);
+      if (!b) throw new DocumentError("File not found.", 404, "NOT_FOUND");
+      return Buffer.from(b);
     },
     async remove(storage) {
       files.delete(storage.publicId);

@@ -151,6 +151,7 @@ function toView(app, documents, { now = Date.now(), organization = null } = {}) 
     submittedAt: app.submittedAt,
     resubmittedAt: app.resubmittedAt || null,
     withdrawnAt: app.withdrawnAt,
+    legacyListingId: app.legacyListingId ? String(app.legacyListingId) : null,
   };
 }
 
@@ -210,6 +211,41 @@ async function createApplication(user, { type } = {}, { now = Date.now() } = {})
   const app = await Application.create({ applicantId: user._id, type });
   await logEvent(app, user._id, "created", { type });
   return toView(app.toObject(), [], { now });
+}
+
+// ---- the applicant's old listing ------------------------------------------------------
+
+/** The applicant's own listings from the old blood bank form that an application may replace. */
+async function legacyListingsFor(userId, id) {
+  const app = await loadOwn(userId, id);
+  const BloodBank = require("../../models/bankModel");
+  const taken = await Application.find({
+    applicantId: userId,
+    _id: { $ne: app._id },
+    legacyListingId: { $ne: null },
+    status: { $nin: ["withdrawn", "rejected"] },
+  }).distinct("legacyListingId");
+  const list = await BloodBank.find({ user: userId, organizationId: null, _id: { $nin: taken } })
+    .select("name address phone createdAt isVerified")
+    .sort({ createdAt: -1 })
+    .lean();
+  return list.map((b) => ({ id: String(b._id), name: b.name, address: b.address, phone: b.phone, createdAt: b.createdAt, chosen: String(app.legacyListingId) === String(b._id) }));
+}
+
+/** Links (or unlinks, with null) one of the applicant's old listings, while it's a draft. */
+async function setLegacyListing(userId, id, listingId, { now = Date.now() } = {}) {
+  const app = await loadOwn(userId, id);
+  if (app.status !== "draft") throw new ApplicationError(409, "NOT_EDITABLE", "This can only be changed before you submit.");
+  let value = null;
+  if (listingId) {
+    const options = await legacyListingsFor(userId, id);
+    const found = options.find((o) => o.id === String(listingId));
+    if (!found) throw new ApplicationError(400, "INVALID", "Choose one of your own listings from the old form.", { legacyListingId: "Not one of your old listings." });
+    value = found.id;
+  }
+  await Application.updateOne({ _id: app._id, status: "draft" }, { $set: { legacyListingId: value }, $inc: { revision: 1 } });
+  await logEvent(app, userId, value ? "legacy_listing_linked" : "legacy_listing_unlinked", value ? { listingId: value } : {});
+  return getMine(userId, id, { now });
 }
 
 async function listMine(userId, { now = Date.now() } = {}) {
@@ -343,9 +379,14 @@ async function documentLink(userId, id, documentId) {
   if (!isId(documentId)) throw new ApplicationError(404, "NOT_FOUND", "Document not found.");
   const doc = await OrgDocument.findOne({ _id: documentId, applicationId: app._id, status: "current" }).lean();
   if (!doc) throw new ApplicationError(404, "NOT_FOUND", "Document not found.");
-  const url = await storage.getDocumentStorage().signedUrl(doc.storage, storage.LINK_TTL_SECONDS);
+  const link = await require("./documentAccess").issue(doc, { type: "user", id: userId }, {
+    organizationId: app.organizationId,
+    applicationId: app._id,
+    documentId: doc._id,
+    label: doc.kind,
+  });
   await logEvent(app, userId, "document_viewed", { kind: doc.kind, documentId: doc._id });
-  return { url, expiresInSeconds: storage.LINK_TTL_SECONDS, mimeType: doc.mimeType };
+  return link;
 }
 
 /** Re-checks every section as a whole, as if all fields were sent again. */
@@ -358,8 +399,47 @@ function revalidateAll(app, now) {
   return errors;
 }
 
-async function reviewFlagsFor(branchData, addrKey) {
-  const flags = [];
+const digitsOf = (x) => String(x || "").replace(/\D/g, "").slice(-10);
+
+/**
+ * Listings from the old blood bank form near this branch or with its phone number, so
+ * the reviewer can spot an existing blood bank (F2). The applicant's own listings are
+ * marked; one of them may be linked to this application.
+ */
+async function legacyFlagsFor(branchData, applicantId) {
+  if (branchData.type && branchData.type !== "bloodbank") return [];
+  const BloodBank = require("../../models/bankModel");
+  const or = [];
+  const phone = digitsOf(branchData.phone);
+  if (phone.length >= 7) or.push({ phone: { $regex: `${phone.slice(-7)}$` } });
+  const loc = branchData.location;
+  if (loc) {
+    const d = 0.001; // ~110 m box
+    or.push({
+      "location.latitude": { $gte: loc.latitude - d, $lte: loc.latitude + d },
+      "location.longitude": { $gte: loc.longitude - d, $lte: loc.longitude + d },
+    });
+  }
+  if (!or.length) return [];
+  const found = await BloodBank.find({ organizationId: null, $or: or }).select("_id user name phone location").limit(10).lean();
+  return found
+    .filter((b) => {
+      const samePhone = phone.length >= 7 && digitsOf(b.phone).endsWith(phone.slice(-7));
+      const near = loc && b.location && b.location.latitude != null && metresBetween(loc, b.location) <= 100;
+      return samePhone || near;
+    })
+    .map((b) => ({
+      code: String(b.user) === String(applicantId) ? "OWN_LEGACY_LISTING" : "LEGACY_LISTING_MATCH",
+      detail:
+        String(b.user) === String(applicantId)
+          ? `The applicant's own old listing "${b.name}" matches this branch.`
+          : `An old listing by another account ("${b.name}") matches this branch's phone or location.`,
+      relatedListingId: b._id,
+    }));
+}
+
+async function reviewFlagsFor(branchData, addrKey, applicantId = null) {
+  const flags = await legacyFlagsFor(branchData, applicantId).catch(() => []);
   const sameAddress = await Branch.find({ dedupeActive: true, "address.key": addrKey }).select("_id").limit(5).lean();
   for (const b of sameAddress) flags.push({ code: "SAME_ADDRESS", detail: "Another organization's branch has the same address.", relatedBranchId: b._id });
   const loc = branchData.location;
@@ -417,7 +497,7 @@ async function submit(userId, id, { declarationAccepted, revision, now = Date.no
   if (registrationKey && (await Organization.exists({ dedupeActive: true, registrationKey }))) {
     throw new ApplicationError(409, "DUPLICATE_ORGANIZATION", "An organization with this registration number is already registered. If you believe this is wrong, contact support.");
   }
-  const flags = await reviewFlagsFor(app.branch, addrKey);
+  const flags = await reviewFlagsFor(app.branch, addrKey, app.applicantId);
 
   let org = null;
   let branch = null;
@@ -536,7 +616,7 @@ async function resubmit(userId, app, { declarationAccepted, revision, now }) {
   if (registrationKey && (await Organization.exists({ _id: { $ne: app.organizationId }, dedupeActive: true, registrationKey }))) {
     throw new ApplicationError(409, "DUPLICATE_ORGANIZATION", "An organization with this registration number is already registered. If you believe this is wrong, contact support.");
   }
-  const flags = (await reviewFlagsFor(app.branch, addrKey)).filter((f) => String(f.relatedBranchId) !== String(app.branchId));
+  const flags = (await reviewFlagsFor(app.branch, addrKey, app.applicantId)).filter((f) => String(f.relatedBranchId) !== String(app.branchId));
 
   try {
     await Organization.updateOne(
@@ -692,7 +772,9 @@ async function closeForAccount(userId, { now = Date.now() } = {}) {
       }
     }
   }
-  return { closed: apps.length };
+  // Memberships end; an organization this person owned is suspended until a new owner is confirmed.
+  const lost = await require("./members").handleMemberLost(userId, "account_deleted", { now });
+  return { closed: apps.length, ...lost };
 }
 
 module.exports = {
@@ -718,4 +800,6 @@ module.exports = {
   withdraw,
   discardDraft,
   closeForAccount,
+  legacyListingsFor,
+  setLegacyListing,
 };

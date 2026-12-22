@@ -64,6 +64,10 @@ const applicationSchema = new mongoose.Schema(
     withdrawnAt: { type: Date, default: null },
     organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", default: null },
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationBranch", default: null },
+    // The applicant's own listing from the old blood bank form that this application
+    // replaces. On approval that listing becomes the verified public listing, keeping
+    // its history and stock (services/organizations/listing.js).
+    legacyListingId: { type: mongoose.Schema.Types.ObjectId, ref: "BloodBank", default: null },
     // Facts for the Admin reviewer (F2), never shown to the applicant, for example
     // "another organization is already registered at this address".
     resubmittedAt: { type: Date, default: null },
@@ -106,12 +110,20 @@ const applicationSchema = new mongoose.Schema(
         reasons: { type: [String], default: [] },
         note: { type: String, default: "" },
       },
+      // Two-person approval: the reviewer proposes, a different admin confirms.
+      approval: {
+        requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+        requestedByName: { type: String, default: "" },
+        requestedAt: { type: Date, default: null },
+      },
       decidedAt: { type: Date, default: null },
       decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
       decidedByName: { type: String, default: "" },
     },
     reviewFlags: {
-      type: [{ code: String, detail: String, relatedBranchId: mongoose.Schema.Types.ObjectId, _id: false }],
+      type: [
+        { code: String, detail: String, relatedBranchId: mongoose.Schema.Types.ObjectId, relatedListingId: mongoose.Schema.Types.ObjectId, _id: false },
+      ],
       default: [],
     },
   },

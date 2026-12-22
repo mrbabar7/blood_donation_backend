@@ -98,9 +98,21 @@ router.post("/organization-applications/:id/video", canReview, orgReview.schedul
 router.post("/organization-applications/:id/video/outcome", canReview, orgReview.recordVideo);
 router.post("/organization-applications/:id/corrections", canReview, orgReview.requestCorrections);
 router.post("/organization-applications/:id/approve", canReview, orgReview.approve);
+router.post("/organization-applications/:id/approve/confirm", canReview, orgReview.confirmApproval);
+router.post("/organization-applications/:id/approve/cancel", canReview, orgReview.cancelApproval);
 router.post("/organization-applications/:id/reject", canReview, orgReview.reject);
 router.post("/organization-applications/:id/suspend", canReview, orgReview.suspend);
 router.post("/organization-applications/:id/reinstate", canReview, orgReview.reinstate);
+
+// Licence renewals and ownership transfers (F2).
+const orgRequests = require("../controllers/admin/organizationRequestsController");
+router.get("/organization-requests", canReview, orgRequests.list);
+router.get("/organization-requests/:id", canReview, orgRequests.get);
+router.get("/organization-requests/:id/files/:fileId/link", canReview, orgRequests.fileLink);
+router.post("/organization-requests/:id/approve", canReview, orgRequests.approve);
+router.post("/organization-requests/:id/approve/cancel", canReview, orgRequests.cancelApproval);
+router.post("/organization-requests/:id/reject", canReview, orgRequests.reject);
+router.post("/organizations/:orgId/ownership-transfer", canReview, orgRequests.startOwnershipTransfer);
 
 // Directory management (ongoing, all statuses — not just new submissions)
 router.get("/directories/:type", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listAll);

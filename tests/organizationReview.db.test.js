@@ -78,6 +78,8 @@ test.before(async () => {
     Reservation: require("../models/reservationModel"),
   };
   for (const m of Object.values(M)) await m.syncIndexes();
+  // Most tests approve in one step; the two-person rule has its own test.
+  process.env.ORG_TWO_PERSON_APPROVAL = "off";
   injectAuth();
   injectAdminAuth();
   const review = require("../services/organizations/review");
@@ -516,6 +518,8 @@ test("suspend and reinstate a verified organization; only verified counts as act
   assert.ok(list.body.items.some((x) => x.id === app.id));
 
   r = await act(admin, "POST", A(app.id, "/reinstate"), {});
+  assert.equal(r.body.code, "SAME_ADMIN", "whoever suspended doesn't reinstate");
+  r = await act(await makeAdmin(), "POST", A(app.id, "/reinstate"), {});
   assert.equal(r.status, 200);
   assert.equal(r.body.application.organizationRecord.status, "verified");
 });
@@ -555,7 +559,9 @@ test("admins open documents only through short links, and every view is recorded
   const doc = view.documents.find((d) => d.kind === "licence");
   const r = await act(admin, "GET", A(app.id, `/documents/${doc.id}/link`));
   assert.equal(r.status, 200);
-  assert.equal(r.body.link.expiresInSeconds, 300);
+  assert.equal(r.body.link.expiresInSeconds, 120);
+  const v = await fetch(base + r.body.link.path);
+  assert.equal(v.status, 200);
   const after = (await act(admin, "GET", A(app.id))).body.application;
   const seen = after.history.filter((h) => h.type === "document_viewed");
   assert.equal(seen.length, 1);
@@ -695,7 +701,7 @@ test("approval publishes the blood bank; suspension, expiry and reinstatement fo
   assert.equal(r.body.code, "BANK_NOT_VERIFIED");
   assert.equal((await M.BloodBank.findById(bank._id)).suspendReason, "Complaints about storage under investigation.");
 
-  r = await act(admin, "POST", A(app.id, "/reinstate"), {});
+  r = await act(await makeAdmin(), "POST", A(app.id, "/reinstate"), {});
   assert.equal(r.status, 200);
   assert.ok((await publicBankIds()).includes(String(bank._id)));
 

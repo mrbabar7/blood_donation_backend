@@ -22,6 +22,14 @@ const perUser = (name, max, windowMs) =>
 
 router.get("/config", c.getConfig);
 
+// Private document viewer: the token itself is the credential (short-lived, bound to the
+// first device that opens it). See services/organizations/documentAccess.js.
+router.get(
+  "/document-view/:token",
+  rateLimit({ name: "org:docview", max: 60, windowMs: 10 * 60 * 1000, keyFn: (req) => req.ip }),
+  c.viewDocument,
+);
+
 router.get("/applications", protect, c.listApplications);
 router.post("/applications", protect, perUser("org:create", 10, 60 * 60 * 1000), c.createApplication);
 router.get("/applications/:id", protect, c.getApplication);
@@ -29,8 +37,27 @@ router.put("/applications/:id/sections/:section", protect, perUser("org:save", 1
 router.put("/applications/:id/documents/:kind", protect, perUser("org:upload", 30, 10 * 60 * 1000), singleFile, c.uploadDocument);
 router.delete("/applications/:id/documents/:documentId", protect, c.removeDocument);
 router.get("/applications/:id/documents/:documentId/link", protect, perUser("org:link", 60, 10 * 60 * 1000), c.documentLink);
+router.get("/applications/:id/legacy-listings", protect, c.legacyListings);
+router.put("/applications/:id/legacy-listing", protect, c.setLegacyListing);
 router.post("/applications/:id/submit", protect, perUser("org:submit", 10, 60 * 60 * 1000), c.submit);
 router.post("/applications/:id/withdraw", protect, c.withdraw);
 router.delete("/applications/:id", protect, c.discard);
+
+// Workspace of verified organizations (F2 onwards). Membership and role are checked in
+// services/organizations/members.js for every call.
+const w = require("../controllers/organizationWorkspaceController");
+router.get("/workspace", protect, w.listMine);
+router.get("/workspace/:orgId/requests", protect, w.listRequests);
+router.post("/workspace/:orgId/requests/licence-renewal", protect, perUser("org:request", 20, 60 * 60 * 1000), w.startRenewal);
+router.post("/workspace/:orgId/requests/ownership-transfer", protect, perUser("org:request", 20, 60 * 60 * 1000), w.startTransfer);
+router.get("/requests/incoming", protect, w.incoming);
+router.get("/requests/:id", protect, w.getRequest);
+router.put("/requests/:id", protect, perUser("org:save", 120, 10 * 60 * 1000), w.updateRequest);
+router.put("/requests/:id/files/:kind", protect, perUser("org:upload", 30, 10 * 60 * 1000), singleFile, w.uploadFile);
+router.get("/requests/:id/files/:fileId/link", protect, perUser("org:link", 60, 10 * 60 * 1000), w.fileLink);
+router.post("/requests/:id/submit", protect, w.submit);
+router.post("/requests/:id/cancel", protect, w.cancel);
+router.post("/requests/:id/accept", protect, w.accept);
+router.post("/requests/:id/decline", protect, w.decline);
 
 module.exports = router;
