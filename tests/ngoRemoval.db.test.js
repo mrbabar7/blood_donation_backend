@@ -1,4 +1,4 @@
-// NGO removal (feature F0): the read-only NGO report on a real MongoDB, and the
+// NGO removal (feature F0): the development-data cleanup on a real MongoDB, and the
 // guarantee that no NGO route, model or directory type is left in the server.
 //
 // The database tests need the MongoDB binary (mongodb-memory-server). When it
@@ -23,7 +23,7 @@ test.before(async () => {
     return;
   }
   mongoose = require("mongoose");
-  await mongoose.connect(mongod.getUri(), { dbName: "ngoreport" });
+  await mongoose.connect(mongod.getUri(), { dbName: "ngocleanup_dev" });
 });
 
 test.after(async () => {
@@ -31,44 +31,111 @@ test.after(async () => {
   if (mongod) await mongod.stop();
 });
 
-const { buildReport } = require("../scripts/countNgoRecords");
+const { removeNgoData, checkTarget } = require("../scripts/removeNgoData");
 
-test("report on a database with no NGO collection says so and changes nothing", async (t) => {
-  if (skipReason) return t.skip(skipReason);
-  const db = mongoose.connection.db;
-  await db.dropDatabase();
-  const r = await buildReport(db);
-  assert.equal(r.ngoCollectionExists, false);
-  assert.equal(r.ngos, null);
-  assert.deepEqual(r.labels, { hospitalsWithOldLabel: 0, bloodBanksWithOldLabel: 0 });
-  const names = (await db.listCollections().toArray()).map((c) => c.name);
-  assert.ok(!names.includes("ngos"), "the report must not create the collection");
+// Storage double: records what was deleted instead of calling Cloudinary.
+function fakeStorage() {
+  const deleted = [];
+  return {
+    deleted,
+    async deleteByUrl(url) {
+      deleted.push(url);
+      return url.includes("images/ngo/");
+    },
+    async deleteFolder() {
+      return { cloudinaryObjects: 2, localFolderRemoved: false };
+    },
+    async remaining() {
+      return { cloudinaryObjects: 0, localFolder: false };
+    },
+  };
+}
+
+test("only a confirmed, non-production database is accepted", () => {
+  assert.throws(() => checkTarget({ nodeEnv: "production", connectedDb: "dev", confirmedDb: "dev" }), /production/);
+  assert.throws(() => checkTarget({ nodeEnv: "development", connectedDb: "blood_prod", confirmedDb: "blood_prod" }), /production/);
+  assert.throws(() => checkTarget({ nodeEnv: "development", connectedDb: "blood_dev", confirmedDb: null }), /--database=blood_dev/);
+  assert.throws(() => checkTarget({ nodeEnv: "development", connectedDb: "blood_dev", confirmedDb: "other" }), /--database/);
+  assert.doesNotThrow(() => checkTarget({ nodeEnv: "development", connectedDb: "blood_dev", confirmedDb: "blood_dev" }));
 });
 
-test("report counts and lists leftover NGO records and old labels, and deletes nothing", async (t) => {
+test("removes NGO records, photos, notifications and audit entries, and keeps generic data", async (t) => {
   if (skipReason) return t.skip(skipReason);
   const db = mongoose.connection.db;
   await db.dropDatabase();
-  const owner = new mongoose.Types.ObjectId();
   await db.collection("ngos").insertMany([
-    { name: "Helping Hands", formType: "ngo", orgType: "Trust", isVerified: true, user: owner, image: "x.jpg", createdAt: new Date("2026-01-01") },
-    { name: "Old Partner", formType: "partner", isVerified: false, archived: true, createdAt: new Date("2026-02-01") },
+    { name: "Helping Hands", image: "https://res.cloudinary.com/x/image/upload/v1/images/ngo/a.jpg" },
+    { name: "City Care", image: "" },
+    { name: "Shared Name" },
   ]);
-  await db.collection("hospitals").insertMany([{ name: "H1", orgType: "Trust / NGO" }, { name: "H2", orgType: "Private" }]);
+  await db.collection("hospitals").insertMany([
+    { name: "H1", orgType: "Trust / NGO" },
+    { name: "H2", orgType: "Private" },
+    { name: "Shared Name", orgType: "Private" },
+  ]);
   await db.collection("bloodbanks").insertOne({ name: "B1", orgType: "NGO-run" });
+  await db.collection("adminnotifications").insertMany([
+    { type: "org_submitted", meta: { model: "NGO", id: "1" } },
+    { type: "org_submitted", meta: { model: "Hospital", id: "2" } },
+  ]);
+  await db.collection("auditlogs").insertMany([
+    { category: "directories", action: "Suspended NGO “Helping Hands”: spam" },
+    { category: "directories", action: "Suspended hospital “H2”: spam" },
+    { category: "verification", action: "Approved verification for Helping Hands" },
+    { category: "verification", action: "Rejected verification for City Care: blurry" },
+    { category: "verification", action: "Approved verification for Shared Name" },
+    { category: "verification", action: "Approved verification for H2" },
+  ]);
+  await db.collection("notifications").insertMany([
+    { message: "x", link: "/directory/ngos" },
+    { message: "y", link: "/requests/1", data: { screen: "RequestDetails" } },
+    { message: "z", link: "/mongo-help" },
+  ]);
 
-  const r = await buildReport(db);
-  assert.equal(r.ngoCollectionExists, true);
-  assert.equal(r.ngos.total, 2);
-  assert.equal(r.ngos.verified, 1);
-  assert.equal(r.ngos.archived, 1);
-  assert.equal(r.ngos.withImage, 1);
-  assert.deepEqual(r.ngos.listed.map((x) => x.name), ["Helping Hands", "Old Partner"]);
-  assert.equal(r.ngos.listed[0].ownerId, String(owner));
-  assert.deepEqual(r.labels, { hospitalsWithOldLabel: 1, bloodBanksWithOldLabel: 1 });
-  // Nothing was removed or changed.
-  assert.equal(await db.collection("ngos").countDocuments(), 2);
-  assert.equal(await db.collection("hospitals").countDocuments({ orgType: "Trust / NGO" }), 1);
+  const storage = fakeStorage();
+  const r = await removeNgoData(db, { storage });
+
+  assert.equal(r.ngoRecords, 3);
+  assert.deepEqual(r.photos, { deleted: 1, notFound: 0, skipped: 0 });
+  assert.equal(r.adminNotifications, 1);
+  assert.equal(r.auditLogs, 3);
+  assert.equal(r.userNotifications, 1);
+  assert.deepEqual(r.relabelled, { hospitals: 1, bloodbanks: 1 });
+  assert.equal(r.remaining.ngosCollection, false);
+  assert.equal(r.remaining.adminNotifications, 0);
+  assert.equal(r.remaining.directoryAuditLogs, 0);
+  assert.equal(r.remaining.userNotifications, 0);
+  assert.deepEqual(r.remaining.oldLabels, { hospitals: 0, bloodbanks: 0 });
+
+  // Generic data is kept.
+  assert.equal(await db.collection("hospitals").countDocuments(), 3);
+  assert.equal(await db.collection("hospitals").countDocuments({ orgType: "Trust / Charitable" }), 1);
+  assert.equal(await db.collection("bloodbanks").countDocuments({ orgType: "Charitable / Non-profit" }), 1);
+  assert.equal(await db.collection("adminnotifications").countDocuments({ "meta.model": "Hospital" }), 1);
+  const actions = (await db.collection("auditlogs").find().toArray()).map((a) => a.action).sort();
+  assert.deepEqual(actions, [
+    "Approved verification for H2",
+    "Approved verification for Shared Name",
+    "Suspended hospital “H2”: spam",
+  ]);
+  assert.equal(await db.collection("notifications").countDocuments(), 2);
+
+  // Running it again finds nothing more and changes nothing.
+  const again = await removeNgoData(db, { storage });
+  assert.equal(again.ngoRecords, 0);
+  assert.equal(again.auditLogs, 0);
+  assert.equal(await db.collection("hospitals").countDocuments(), 3);
+});
+
+test("without confirmed storage, files are left alone and reported as skipped", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const db = mongoose.connection.db;
+  await db.dropDatabase();
+  await db.collection("ngos").insertOne({ name: "Helping Hands", image: "https://res.cloudinary.com/x/image/upload/v1/images/ngo/a.jpg" });
+  const r = await removeNgoData(db, { storage: null });
+  assert.deepEqual(r.photos, { deleted: 0, notFound: 0, skipped: 1 });
+  assert.equal(r.storageFolder, null);
+  assert.equal(r.remaining.ngosCollection, false);
 });
 
 test("no NGO model, controller, route or directory type remains", () => {

@@ -156,7 +156,7 @@ Every org model now has a real `isVerified` field, but nothing in this codebase 
 it to `true` except a direct database edit — there's no admin authentication or panel
 built. Two honest options if you want a real path to this without a full admin build:
 1. A hardcoded allowlist of admin emails checked inside `updateBank`/`updateHospital`/
-   `updateAmbulance`/`updateNGO` before allowing `isVerified` to be set — minimal, but
+   `updateAmbulance` before allowing `isVerified` to be set — minimal, but
    real and immediately usable.
 2. A proper `role: "admin"` field on `User` plus an `isAdmin` middleware — more correct
    long-term, more work now.
