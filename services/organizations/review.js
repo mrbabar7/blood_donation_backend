@@ -68,7 +68,11 @@ async function record(app, admin, type, data = {}, actorType = "admin") {
 const ORG_FEED = new Set(["approved", "suspended", "reinstated", "licence_expiry_warning"]);
 
 function displayName(app) {
-  return (app.organization && (app.organization.tradingName || app.organization.legalName)) || "your blood bank";
+  return (app.organization && (app.organization.tradingName || app.organization.legalName)) || (app.type === "ambulance" ? "your ambulance service" : "your blood bank");
+}
+/** "blood bank" or "ambulance service", for messages. */
+function kindOf(app) {
+  return app && app.type === "ambulance" ? "ambulance service" : "blood bank";
 }
 
 async function tellApplicant(app, title, message) {
@@ -390,8 +394,8 @@ async function setCheck(admin, id, key, body = {}, { now = Date.now() } = {}) {
   const reference = str(body.reference, 120);
   const fields = {};
   if (result === "failed" && note.length < 5) fields.note = "Say what failed (at least 5 characters).";
-  if (def.needsMethod && result === "passed" && !rc.PBTA_METHODS.includes(method)) fields.method = "Say how the licence was confirmed with PBTA.";
-  if (method && !rc.PBTA_METHODS.includes(method)) fields.method = "Choose a method from the list.";
+  if (def.needsMethod && result === "passed" && !rc.methodsFor(app.type).includes(method)) fields.method = "Say how the licence was confirmed with the licensing authority.";
+  if (method && !rc.methodsFor(app.type).includes(method)) fields.method = "Choose a method from the list.";
   if (Object.keys(fields).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", fields);
   if (key.startsWith("licence") && result === "passed" && (!app.licence.expiryDate || app.licence.expiryDate <= v.pktToday(now))) {
     throw new ApplicationError(400, "LICENCE_EXPIRED", "The licence has expired, so this check can't pass.");
@@ -540,10 +544,10 @@ async function approve(admin, id, body = {}, { now = Date.now() } = {}) {
     $set: { "review.approval.requestedBy": admin._id, "review.approval.requestedByName": nameOf(admin), "review.approval.requestedAt": new Date(now) },
   }, { keepApproval: true });
   await record(next, admin, "approval_proposed");
-  await auditLog(admin, `Proposed approval of the blood bank ${displayName(app)}; waiting for a second admin`);
+  await auditLog(admin, `Proposed approval of the ${kindOf(app)} ${displayName(app)}; waiting for a second admin`);
   try {
     await require("../adminNotificationService").notifyAdmins({
-      title: "Blood bank approval needs a second admin",
+      title: app.type === "ambulance" ? "Ambulance service approval needs a second admin" : "Blood bank approval needs a second admin",
       message: `${nameOf(admin)} proposed approving ${displayName(app)}. Another admin must confirm it.`,
       link: `/organization-applications/${app._id}`,
       category: "verification",
@@ -600,8 +604,8 @@ async function finalizeApproval(app, admin, now, { proposedBy = "" } = {}) {
   await Membership.updateMany({ organizationId: app.organizationId, role: "owner", status: "pending" }, { $set: { status: "active" } });
   await syncListing(next, now);
   await record(next, admin, "approved", proposedBy ? { proposedBy } : {});
-  await auditLog(admin, `Approved the blood bank ${displayName(app)} (licence ${app.licence.number})${proposedBy ? `, proposed by ${proposedBy}` : ""}`);
-  await tellApplicant(next, "Your blood bank is verified", `${displayName(app)} has been approved and is now a verified blood bank on the platform.`);
+  await auditLog(admin, `Approved the ${kindOf(app)} ${displayName(app)} (licence ${app.licence.number})${proposedBy ? `, proposed by ${proposedBy}` : ""}`);
+  await tellApplicant(next, `Your ${kindOf(app)} is verified`, `${displayName(app)} has been approved and is now a verified ${kindOf(app)} on the platform.`);
   return getForAdmin(id, { now });
 }
 
@@ -656,9 +660,11 @@ async function suspend(admin, id, body = {}, { now = Date.now() } = {}) {
   );
   if (!done) throw new ApplicationError(409, "NOT_VERIFIED", "Only a verified organization can be suspended.");
   await syncListing(app, now);
+  // Requests nobody answered yet go back to the requester; trips under way are finished.
+  if (org.type === "ambulance") await require("./trips").closeWaiting(org._id, "service_suspended", { now });
   await record(app, admin, "suspended", { reason });
-  await auditLog(admin, `Suspended the blood bank ${displayName(app)}: ${reason}`);
-  await tellApplicant(app, "Your blood bank is suspended", `${displayName(app)} has been suspended and is hidden from the platform. Open the app to see why.`);
+  await auditLog(admin, `Suspended the ${kindOf(app)} ${displayName(app)}: ${reason}`);
+  await tellApplicant(app, `Your ${kindOf(app)} is suspended`, `${displayName(app)} has been suspended and is hidden from the platform. Open the app to see why.`);
   return getForAdmin(id, { now });
 }
 
@@ -668,16 +674,16 @@ async function reinstate(admin, id, body = {}, { now = Date.now() } = {}) {
   const branch = await Branch.findOne({ organizationId: org._id, isMain: true }).select("licence").lean();
   const expiry = branch && branch.licence ? branch.licence.expiryDate : app.licence.expiryDate;
   if (!expiry || expiry <= v.pktToday(now)) {
-    throw new ApplicationError(400, "LICENCE_EXPIRED", "The licence has expired. It must be renewed before the blood bank can be reinstated.");
+    throw new ApplicationError(400, "LICENCE_EXPIRED", `The licence has expired. It must be renewed before the ${kindOf(app)} can be reinstated.`);
   }
   // Separation of duties: whoever suspended a blood bank doesn't lift their own suspension.
   if (org.suspension && org.suspension.code === "admin" && org.suspension.by && String(org.suspension.by) === String(admin._id)) {
-    throw new ApplicationError(403, "SAME_ADMIN", "A different admin must reinstate a blood bank you suspended.");
+    throw new ApplicationError(403, "SAME_ADMIN", `A different admin must reinstate a ${kindOf(app)} you suspended.`);
   }
   // A blood bank without an active owner comes back only through an ownership transfer.
   const owner = await Membership.findOne({ organizationId: org._id, role: "owner", status: "active" }).select("_id").lean();
   if (!owner) {
-    throw new ApplicationError(409, "NO_OWNER", "This blood bank has no active owner. Confirm a new owner with an ownership transfer first.");
+    throw new ApplicationError(409, "NO_OWNER", `This ${kindOf(app)} has no active owner. Confirm a new owner with an ownership transfer first.`);
   }
   const note = str(body.note, 500);
   const done = await Organization.findOneAndUpdate(
@@ -688,8 +694,8 @@ async function reinstate(admin, id, body = {}, { now = Date.now() } = {}) {
   if (!done) throw new ApplicationError(409, "NOT_SUSPENDED", "This organization isn't suspended.");
   await syncListing(app, now);
   await record(app, admin, "reinstated", { note });
-  await auditLog(admin, `Reinstated the blood bank ${displayName(app)}`);
-  await tellApplicant(app, "Your blood bank is active again", `${displayName(app)} has been reinstated and is verified again.`);
+  await auditLog(admin, `Reinstated the ${kindOf(app)} ${displayName(app)}`);
+  await tellApplicant(app, `Your ${kindOf(app)} is active again`, `${displayName(app)} has been reinstated and is verified again.`);
   return getForAdmin(id, { now });
 }
 
@@ -719,8 +725,9 @@ async function runLicenceExpiry({ now = Date.now() } = {}) {
       if (done) {
         suspended += 1;
         await syncListing(app, now);
+        if (org.type === "ambulance") await require("./trips").closeWaiting(org._id, "service_suspended", { now });
         await record(app, null, "suspended", { reason: "licence_expired" }, "system");
-        await tellApplicant(app, "Your blood bank is suspended", `The licence for ${displayName(app)} has expired, so it is hidden from the platform until it is renewed.`);
+        await tellApplicant(app, `Your ${kindOf(app)} is suspended`, `The licence for ${displayName(app)} has expired, so it is hidden from the platform until it is renewed.`);
       }
     } else if (expiry <= warnBy && branch.expiryWarnedFor !== expiry) {
       await Branch.updateOne({ _id: branch._id }, { $set: { expiryWarnedFor: expiry } });

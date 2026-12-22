@@ -9,8 +9,8 @@
 
 const ORGANIZATION_TYPES = Object.freeze(["bloodbank", "ambulance", "hospital"]);
 
-// Types that accept new applications today. Ambulance and Hospital open in their own phases.
-const OPEN_TYPES = Object.freeze(["bloodbank"]);
+// Types that accept new applications today. Hospital opens in its own phase.
+const OPEN_TYPES = Object.freeze(["bloodbank", "ambulance"]);
 
 // Pakistan's provinces and territories, so addresses are always one of these spellings.
 const PROVINCES = Object.freeze([
@@ -30,6 +30,10 @@ const ENABLED_PROVINCES = Object.freeze(["Punjab"]);
 const LICENSING_AUTHORITIES = Object.freeze({
   Punjab: Object.freeze({
     bloodbank: Object.freeze({ code: "PBTA", name: "Punjab Blood Transfusion Authority" }),
+    // Ambulances in Punjab are registered with the Punjab Emergency Service (Rescue 1122)
+    // under the Punjab Emergency Service Act. The operator's registration is the licence
+    // here; each vehicle is also verified on its own (services/organizations/fleet.js).
+    ambulance: Object.freeze({ code: "PES", name: "Punjab Emergency Service (Rescue 1122)" }),
   }),
 });
 

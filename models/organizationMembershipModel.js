@@ -6,7 +6,8 @@ const mongoose = require("mongoose");
 // organization (F2). Staff invitations, more roles and revocation come in F4.
 // owner: one per organization, full control. manager: runs the organization day to day.
 // inventory_officer: blood stock. front_desk: reservations and requests. (F4)
-const MEMBERSHIP_ROLES = ["owner", "manager", "inventory_officer", "front_desk"];
+// Blood banks: inventory_officer, front_desk. Ambulance services: dispatcher, driver.
+const MEMBERSHIP_ROLES = ["owner", "manager", "inventory_officer", "front_desk", "dispatcher", "driver"];
 const MEMBERSHIP_STATUSES = ["pending", "active", "revoked"];
 
 const membershipSchema = new mongoose.Schema(
@@ -19,6 +20,16 @@ const membershipSchema = new mongoose.Schema(
     status: { type: String, enum: MEMBERSHIP_STATUSES, default: "pending" },
     revokedAt: { type: Date, default: null },
     revokedReason: { type: String, default: "" },
+    // Ambulance drivers: their driving licence, checked by the owner or a manager (fleet.js).
+    driver: {
+      licenceNumber: { type: String, default: "" },
+      licenceExpiry: { type: String, default: "" }, // YYYY-MM-DD
+      checkedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
+      checkedAt: { type: Date, default: null },
+      onDuty: { type: Boolean, default: false },
+      onDutySince: { type: Date, default: null },
+      currentTripId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    },
   },
   { timestamps: true },
 );

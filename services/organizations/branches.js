@@ -47,7 +47,7 @@ async function list(user, orgId, { now = Date.now() } = {}) {
   const { membership, org } = await members.requireOrgPermission(user._id, orgId, "org.view");
   const all = await Branch.find({ organizationId: org._id, status: { $in: ["active", "closed"] } }).sort({ isMain: -1, status: 1, createdAt: 1 }).lean();
   const mine = all.filter((b) => members.coversBranch(membership, b._id));
-  const listings = await BloodBank.find({ branchId: { $in: mine.map((b) => b._id) } }).select("branchId isVerified isSuspended organizationId suspendReason").lean();
+  const listings = await listing.listingModelFor(org.type).find({ branchId: { $in: mine.map((b) => b._id) } }).select("branchId isVerified isSuspended organizationId suspendReason").lean();
   const pending = await Request.find({ organizationId: org._id, type: "new_branch", open: true }).select("status data.branch.name data.branch.city").lean();
   const can = members.roleCan(membership.role, "branch.manage");
   return {
@@ -95,7 +95,7 @@ async function update(user, orgId, branchId, body = {}, { now = Date.now() } = {
   if (!saved) throw new ApplicationError(409, "STALE", "This branch changed since you opened it. Reload it.");
   await listing.syncOrganization(org._id, { now });
   await activity.record({ organizationId: org._id, branchId: branch._id, type: "branch_updated", actor: user, data: { fields: Object.keys(set) } });
-  const l = await BloodBank.findOne({ branchId: branch._id }).select("isVerified isSuspended organizationId suspendReason").lean();
+  const l = await listing.listingModelFor(org.type).findOne({ branchId: branch._id }).select("isVerified isSuspended organizationId suspendReason").lean();
   return view(saved, l, now);
 }
 
@@ -117,8 +117,10 @@ async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}
   ).lean();
   if (!done) throw new ApplicationError(409, "NOT_ACTIVE", "This branch is already closed.");
   await listing.syncOrganization(org._id, { now });
-  const l = await BloodBank.findOne({ branchId: branch._id }).select("_id name").lean();
+  const l = org.type === "bloodbank" ? await BloodBank.findOne({ branchId: branch._id }).select("_id name").lean() : null;
   let closed = 0;
+  // Ambulance stations: open requests and trips there end, and the requester is told.
+  if (org.type === "ambulance") closed = await require("./trips").closeForBranch(branch._id, "branch_closed", { now });
   if (l) {
     // Waiting and held reservations both end: nobody will be there to hand the blood over.
     const pending = await Reservation.find({ bankId: l._id, status: { $in: ["pending", "confirmed"] } }).lean();

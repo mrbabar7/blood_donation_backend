@@ -14,7 +14,7 @@ const CHECKS = Object.freeze({
     appliesTo: () => true,
   },
   licence_pbta: {
-    label: "Licence valid with PBTA",
+    label: "Licence valid with the licensing authority",
     help: "The licence was confirmed as valid and current in the licensing authority's records.",
     appliesTo: () => true,
     needsMethod: true,
@@ -37,7 +37,18 @@ const CHECKS = Object.freeze({
 });
 
 // How the PBTA record was checked (PBTA has no public API).
-const PBTA_METHODS = Object.freeze(["pbta_website", "pbta_phone", "pbta_letter", "pbta_office_visit"]);
+// How the licensing authority's record was checked (neither PBTA nor Rescue 1122 has a
+// public API). Kept under the old name; it lists every authority's methods.
+const METHODS_BY_AUTHORITY = Object.freeze({
+  PBTA: Object.freeze(["pbta_website", "pbta_phone", "pbta_letter", "pbta_office_visit"]),
+  PES: Object.freeze(["pes_phone", "pes_letter", "pes_office_visit"]),
+});
+const PBTA_METHODS = Object.freeze(Object.values(METHODS_BY_AUTHORITY).flat());
+const AUTHORITY_OF_TYPE = Object.freeze({ bloodbank: "PBTA", ambulance: "PES" });
+/** Methods that fit the licensing authority of an organization type. */
+function methodsFor(type) {
+  return METHODS_BY_AUTHORITY[AUTHORITY_OF_TYPE[type]] || [];
+}
 
 const VIDEO_METHODS = Object.freeze(["google_meet", "whatsapp_video", "zoom", "microsoft_teams", "other"]);
 const VIDEO_OUTCOMES = Object.freeze(["passed", "failed", "no_show"]);
@@ -95,6 +106,9 @@ const LABELS = Object.freeze({
   pbta_phone: "Phone call to PBTA",
   pbta_letter: "Letter from PBTA",
   pbta_office_visit: "PBTA office visit",
+  pes_phone: "Phone call to Rescue 1122",
+  pes_letter: "Letter from Rescue 1122",
+  pes_office_visit: "Rescue 1122 office visit",
   google_meet: "Google Meet",
   whatsapp_video: "WhatsApp video call",
   zoom: "Zoom",
@@ -106,6 +120,7 @@ function publicReviewConfig() {
   return {
     checks: Object.entries(CHECKS).map(([key, c]) => ({ key, label: c.label, help: c.help, needsMethod: !!c.needsMethod })),
     pbtaMethods: PBTA_METHODS.map((key) => ({ key, label: LABELS[key] })),
+    methodsByAuthority: Object.fromEntries(Object.entries(METHODS_BY_AUTHORITY).map(([a, keys]) => [a, keys.map((key) => ({ key, label: LABELS[key] }))])),
     videoMethods: VIDEO_METHODS.map((key) => ({ key, label: LABELS[key] })),
     videoConfirmations: [
       { key: "originalCnic", label: "Showed the original CNIC" },
@@ -121,6 +136,8 @@ function publicReviewConfig() {
 module.exports = {
   CHECKS,
   PBTA_METHODS,
+  METHODS_BY_AUTHORITY,
+  methodsFor,
   VIDEO_METHODS,
   VIDEO_OUTCOMES,
   VIDEO_CONFIRMATIONS,

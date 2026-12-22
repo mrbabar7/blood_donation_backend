@@ -122,6 +122,13 @@ router.get("/organization-oversight/reservations", canReview, orgOversight.reser
 router.get("/organization-oversight/report", canReview, orgOversight.report);
 router.get("/organization-oversight/report.csv", canReview, orgOversight.reportCsv);
 router.get("/organization-oversight/:orgId", canReview, orgOversight.detail);
+// Oversight of verified ambulance services, and the platform check of each ambulance's
+// Rescue 1122 registration (services/organizations/ambulanceOversight.js).
+router.get("/ambulance-oversight", canReview, orgOversight.ambulanceList);
+router.get("/ambulance-oversight/trips", canReview, orgOversight.ambulanceTrips);
+router.get("/ambulance-oversight/vehicles", canReview, orgOversight.vehiclesToCheck);
+router.post("/ambulance-oversight/vehicles/:vehicleId/verify", canReview, orgOversight.verifyVehicle);
+router.get("/ambulance-oversight/:orgId", canReview, orgOversight.ambulanceDetail);
 
 // Directory management (ongoing, all statuses — not just new submissions)
 router.get("/directories/:type", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listAll);

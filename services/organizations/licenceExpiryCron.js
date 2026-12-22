@@ -39,12 +39,30 @@ async function runReservations() {
   }
 }
 
+// Every minute: ambulance requests nobody answered in time, so the requester is told to
+// try another service or call 1122 (reads also expire them, so this is a safety net).
+let tripsRunning = false;
+async function runTrips() {
+  if (tripsRunning) return;
+  tripsRunning = true;
+  try {
+    const n = await require("./trips").expireDue();
+    if (n) console.log(`[ambulance] expired ${n} unanswered request(s)`);
+  } catch (err) {
+    console.error("[ambulance] error:", err.message);
+  } finally {
+    tripsRunning = false;
+  }
+}
+
 const initLicenceExpiryCron = () => {
   cron.schedule("10 21 * * *", run, { timezone: "UTC" });
   cron.schedule("*/15 * * * *", runReservations);
+  cron.schedule("* * * * *", runTrips);
   setTimeout(run, 30000).unref?.();
 };
 
 module.exports = initLicenceExpiryCron;
 module.exports.run = run;
 module.exports.runReservations = runReservations;
+module.exports.runTrips = runTrips;

@@ -38,7 +38,7 @@ exports.listMine = handle(async (req) => {
       suspension: org.status === "suspended" ? { reason: org.suspension.reason, code: org.suspension.code, at: org.suspension.at } : null,
       role: membership.role,
       branchIds: (membership.branchIds || []).map(String),
-      permissions: members.permissionsOf(membership.role),
+      permissions: members.permissionsOf(membership.role, org.type),
     })),
   };
 });
@@ -106,3 +106,30 @@ exports.confirmReservation = handle(async (req) => reservations.confirm(req.user
 exports.declineReservation = handle(async (req) => reservations.decline(req.user, req.params.orgId, req.params.id, body(req)));
 exports.fulfilReservation = handle(async (req) => reservations.fulfil(req.user, req.params.orgId, req.params.id, body(req)));
 exports.noShowReservation = handle(async (req) => reservations.noShow(req.user, req.params.orgId, req.params.id, body(req)));
+
+// Ambulance services: fleet and drivers.
+const fleet = require("../services/organizations/fleet");
+exports.vehicles = handle(async (req) => fleet.listVehicles(req.user, req.params.orgId, { branchId: q(req).branchId || null }));
+exports.addVehicle = handle(async (req) => ({ vehicle: await fleet.addVehicle(req.user, req.params.orgId, body(req)) }), 201);
+exports.updateVehicle = handle(async (req) => ({ vehicle: await fleet.updateVehicle(req.user, req.params.orgId, req.params.vehicleId, body(req)) }));
+exports.setVehicleStatus = handle(async (req) => ({ vehicle: await fleet.setVehicleStatus(req.user, req.params.orgId, req.params.vehicleId, body(req)) }));
+exports.retireVehicle = handle(async (req) => fleet.retireVehicle(req.user, req.params.orgId, req.params.vehicleId, body(req)));
+exports.drivers = handle(async (req) => fleet.listDrivers(req.user, req.params.orgId));
+exports.setDriverLicence = handle(async (req) => ({ driver: await fleet.setDriverLicence(req.user, req.params.orgId, req.params.userId, body(req)) }));
+exports.setDriverDuty = handle(async (req) => ({ driver: await fleet.setDuty(req.user, req.params.orgId, req.params.userId, body(req)) }));
+
+// Ambulance services: emergency requests, dispatch and trips.
+const trips = require("../services/organizations/trips");
+exports.trips = handle(async (req) => trips.list(req.user, req.params.orgId, { branchId: q(req).branchId || null, status: q(req).status || "open", before: q(req).before, limit: q(req).limit }));
+exports.trip = handle(async (req) => trips.get(req.user, req.params.orgId, req.params.id));
+exports.assignTrip = handle(async (req) => trips.assign(req.user, req.params.orgId, req.params.id, body(req)));
+exports.declineTrip = handle(async (req) => trips.decline(req.user, req.params.orgId, req.params.id, body(req)));
+exports.cancelTrip = handle(async (req) => trips.cancelByStaff(req.user, req.params.orgId, req.params.id, body(req)));
+exports.advanceTrip = handle(async (req) => trips.advance(req.user, req.params.orgId, req.params.id, body(req)));
+exports.tripLocation = handle(async (req) => trips.location(req.user, req.params.orgId, req.params.id, body(req)));
+exports.driverTrips = handle(async (req) => trips.driverTrips(req.user, req.params.orgId));
+// The requester's side.
+exports.requestAmbulance = handle(async (req) => ({ trip: await trips.create(req.user, body(req)) }), 201);
+exports.myAmbulanceTrips = handle(async (req) => ({ trips: await trips.mine(req.user) }));
+exports.myAmbulanceTrip = handle(async (req) => ({ trip: await trips.getForRequester(req.user, req.params.id) }));
+exports.cancelMyAmbulanceTrip = handle(async (req) => ({ trip: await trips.cancelByRequester(req.user, req.params.id, body(req)) }));

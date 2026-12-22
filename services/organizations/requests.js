@@ -556,6 +556,7 @@ async function approveRenewal(admin, r, body, now) {
   const branch = await Branch.findById(r.branchId).lean();
   if (!org || !branch) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const d = r.data || {};
+  if (!rc.methodsFor(org.type).includes(method)) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { method: "Choose a method from the list." });
   if (!d.expiryDate || d.expiryDate <= v.pktToday(now)) throw new ApplicationError(400, "LICENCE_EXPIRED", "The renewed licence has already expired.");
   const authority = config.licensingAuthorityFor(branch.address.province, org.type);
   const key = `${authority.code}:${v.normalizeKey(d.number)}`;
@@ -652,7 +653,7 @@ async function approveTransfer(admin, r, body, now) {
   }
   // The public listing belongs to the new owner (reservations and notifications follow).
   const BloodBank = require("../../models/bankModel");
-  await BloodBank.updateMany({ organizationId: org._id }, { $set: { user: r.targetUserId } });
+  await require("./listing").listingModelFor(org.type).updateMany({ organizationId: org._id }, { $set: { user: r.targetUserId } });
   let reinstated = false;
   if (org.status === "suspended" && org.suspension && org.suspension.code === "owner_left") {
     const branch = await mainBranchOf(org._id);
@@ -860,6 +861,7 @@ async function approveNewBranch(admin, r, body, now) {
   if (body.locationVerified !== true) fields.locationVerified = "Confirm the address and map pin match the licence.";
   if (Object.keys(fields).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", fields);
   const org = await Organization.findById(r.organizationId).lean();
+  if (org && !rc.methodsFor(org.type).includes(method)) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { method: "Choose a method from the list." });
   if (!org) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   if (org.status !== "verified") throw new ApplicationError(409, "ORGANIZATION_NOT_ACTIVE", "The organization isn't active. Resolve that first.");
   const d = r.data || {};

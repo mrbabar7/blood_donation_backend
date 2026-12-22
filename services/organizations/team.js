@@ -33,10 +33,11 @@ async function tell(userId, title, message, link, organizationId) {
 
 const orgName = (org) => (org && (org.tradingName || org.legalName)) || "your organization";
 
-/** Roles `role` may give or take away. */
-function manageableRoles(role) {
-  if (role === "owner") return ["manager", "inventory_officer", "front_desk"];
-  if (role === "manager") return ["inventory_officer", "front_desk"];
+/** Roles `role` may give or take away in an organization of `type`. */
+function manageableRoles(role, type = "bloodbank") {
+  const staff = members.STAFF_ROLES[type] || members.STAFF_ROLES.bloodbank;
+  if (role === "owner") return ["manager", ...staff];
+  if (role === "manager") return [...staff];
   return [];
 }
 
@@ -92,8 +93,8 @@ async function list(user, orgId, { now = Date.now() } = {}) {
   const canManage = members.roleCan(membership.role, "staff.manage");
   const ms = await Membership.find({ organizationId: org._id, status: "active" }).sort({ createdAt: 1 }).lean();
   const users = await User.find({ _id: { $in: ms.map((m) => m.userId) } }).select("name email phone").lean();
-  const roleOrder = { owner: 0, manager: 1, inventory_officer: 2, front_desk: 3 };
-  const can = manageableRoles(membership.role);
+  const roleOrder = { owner: 0, manager: 1, inventory_officer: 2, front_desk: 3, dispatcher: 2, driver: 3 };
+  const can = manageableRoles(membership.role, org.type);
   const rows = ms
     .map((m) => {
       const u = users.find((x) => same(x._id, m.userId)) || {};
@@ -127,7 +128,7 @@ async function invite(user, orgId, body = {}, { now = Date.now() } = {}) {
   const { membership, org } = await members.requireOrgPermission(user._id, orgId, "staff.manage");
   if (org.status !== "verified") throw new ApplicationError(423, "ORGANIZATION_SUSPENDED", "You can add staff again once the organization is active.");
   const role = String(body.role || "");
-  if (!manageableRoles(membership.role).includes(role)) {
+  if (!manageableRoles(membership.role, org.type).includes(role)) {
     throw new ApplicationError(403, "NOT_ALLOWED", role === "owner" ? "Ownership moves only through an ownership transfer." : "Your role can't give this role.", { role: "Choose another role." });
   }
   const branchIds = await cleanBranches(org, membership, body.branchIds);
@@ -168,7 +169,7 @@ async function cancelInvitation(user, orgId, invitationId, { now = Date.now() } 
   if (!isId(invitationId)) throw new ApplicationError(404, "NOT_FOUND", "Invitation not found.");
   const inv = await Invitation.findOne({ _id: invitationId, organizationId: org._id }).lean();
   if (!inv) throw new ApplicationError(404, "NOT_FOUND", "Invitation not found.");
-  if (!manageableRoles(membership.role).includes(inv.role) || !withinScope(membership, inv.branchIds)) {
+  if (!manageableRoles(membership.role, org.type).includes(inv.role) || !withinScope(membership, inv.branchIds)) {
     throw new ApplicationError(403, "NOT_ALLOWED", "Your role can't cancel this invitation.");
   }
   const done = await Invitation.findOneAndUpdate({ _id: inv._id, status: "pending" }, { $set: { status: "cancelled", answeredAt: new Date(now) } }, { new: true }).lean();
@@ -237,16 +238,22 @@ async function loadTarget(user, orgId, membershipId) {
   const target = await Membership.findOne({ _id: membershipId, organizationId: org._id, status: "active" }).lean();
   if (!target) throw new ApplicationError(404, "NOT_FOUND", "Team member not found.");
   if (same(target.userId, user._id)) throw new ApplicationError(403, "NOT_ALLOWED", "You can't change your own role. Ask the owner.");
-  if (!manageableRoles(membership.role).includes(target.role) || !withinScope(membership, target.branchIds)) {
+  if (!manageableRoles(membership.role, org.type).includes(target.role) || !withinScope(membership, target.branchIds)) {
     throw new ApplicationError(403, "NOT_ALLOWED", target.role === "owner" ? "The owner can only change through an ownership transfer." : "Your role can't change this team member.");
   }
   return { membership, org, target };
 }
 
+/** A driver who is on a trip keeps their role until it ends (the patient comes first). */
+function refuseIfOnTrip(m) {
+  if (m.driver && m.driver.currentTripId) throw new ApplicationError(409, "ON_TRIP", "This driver is on a trip. Try again once it ends.");
+}
+
 async function update(user, orgId, membershipId, body = {}) {
   const { membership, org, target } = await loadTarget(user, orgId, membershipId);
   const role = body.role === undefined ? target.role : String(body.role);
-  if (!manageableRoles(membership.role).includes(role)) throw new ApplicationError(403, "NOT_ALLOWED", "Your role can't give this role.", { role: "Choose another role." });
+  if (role !== target.role) refuseIfOnTrip(target);
+  if (!manageableRoles(membership.role, org.type).includes(role)) throw new ApplicationError(403, "NOT_ALLOWED", "Your role can't give this role.", { role: "Choose another role." });
   const branchIds = body.branchIds === undefined ? target.branchIds || [] : await cleanBranches(org, membership, body.branchIds);
   // Optimistic: only if nobody changed the member in between.
   const done = await Membership.findOneAndUpdate(
@@ -264,8 +271,9 @@ async function update(user, orgId, membershipId, body = {}) {
 
 async function remove(user, orgId, membershipId, { now = Date.now() } = {}) {
   const { org, target } = await loadTarget(user, orgId, membershipId);
+  refuseIfOnTrip(target);
   const done = await Membership.findOneAndUpdate(
-    { _id: target._id, status: "active" },
+    { _id: target._id, status: "active", "driver.currentTripId": null },
     { $set: { status: "revoked", revokedAt: new Date(now), revokedReason: "removed" } },
     { new: true },
   ).lean();
@@ -279,7 +287,8 @@ async function remove(user, orgId, membershipId, { now = Date.now() } = {}) {
 async function leave(user, orgId, { now = Date.now() } = {}) {
   const { membership, org } = await members.requireOrgPermission(user._id, orgId, "org.view");
   if (membership.role === "owner") throw new ApplicationError(403, "OWNER_CANNOT_LEAVE", "Transfer ownership before you leave.");
-  await Membership.updateOne({ _id: membership._id, status: "active" }, { $set: { status: "revoked", revokedAt: new Date(now), revokedReason: "left" } });
+  refuseIfOnTrip(membership);
+  await Membership.updateOne({ _id: membership._id, status: "active", "driver.currentTripId": null }, { $set: { status: "revoked", revokedAt: new Date(now), revokedReason: "left" } });
   await activity.record({ organizationId: org._id, type: "member_left_self", actor: user, data: { role: membership.role } });
   await members.notifyMembers(org._id, {
     title: "A team member left",
@@ -291,7 +300,7 @@ async function leave(user, orgId, { now = Date.now() } = {}) {
 }
 
 function roleLabel(role) {
-  return { manager: "a manager", inventory_officer: "an inventory officer", front_desk: "front desk staff" }[role] || role;
+  return { manager: "a manager", inventory_officer: "an inventory officer", front_desk: "front desk staff", dispatcher: "a dispatcher", driver: "a driver" }[role] || role;
 }
 
 module.exports = {

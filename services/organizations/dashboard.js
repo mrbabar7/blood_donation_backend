@@ -9,7 +9,7 @@ const Reservation = require("../../models/reservationModel");
 const members = require("./members");
 const activity = require("./activity");
 const v = require("./validation");
-const { isPublicBloodBank } = require("./listing");
+const { isPublicBloodBank, listingModelFor } = require("./listing");
 
 const GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 const DAY = 24 * 3600 * 1000;
@@ -42,7 +42,7 @@ function stockView(listing) {
 async function overview(user, orgId, { branchId = null, now = Date.now() } = {}) {
   const { membership, org } = await members.requireOrgPermission(user._id, orgId, "org.view");
   const role = membership.role;
-  const can = (p) => members.roleCan(role, p);
+  const can = (p) => members.roleCan(role, p, org.type);
   const today = v.pktToday(now);
 
   const allBranches = await Branch.find({ organizationId: org._id, status: { $in: ["active", "under_review"] } })
@@ -54,7 +54,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
   }
   const scope = branchId ? myBranches.filter((b) => String(b._id) === String(branchId)) : myBranches;
   const scopeIds = scope.map((b) => b._id);
-  const listings = await BloodBank.find({ organizationId: org._id, branchId: { $in: myBranches.map((b) => b._id) } })
+  const listings = await listingModelFor(org.type).find({ organizationId: org._id, branchId: { $in: myBranches.map((b) => b._id) } })
     .select("branchId stock stockUpdatedAt createdAt isVerified isSuspended organizationId")
     .lean();
   const listingOf = (b) => listings.find((l) => String(l.branchId) === String(b._id)) || null;
@@ -109,6 +109,28 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
     };
   }
 
+  // Ambulance services: fleet readiness and requests waiting for an answer.
+  let fleet = null;
+  let trips = null;
+  if (can("fleet.view")) {
+    const scopeOrNull = (membership.branchIds || []).length || branchId ? scopeIds : null;
+    fleet = await require("./fleet").fleetSummary(org._id, scopeOrNull, { now });
+  }
+  if (can("dispatch.view")) {
+    const Trip = require("../../models/ambulanceTripModel");
+    const tf = { organizationId: org._id, branchId: { $in: scopeIds } };
+    await require("./trips").expireDue({ now, organizationId: org._id });
+    const since = pktMidnight(now);
+    const [waiting, underWay, completedToday, missedToday, oldest] = await Promise.all([
+      Trip.countDocuments({ ...tf, status: "requested" }),
+      Trip.countDocuments({ ...tf, status: { $in: ["assigned", "en_route", "at_pickup", "transporting"] } }),
+      Trip.countDocuments({ ...tf, status: "completed", endedAt: { $gte: since } }),
+      Trip.countDocuments({ ...tf, status: { $in: ["expired", "declined"] }, endedAt: { $gte: since } }),
+      Trip.findOne({ ...tf, status: "requested" }).sort({ createdAt: 1 }).select("createdAt").lean(),
+    ]);
+    trips = { waiting, underWay, completedToday, missedToday, oldestWaitingAt: oldest ? oldest.createdAt : null };
+  }
+
   const [teamRows, openRequests, feed] = await Promise.all([
     Membership.aggregate([{ $match: { organizationId: org._id, status: "active" } }, { $group: { _id: "$role", n: { $sum: 1 } } }]),
     Request.find({ organizationId: org._id, open: true }).select("type status").lean(),
@@ -127,13 +149,15 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
       suspension: org.status === "suspended" ? { reason: org.suspension.reason, code: org.suspension.code, at: org.suspension.at } : null,
       verifiedAt: org.verifiedAt || null,
     },
-    you: { role, permissions: members.permissionsOf(role), branchIds: (membership.branchIds || []).map(String) },
+    you: { role, permissions: members.permissionsOf(role, org.type), branchIds: (membership.branchIds || []).map(String) },
     branchId: branchId ? String(branchId) : null,
     branches,
     reservations,
+    fleet,
+    trips,
     team,
     requests: openRequests.map((r) => ({ id: String(r._id), type: r.type, status: r.status })),
-    alerts: alertsFor({ org, role, branches: branchId ? branches.filter((b) => b.id === String(branchId)) : branches, reservations, openRequests, team, now }),
+    alerts: alertsFor({ org, role, branches: branchId ? branches.filter((b) => b.id === String(branchId)) : branches, reservations, fleet, trips, openRequests, team, now }),
     activity: feed.items,
     generatedAt: new Date(now),
   };
@@ -143,9 +167,9 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
  * What needs attention, most urgent first. Each alert has a code the app turns into text
  * and an action, and the branch it concerns when there is one.
  */
-function alertsFor({ org, role, branches, reservations, openRequests, team, now }) {
+function alertsFor({ org, role, branches, reservations, fleet = null, trips = null, openRequests, team, now }) {
   const out = [];
-  const can = (p) => members.roleCan(role, p);
+  const can = (p) => members.roleCan(role, p, org.type);
   if (org.status === "suspended") out.push({ code: "SUSPENDED", severity: "critical", data: { reason: org.suspension.code || "admin" } });
   const renewalOpen = openRequests.some((r) => r.type === "licence_renewal");
   for (const b of branches) {
@@ -172,6 +196,19 @@ function alertsFor({ org, role, branches, reservations, openRequests, team, now 
       if (b.expiringUnits > 0) out.push({ code: "STOCK_EXPIRING", severity: "warning", branchId: b.id, data: { units: b.expiringUnits } });
       if (at && (empty.length || low.length)) out.push({ code: "STOCK_LOW", severity: "info", branchId: b.id, data: { empty, low } });
     }
+  }
+  if (trips && trips.waiting > 0) out.push({ code: "TRIPS_WAITING", severity: "critical", data: { count: trips.waiting } });
+  if (fleet && org.status === "verified") {
+    if (fleet.vehicles === 0 && can("fleet.manage")) out.push({ code: "NO_VEHICLES", severity: "warning", data: {} });
+    if (fleet.registrationExpired.length) out.push({ code: "VEHICLE_REGISTRATION_EXPIRED", severity: "critical", data: { plates: fleet.registrationExpired } });
+    if (fleet.rejected.length) out.push({ code: "VEHICLE_REJECTED", severity: "warning", data: { plates: fleet.rejected } });
+    if (fleet.registrationExpiring.length) out.push({ code: "VEHICLE_REGISTRATION_EXPIRING", severity: "warning", data: { plates: fleet.registrationExpiring } });
+    if (fleet.unchecked > 0) out.push({ code: "VEHICLES_UNCHECKED", severity: "info", data: { count: fleet.unchecked } });
+    if (fleet.vehicles > 0 && fleet.ready === 0 && fleet.byStatus.on_trip !== fleet.vehicles) out.push({ code: "NO_VEHICLE_READY", severity: "warning", data: {} });
+    if (fleet.drivers === 0 && can("staff.manage")) out.push({ code: "NO_DRIVERS", severity: "warning", data: {} });
+    else if (fleet.driversWithoutLicence > 0 && can("fleet.manage")) out.push({ code: "DRIVER_LICENCE_MISSING", severity: "warning", data: { count: fleet.driversWithoutLicence } });
+    if (fleet.licencesExpired > 0 && can("fleet.manage")) out.push({ code: "DRIVER_LICENCE_EXPIRED", severity: "critical", data: { count: fleet.licencesExpired } });
+    if (fleet.drivers > 0 && fleet.driversOnDuty === 0) out.push({ code: "NO_DRIVER_ON_DUTY", severity: "warning", data: {} });
   }
   if (role === "owner" && team.total <= 1 && org.status === "verified") out.push({ code: "NO_TEAM", severity: "info", data: {} });
   const rank = { critical: 0, warning: 1, info: 2 };

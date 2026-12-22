@@ -70,6 +70,33 @@ router.post("/workspace/:orgId/reservations/:id/confirm", protect, inv, w.confir
 router.post("/workspace/:orgId/reservations/:id/decline", protect, inv, w.declineReservation);
 router.post("/workspace/:orgId/reservations/:id/fulfil", protect, inv, w.fulfilReservation);
 router.post("/workspace/:orgId/reservations/:id/no-show", protect, inv, w.noShowReservation);
+
+// Ambulance services: fleet and drivers, dispatch, and the driver's trips.
+const fl = perUser("org:fleet", 200, 10 * 60 * 1000);
+const dsp = perUser("org:dispatch", 300, 10 * 60 * 1000);
+router.get("/workspace/:orgId/fleet/vehicles", protect, w.vehicles);
+router.post("/workspace/:orgId/fleet/vehicles", protect, fl, w.addVehicle);
+router.put("/workspace/:orgId/fleet/vehicles/:vehicleId", protect, fl, w.updateVehicle);
+router.post("/workspace/:orgId/fleet/vehicles/:vehicleId/status", protect, fl, w.setVehicleStatus);
+router.post("/workspace/:orgId/fleet/vehicles/:vehicleId/remove", protect, fl, w.retireVehicle);
+router.get("/workspace/:orgId/fleet/drivers", protect, w.drivers);
+router.put("/workspace/:orgId/fleet/drivers/:userId/licence", protect, fl, w.setDriverLicence);
+router.post("/workspace/:orgId/fleet/drivers/:userId/duty", protect, fl, w.setDriverDuty);
+router.get("/workspace/:orgId/trips", protect, w.trips);
+router.get("/workspace/:orgId/trips/driver", protect, w.driverTrips);
+router.get("/workspace/:orgId/trips/:id", protect, w.trip);
+router.post("/workspace/:orgId/trips/:id/assign", protect, dsp, w.assignTrip);
+router.post("/workspace/:orgId/trips/:id/decline", protect, dsp, w.declineTrip);
+router.post("/workspace/:orgId/trips/:id/cancel", protect, dsp, w.cancelTrip);
+router.post("/workspace/:orgId/trips/:id/advance", protect, dsp, w.advanceTrip);
+// About one position every 5 seconds over a long trip.
+router.post("/workspace/:orgId/trips/:id/location", protect, perUser("org:track", 1500, 60 * 60 * 1000), w.tripLocation);
+
+// Asking a verified ambulance service for an ambulance (any signed-in donor or seeker).
+router.post("/ambulance-trips", protect, perUser("amb:request", 10, 60 * 60 * 1000), w.requestAmbulance);
+router.get("/ambulance-trips", protect, w.myAmbulanceTrips);
+router.get("/ambulance-trips/:id", protect, w.myAmbulanceTrip);
+router.post("/ambulance-trips/:id/cancel", protect, w.cancelMyAmbulanceTrip);
 router.get("/workspace/:orgId/team", protect, w.team);
 router.post("/workspace/:orgId/team/invitations", protect, perUser("org:invite", 30, 60 * 60 * 1000), w.invite);
 router.post("/workspace/:orgId/team/invitations/:invitationId/cancel", protect, w.cancelInvitation);

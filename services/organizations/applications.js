@@ -218,7 +218,7 @@ async function createApplication(user, { type } = {}, { now = Date.now() } = {})
 /** The applicant's own listings from the old blood bank form that an application may replace. */
 async function legacyListingsFor(userId, id) {
   const app = await loadOwn(userId, id);
-  const BloodBank = require("../../models/bankModel");
+  const BloodBank = require("./listing").listingModelFor(app.type);
   const taken = await Application.find({
     applicantId: userId,
     _id: { $ne: app._id },
@@ -407,8 +407,8 @@ const digitsOf = (x) => String(x || "").replace(/\D/g, "").slice(-10);
  * marked; one of them may be linked to this application.
  */
 async function legacyFlagsFor(branchData, applicantId) {
-  if (branchData.type && branchData.type !== "bloodbank") return [];
-  const BloodBank = require("../../models/bankModel");
+  if (branchData.type && !["bloodbank", "ambulance"].includes(branchData.type)) return [];
+  const BloodBank = require("./listing").listingModelFor(branchData.type || "bloodbank");
   const or = [];
   const phone = digitsOf(branchData.phone);
   if (phone.length >= 7) or.push({ phone: { $regex: `${phone.slice(-7)}$` } });

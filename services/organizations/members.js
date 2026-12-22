@@ -6,6 +6,8 @@
 //   manager            runs the organization day to day, manages staff below manager
 //   inventory_officer  keeps blood stock up to date
 //   front_desk         answers reservations and requests
+//   dispatcher         (ambulance) answers emergency requests and sends vehicles
+//   driver             (ambulance) drives the trips given to them
 // A membership may be limited to some branches (branchIds); empty means every branch.
 const mongoose = require("mongoose");
 const Organization = require("../../models/organizationModel");
@@ -27,9 +29,22 @@ const ROLE_PERMISSIONS = Object.freeze({
     "requests.view",
     "requests.manage",
     "reports.view",
+    "fleet.view",
+    "fleet.manage",
+    "dispatch.view",
+    "dispatch.manage",
   ],
   inventory_officer: ["org.view", "inventory.view", "inventory.update", "reservations.view"],
   front_desk: ["org.view", "inventory.view", "reservations.view", "reservations.manage", "requests.view", "requests.manage"],
+  // Ambulance services.
+  dispatcher: ["org.view", "fleet.view", "dispatch.view", "dispatch.manage"],
+  driver: ["org.view", "fleet.view", "trips.drive"],
+});
+
+// Staff roles (below owner and manager) for each organization type.
+const STAFF_ROLES = Object.freeze({
+  bloodbank: Object.freeze(["inventory_officer", "front_desk"]),
+  ambulance: Object.freeze(["dispatcher", "driver"]),
 });
 
 // Only the owner may do these, whatever else a role allows.
@@ -37,19 +52,37 @@ const OWNER_ONLY = new Set(["ownership.transfer", "staff.manage_managers", "org.
 
 // What a member may still do while the organization is suspended: look, and fix the
 // reason (renew a licence, hand over ownership). Nothing that serves the public.
-const ALLOWED_WHILE_SUSPENDED = new Set(["org.view", "licence.renew", "ownership.transfer", "inventory.view", "reservations.view", "requests.view", "reports.view", "staff.manage"]);
+const ALLOWED_WHILE_SUSPENDED = new Set(["org.view", "licence.renew", "ownership.transfer", "inventory.view", "reservations.view", "requests.view", "reports.view", "staff.manage", "fleet.view", "dispatch.view", "trips.drive"]);
+// trips.drive: a driver can still finish a trip that was under way when the suspension
+// began (a patient may be in the ambulance). No new trip can be given while suspended.
 
-function roleCan(role, permission) {
+// Permissions that only mean something for one organization type. A blood bank manager
+// has no fleet, and an ambulance manager has no blood inventory.
+const PERMISSION_TYPES = Object.freeze({
+  inventory: "bloodbank",
+  reservations: "bloodbank",
+  fleet: "ambulance",
+  dispatch: "ambulance",
+  trips: "ambulance",
+});
+const fitsType = (permission, type) => {
+  const t = PERMISSION_TYPES[String(permission).split(".")[0]];
+  return !type || !t || t === type;
+};
+
+/** True if the role allows the permission (in an organization of `type`, when given). */
+function roleCan(role, permission, type = null) {
+  if (!fitsType(permission, type)) return false;
   if (OWNER_ONLY.has(permission)) return role === "owner";
   const perms = ROLE_PERMISSIONS[role] || [];
   return perms.includes("*") || perms.includes(permission);
 }
 
-function permissionsOf(role) {
+function permissionsOf(role, type = null) {
   const all = new Set();
   for (const list of Object.values(ROLE_PERMISSIONS)) list.forEach((p) => p !== "*" && all.add(p));
   OWNER_ONLY.forEach((p) => all.add(p));
-  return [...all].filter((p) => roleCan(role, p)).sort();
+  return [...all].filter((p) => roleCan(role, p, type)).sort();
 }
 
 const isId = (x) => mongoose.isValidObjectId(x);
@@ -71,6 +104,7 @@ async function requireOrgPermission(userId, organizationId, permission, { branch
   if (!membership) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const org = await Organization.findById(organizationId).lean();
   if (!org) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
+  if (!fitsType(permission, org.type)) throw new ApplicationError(404, "NOT_FOUND", "This isn't part of this organization.");
   if (!roleCan(membership.role, permission)) {
     throw new ApplicationError(403, "NOT_ALLOWED", "Your role doesn't allow this. Ask the owner or a manager.");
   }
@@ -137,6 +171,7 @@ async function handleMemberLost(userId, reason, { now = Date.now() } = {}) {
     ).lean();
     const current = org || (await Organization.findById(m.organizationId).lean());
     if (org) suspended += 1;
+    if (org && org.type === "ambulance") await require("./trips").closeWaiting(org._id, "service_suspended", { now }).catch(() => {});
     const app = current && current.applicationId ? await Application.findById(current.applicationId).lean() : null;
     if (app) await listing.syncListing(app, { now }).catch(() => {});
     await require("./activity").record({ organizationId: m.organizationId, type: "organization_owner_left", data: { reason } });
@@ -164,6 +199,7 @@ async function handleMemberLost(userId, reason, { now = Date.now() } = {}) {
 }
 
 module.exports = {
+  STAFF_ROLES,
   ROLE_PERMISSIONS,
   OWNER_ONLY,
   ALLOWED_WHILE_SUSPENDED,

@@ -18,8 +18,16 @@ const { invalidate } = require("../../utils/ttlCache");
 // Public directory caches (utils/directoryList.js, DirectoryCounts.js), cleared whenever
 // a listing's visibility changes so a suspension takes effect at once on this server.
 function clearDirectoryCaches() {
-  for (const key of ["directory:bloodbanks", "directory:bloodbanks:geo", "directory:counts"]) invalidate(key);
+  for (const key of ["directory:bloodbanks", "directory:bloodbanks:geo", "directory:ambulances", "directory:ambulances:geo", "directory:ambulances:bookable", "directory:ambulances:bookable:geo", "directory:counts"]) invalidate(key);
 }
+
+// Where each organization type's public listings live. Hospitals join in their phase.
+const LISTING_MODELS = {
+  bloodbank: () => BloodBank,
+  ambulance: () => require("../../models/ambulanceModel"),
+};
+/** The listing model of an organization type (blood banks when unknown, as before). */
+const listingModelFor = (type) => (LISTING_MODELS[type] || LISTING_MODELS.bloodbank)();
 
 /** Mongo filter every public blood bank query uses. */
 const PUBLIC_BLOOD_BANK_FILTER = Object.freeze({
@@ -38,6 +46,20 @@ function publicBloodBank(doc) {
   if (!doc) return doc;
   const out = { ...doc };
   for (const k of PRIVATE_LISTING_FIELDS) delete out[k];
+  return out;
+}
+
+/**
+ * An ambulance listing as shown to the public. Listings of verified ambulance services
+ * take emergency requests in the app (`bookable`); older listings stay as phone-only
+ * entries, as before, and keep their owner id so the old owner screen still works.
+ */
+function publicAmbulance(doc) {
+  if (!doc) return doc;
+  const out = { ...doc };
+  for (const k of ["suspendReason", "isSuspended", "__v"]) delete out[k];
+  if (out.organizationId) delete out.user;
+  out.bookable = !!doc.organizationId;
   return out;
 }
 
@@ -74,8 +96,9 @@ async function syncListing(app, { now = Date.now() } = {}) {
 
   // First publication: if the applicant chose their old listing, that record becomes the
   // verified listing of the main branch, so its history, reviews and stock carry over.
-  if (org.status === "verified" && app.legacyListingId && !(await BloodBank.exists({ branchId: main._id }))) {
-    await BloodBank.findOneAndUpdate(
+  const Model = listingModelFor(org.type);
+  if (LISTING_MODELS[org.type] && org.status === "verified" && app.legacyListingId && !(await Model.exists({ branchId: main._id }))) {
+    await Model.findOneAndUpdate(
       { _id: app.legacyListingId, user: app.applicantId, organizationId: null },
       { $set: { organizationId: org._id, branchId: main._id } },
     );
@@ -111,7 +134,9 @@ const pktToday = (now) => new Date(now + 5 * 3600 * 1000).toISOString().slice(0,
 
 /** One branch's listing. Creates it only when the branch can be public. */
 async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clearCaches = true } = {}) {
-  const existing = await BloodBank.findOne({ branchId: branch._id }).select("_id").lean();
+  const Model = listingModelFor(org.type);
+  const ambulance = org.type === "ambulance";
+  const existing = await Model.findOne({ branchId: branch._id }).select("_id").lean();
   const reason = hiddenReason(org, branch, now);
   if (!existing && reason) return null;
   const visibility = reason
@@ -121,10 +146,10 @@ async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clear
   const orgName = org.tradingName || org.legalName;
   const details = {
     name: branch.isMain ? orgName : `${orgName} (${branch.name})`,
-    orgType: legalForm ? legalForm.label : "Blood bank",
+    orgType: legalForm ? legalForm.label : ambulance ? "Ambulance service" : "Blood bank",
     timing: timingOf(branch) || "See opening days",
     phone: branch.phone,
-    category: ["Blood bank"],
+    category: [ambulance ? "Ambulance" : "Blood bank"],
     operatingDays: branch.operatingDays || [],
     address: [branch.address.fullAddress, branch.address.city, branch.address.province].filter(Boolean).join(", "),
     addressDetails: { province: branch.address.province, city: branch.address.city, fullAddress: branch.address.fullAddress, source: "manual" },
@@ -135,11 +160,17 @@ async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clear
   };
   const owner = ownerId || (await ownerUserId(org._id));
   if (!existing && !owner) return null;
-  const saved = await BloodBank.findOneAndUpdate(
+  if (ambulance) {
+    // The ambulance listing keeps its older required clock fields; they follow the hours.
+    const at = (m) => new Date(Date.UTC(2000, 0, 1, Math.floor(m / 60), m % 60));
+    details.startTime = at(branch.open24h || branch.openMinutes == null ? 0 : branch.openMinutes);
+    details.endTime = at(branch.open24h || branch.closeMinutes == null ? 1439 : branch.closeMinutes);
+  }
+  const saved = await Model.findOneAndUpdate(
     { branchId: branch._id },
     {
       $set: { ...details, ...visibility, organizationId: org._id },
-      $setOnInsert: { user: owner, formType: "bloodbank" },
+      $setOnInsert: { user: owner, formType: ambulance ? "ambulance" : "bloodbank" },
     },
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
   ).lean();
@@ -207,6 +238,8 @@ async function closeLegacyReservations({ now = Date.now(), limit = 500 } = {}) {
 }
 
 module.exports = {
+  listingModelFor,
+  publicAmbulance,
   publicBloodBank,
   PRIVATE_LISTING_FIELDS,
   closeLegacyReservations,

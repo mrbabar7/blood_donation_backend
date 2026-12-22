@@ -26,3 +26,11 @@ exports.reportCsv = async (req, res) => {
     sendError(res, err);
   }
 };
+
+// Ambulance services.
+const amb = require("../../services/organizations/ambulanceOversight");
+exports.ambulanceList = handle(async (req) => amb.list({ status: q(req).status, q: q(req).q, flag: q(req).flag, page: q(req).page }));
+exports.ambulanceDetail = handle(async (req) => amb.detail(req.admin, req.params.orgId));
+exports.ambulanceTrips = handle(async (req) => amb.trips({ status: q(req).status, orgId: q(req).orgId, before: q(req).before, limit: q(req).limit }));
+exports.vehiclesToCheck = handle(async (req) => amb.vehiclesToCheck({ status: q(req).status }));
+exports.verifyVehicle = handle(async (req) => amb.verifyVehicle(req.admin, req.params.vehicleId, req.body || {}));
