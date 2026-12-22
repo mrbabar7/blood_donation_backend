@@ -1,0 +1,28 @@
+// HTTP layer for platform oversight of verified organizations (F9). Read-only; the rules
+// live in services/organizations/oversight.js.
+const svc = require("../../services/organizations/oversight");
+const { sendError } = require("../organizationController");
+
+const handle = (fn) => async (req, res) => {
+  try {
+    res.status(200).json({ success: true, ...(await fn(req)) });
+  } catch (err) {
+    sendError(res, err);
+  }
+};
+const q = (req) => req.query || {};
+
+exports.list = handle(async (req) => svc.list({ status: q(req).status, q: q(req).q, flag: q(req).flag, page: q(req).page }));
+exports.detail = handle(async (req) => svc.detail(req.admin, req.params.orgId));
+exports.reservations = handle(async (req) => svc.reservations({ status: q(req).status, orgId: q(req).orgId, before: q(req).before, limit: q(req).limit }));
+exports.report = handle(async (req) => ({ report: await svc.report({ from: q(req).from, to: q(req).to }) }));
+exports.reportCsv = async (req, res) => {
+  try {
+    const r = await svc.report({ from: q(req).from, to: q(req).to });
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="blood-banks-${r.period.from}-to-${r.period.to}.csv"`);
+    res.status(200).send(svc.reportCsv(r));
+  } catch (err) {
+    sendError(res, err);
+  }
+};
