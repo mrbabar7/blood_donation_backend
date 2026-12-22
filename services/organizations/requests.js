@@ -183,7 +183,7 @@ async function adminView(r) {
     status: r.status,
     revision: r.revision,
     organization: org
-      ? { id: String(org._id), name: orgName(org), legalName: org.legalName, status: org.status, suspension: org.suspension, applicationId: String(org.applicationId) }
+      ? { id: String(org._id), type: org.type, name: orgName(org), legalName: org.legalName, status: org.status, suspension: org.suspension, applicationId: String(org.applicationId) }
       : null,
     branch: branch ? { id: String(branch._id), name: branch.name, city: branch.address.city, licence: branch.licence } : null,
     requestedBy: requester ? { name: requester.name, email: requester.email, phone: requester.phone } : null,
@@ -469,7 +469,7 @@ async function adminList({ tab = "open", type = "", page = 1, limit = 25 } = {})
     Request.countDocuments(filter),
     Promise.all(Object.entries(ADMIN_TABS).map(async ([k, f]) => [k, await Request.countDocuments(f)])),
   ]);
-  const orgs = await Organization.find({ _id: { $in: items.map((r) => r.organizationId) } }).select("legalName tradingName status").lean();
+  const orgs = await Organization.find({ _id: { $in: items.map((r) => r.organizationId) } }).select("type legalName tradingName status").lean();
   return {
     items: items.map((r) => {
       const o = orgs.find((x) => String(x._id) === String(r.organizationId));
@@ -478,6 +478,7 @@ async function adminList({ tab = "open", type = "", page = 1, limit = 25 } = {})
         type: r.type,
         status: r.status,
         organizationName: orgName(o),
+        organizationType: o ? o.type : "",
         organizationStatus: o ? o.status : null,
         requestedByName: r.requestedByName,
         targetName: r.targetName,

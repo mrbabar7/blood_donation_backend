@@ -192,6 +192,7 @@ const TABS = {
 function queueRow(app, org) {
   return {
     id: String(app._id),
+    type: app.type,
     status: app.status,
     organizationStatus: org ? org.status : null,
     name: app.organization.tradingName || app.organization.legalName,
@@ -210,8 +211,9 @@ function queueRow(app, org) {
   };
 }
 
-async function listQueue({ tab = "new", q = "", city = "", page = 1, limit = 25 } = {}) {
+async function listQueue({ tab = "new", q = "", city = "", type = "", page = 1, limit = 25 } = {}) {
   const and = [];
+  if (config.ORGANIZATION_TYPES.includes(type)) and.push({ type });
   let suspendedOnly = false;
   if (tab === "suspended") {
     and.push({ status: "approved" });
@@ -269,13 +271,13 @@ async function getForAdmin(id, { now = Date.now() } = {}) {
   const relatedOrgs = related.length
     ? await Organization.find({ _id: { $in: related.map((b) => b.organizationId) } }).select("legalName tradingName status").lean()
     : [];
-  const BloodBank = require("../../models/bankModel");
+  const ListingModel = listing.listingModelFor(app.type);
   const listingIds = [
     ...(app.reviewFlags || []).map((f) => f.relatedListingId).filter(Boolean),
     ...(app.legacyListingId ? [app.legacyListingId] : []),
   ];
   const listings = listingIds.length
-    ? await BloodBank.find({ _id: { $in: listingIds } }).select("name address phone user organizationId createdAt isVerified").lean()
+    ? await ListingModel.find({ _id: { $in: listingIds } }).select("name address phone user organizationId createdAt isVerified").lean()
     : [];
   const listingView = (l) =>
     l ? { id: String(l._id), name: l.name, address: l.address, phone: l.phone, createdAt: l.createdAt, ownListing: String(l.user) === String(app.applicantId), linked: !!l.organizationId } : null;

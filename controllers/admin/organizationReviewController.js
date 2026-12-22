@@ -17,7 +17,7 @@ const body = (req) => req.body || {};
 
 exports.config = (req, res) => res.status(200).json({ success: true, config: publicReviewConfig() });
 exports.list = handle(async (req) => ({
-  ...(await review.listQueue({ tab: req.query.tab, q: req.query.q, city: req.query.city, page: req.query.page, limit: req.query.limit })),
+  ...(await review.listQueue({ tab: req.query.tab, q: req.query.q, city: req.query.city, type: req.query.type, page: req.query.page, limit: req.query.limit })),
   counts: await review.queueCounts(),
 }));
 exports.get = handle(async (req) => ({ application: await review.getForAdmin(req.params.id) }));

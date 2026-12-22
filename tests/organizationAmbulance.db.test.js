@@ -74,6 +74,13 @@ test("an ambulance service registers with Rescue 1122 as the authority and gets 
   let r = await h.call(admin, "PUT", h.A(app.id, "/checks/licence_pbta"), { result: "passed", method: "pbta_website" });
   assert.equal(r.status, 400);
   assert.ok(r.body.errors.method);
+  // The review queue says the type and can be narrowed to it.
+  r = await h.call(admin, "GET", "/admin/organization-applications?tab=in_review&type=ambulance");
+  assert.equal(r.status, 200);
+  assert.ok(r.body.items.length >= 1 && r.body.items.every((x) => x.type === "ambulance"));
+  r = await h.call(admin, "GET", `/admin/organization-applications/${app.id}`);
+  assert.equal(r.body.application.type, "ambulance");
+  assert.equal(r.body.application.licence.authority.code, "PES");
 
   const s = await h.approvedOrg(admin, AMB);
   assert.equal(s.org.type, "ambulance");
