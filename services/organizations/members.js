@@ -154,6 +154,7 @@ async function handleMemberLost(userId, reason, { now = Date.now() } = {}) {
       link: "/organization",
     });
   }
+  await require("../../models/organizationInvitationModel").updateMany({ targetUserId: userId, status: "pending" }, { $set: { status: "cancelled", answeredAt: new Date(now) } });
   // Ownership transfers waiting for this person can't complete any more.
   await Request.updateMany(
     { targetUserId: userId, status: { $in: ["awaiting_acceptance", "submitted"] }, open: true },

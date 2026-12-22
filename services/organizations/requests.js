@@ -750,4 +750,5 @@ module.exports = {
   adminCancelApproval,
   setNotifier,
   setAuditWriter,
+  findTargetUser,
 };

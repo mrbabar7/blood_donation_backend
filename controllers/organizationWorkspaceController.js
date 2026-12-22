@@ -4,6 +4,7 @@
 const requests = require("../services/organizations/requests");
 const members = require("../services/organizations/members");
 const dashboard = require("../services/organizations/dashboard");
+const team = require("../services/organizations/team");
 const { withUrl } = require("../services/organizations/documentAccess");
 const { sendError } = require("./organizationController");
 
@@ -56,3 +57,13 @@ exports.decline = handle(async (req) => ({ request: await requests.declineOwners
 
 exports.dashboard = handle(async (req) => ({ dashboard: await dashboard.overview(req.user, req.params.orgId, { branchId: req.query.branchId || null }) }));
 exports.activity = handle(async (req) => dashboard.activityFeed(req.user, req.params.orgId, { before: req.query.before, limit: req.query.limit }));
+
+exports.team = handle(async (req) => team.list(req.user, req.params.orgId));
+exports.invite = handle(async (req) => ({ invitation: await team.invite(req.user, req.params.orgId, body(req)) }), 201);
+exports.cancelInvitation = handle(async (req) => ({ invitation: await team.cancelInvitation(req.user, req.params.orgId, req.params.invitationId) }));
+exports.updateMember = handle(async (req) => ({ member: await team.update(req.user, req.params.orgId, req.params.membershipId, body(req)) }));
+exports.removeMember = handle(async (req) => team.remove(req.user, req.params.orgId, req.params.membershipId));
+exports.leave = handle(async (req) => team.leave(req.user, req.params.orgId));
+exports.myInvitations = handle(async (req) => ({ invitations: await team.mine(req.user) }));
+exports.acceptInvitation = handle(async (req) => team.accept(req.user, req.params.id));
+exports.declineInvitation = handle(async (req) => team.decline(req.user, req.params.id));

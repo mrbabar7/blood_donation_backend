@@ -69,6 +69,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
       Hospital: require("../../models/hospitalModel"),
       Reservation: require("../../models/reservationModel"),
       Activity: require("../../models/organizationActivityModel"),
+      Invitation: require("../../models/organizationInvitationModel"),
       Notification: require("../../models/notificationModel"),
     };
     for (const m of Object.values(h.M)) await m.syncIndexes();
@@ -77,6 +78,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     injectAdminAuth();
     const capture = async (n) => { h.notes.push(n); };
     const auditCapture = async (a) => { h.audits.push(a); };
+    require("../../services/organizations/team").setNotifier(capture);
     for (const svc of ["review", "requests"]) {
       const s = require(`../../services/organizations/${svc}`);
       s.setNotifier(capture);
