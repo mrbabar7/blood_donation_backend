@@ -11,7 +11,9 @@ const chatFlagSchema = new mongoose.Schema(
     text: { type: String, default: "" },
     reasons: { type: [String], default: [] },
     severity: { type: String, enum: ["low", "medium", "high"], default: "low" },
-    source: { type: String, enum: ["auto", "manual"], default: "auto" },
+    // "user_report": the receiving person reported the message from the chat screen.
+    source: { type: String, enum: ["auto", "manual", "user_report"], default: "auto" },
+    reporterId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     status: { type: String, enum: ["open", "dismissed", "actioned"], default: "open", index: true },
     reviewedBy: { type: String, default: "" },
     reviewedAt: { type: Date, default: null },

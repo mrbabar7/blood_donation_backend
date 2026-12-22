@@ -192,7 +192,7 @@ async function handleMemberLost(userId, reason, { now = Date.now() } = {}) {
     await require("./activity").record({ organizationId: m.organizationId, type: "organization_owner_left", data: { reason } });
     try {
       await require("../adminNotificationService").notifyAdmins({
-        title: "A blood bank lost its owner",
+        title: `${current && current.type === "ambulance" ? "An ambulance service" : current && current.type === "hospital" ? "A hospital" : "A blood bank"} lost its owner`,
         message: `${current ? current.tradingName || current.legalName : "An organization"} was suspended because its owner's account was ${reason === "banned" ? "banned" : "closed"}. Start an ownership transfer to restore it.`,
         link: app ? `/organization-applications/${app._id}` : "/organization-requests",
         category: "verification",

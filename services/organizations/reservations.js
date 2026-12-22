@@ -111,6 +111,7 @@ function seekerView(r, bank) {
         ? { phone: bank.phone || "", address: (bank.addressDetails && bank.addressDetails.fullAddress) || bank.address || "", location: bank.location || null }
         : null,
     canCancel: Reservation.OPEN_STATUSES.includes(r.status),
+    organizationBacked: !!(r.organizationId && r.branchId),
   };
 }
 

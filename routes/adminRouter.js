@@ -133,6 +133,11 @@ router.get("/ambulance-oversight/:orgId", canReview, orgOversight.ambulanceDetai
 router.get("/hospital-oversight", canReview, orgOversight.hospitalList);
 router.get("/hospital-oversight/requests", canReview, orgOversight.hospitalRequests);
 router.get("/hospital-oversight/:orgId", canReview, orgOversight.hospitalDetail);
+// Reports about service conversations (people and organizations). Opening one is audited.
+const convAdmin = require("../controllers/conversationController");
+router.get("/service-chat-reports", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminReports);
+router.get("/service-chat-reports/:id", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminReport);
+router.post("/service-chat-reports/:id/resolve", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminResolve);
 
 // Directory management (ongoing, all statuses — not just new submissions)
 router.get("/directories/:type", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listAll);

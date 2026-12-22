@@ -31,6 +31,8 @@ router.post(
   stopLiveLocation,
 );
 router.delete("/:requestId/messages/:messageId", protect, deleteMessage);
+// Report a message you received (goes to admin > Chat monitor).
+router.post("/:requestId/messages/:messageId/report", protect, require("../controllers/chatReportController").reportMessage);
 router.post(
   "/:requestId/messages/:messageId/reaction",
   protect,

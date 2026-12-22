@@ -55,18 +55,18 @@ function createCloudinaryDocumentStorage() {
   };
   return {
     provider: "cloudinary",
-    async save(file, { ext }) {
+    async save(file, { ext, folder = FOLDER }) {
       const c = configure();
       const id = crypto.randomBytes(16).toString("hex");
       await new Promise((resolve, reject) => {
         const up = c.uploader.upload_stream(
           // resource_type "image" also stores PDFs; "authenticated" makes every URL need a signature.
-          { folder: FOLDER, public_id: id, type: "authenticated", resource_type: "image", format: ext, overwrite: false },
+          { folder, public_id: id, type: "authenticated", resource_type: "image", format: ext, overwrite: false },
           (e, r) => (e ? reject(e) : resolve(r)),
         );
         up.end(file.buffer);
       });
-      return { provider: "cloudinary", publicId: `${FOLDER}/${id}`, format: ext };
+      return { provider: "cloudinary", publicId: `${folder}/${id}`, format: ext };
     },
     async signedUrl(storage, ttlSeconds = LINK_TTL_SECONDS) {
       const c = configure();
@@ -101,8 +101,8 @@ function createMemoryDocumentStorage() {
   return {
     provider: "memory",
     files,
-    async save(file, { ext }) {
-      const publicId = `${FOLDER}/${crypto.randomBytes(8).toString("hex")}`;
+    async save(file, { ext, folder = FOLDER }) {
+      const publicId = `${folder}/${crypto.randomBytes(8).toString("hex")}`;
       files.set(publicId, Buffer.from(file.buffer));
       return { provider: "memory", publicId, format: ext };
     },

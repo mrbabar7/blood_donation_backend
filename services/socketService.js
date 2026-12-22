@@ -57,11 +57,11 @@ const setUserOnlineStatus = async (userId, isOnline) => {
     await Promise.all(updates);
 
     if (io) {
-      io.emit("donor_status_changed", {
-        userId: userId.toString(),
-        isOnline,
-        lastSeen: now,
-      });
+      // Only the people this user has a donor/seeker chat with (and their own other
+      // devices) hear about it; never a platform-wide broadcast.
+      const audience = await require("./presenceAudience").presenceAudience(userId).catch(() => [String(userId)]);
+      const evt = { userId: userId.toString(), isOnline, lastSeen: now };
+      for (const room of audience) io.to(room).emit("donor_status_changed", evt);
     }
   } catch (err) {
     console.error(`Error updating status for user ${userId}:`, err.message);
@@ -388,6 +388,24 @@ const initSocket = (server) => {
     };
     socket.on("typing", relayTyping(true));
     socket.on("stop_typing", relayTyping(false));
+
+    // Service conversations (people and organizations): typing is relayed only to the
+    // people who may read that conversation, checked by services/chat/conversations.js.
+    const lastConvTyping = new Map();
+    socket.on("conv:typing", async (payload) => {
+      try {
+        const p = payload || {};
+        if (!socket.userId || !p.conversationId) return;
+        const key = `${p.conversationId}:${p.typing ? 1 : 0}`;
+        const now = Date.now();
+        if (lastConvTyping.has(key) && now - lastConvTyping.get(key) < TYPING_MIN_GAP_MS) return;
+        if (lastConvTyping.size >= 50) lastConvTyping.clear();
+        lastConvTyping.set(key, now);
+        await require("./chat/conversations").typing(socket.userId, String(p.conversationId), !!p.typing);
+      } catch (err) {
+        console.error("Error relaying conversation typing:", err.message);
+      }
+    });
 
     // WhatsApp-style read receipts. The chat screen emits this when the user
     // is actually looking at incoming messages ({ requestId | requestIds,

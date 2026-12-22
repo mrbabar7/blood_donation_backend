@@ -80,6 +80,13 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
       Department: require("../../models/hospitalDepartmentModel"),
       Availability: require("../../models/hospitalAvailabilityModel"),
       CareRequest: require("../../models/hospitalCareRequestModel"),
+      Conversation: require("../../models/conversationModel"),
+      ConvMessage: require("../../models/conversationMessageModel"),
+      OrgBlock: require("../../models/organizationBlockModel"),
+      ConvReport: require("../../models/conversationReportModel"),
+      Block: require("../../models/blockModel"),
+      ChatMessage: require("../../models/messageModel"),
+      ChatFlag: require("../../models/chatModerationModels").ChatFlag,
     };
     for (const m of Object.values(h.M)) await m.syncIndexes();
     process.env.ORG_TWO_PERSON_APPROVAL = twoPerson ? "on" : "off";
@@ -103,6 +110,10 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     const storage = require("../../services/organizations/documentStorage");
     h.store = storage.createMemoryDocumentStorage();
     storage.setDocumentStorage(h.store);
+    h.emits = [];
+    const conv = require("../../services/chat/conversations");
+    conv.setHooks({ emit: (userId, event, payload) => h.emits.push({ userId: String(userId), event, payload }), notify: capture, storage: h.store });
+    conv.setAuditWriter(auditCapture);
     const express = require("express");
     const app = express();
     app.use(express.json());
@@ -110,6 +121,9 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     app.use("/admin", require("../../routes/adminRouter"));
     app.use("/forms", require("../../routes/formRouter"));
     app.use("/reservations", require("../../routes/reservationRouter"));
+    app.use("/conversations", require("../../routes/conversationRouter"));
+    // Reporting a donor or seeker chat message (the rest of /chat needs the socket server).
+    app.post("/chat/:requestId/messages/:messageId/report", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatReportController").reportMessage);
     await new Promise((resolve) => { server = app.listen(0, resolve); });
     h.base = `http://127.0.0.1:${server.address().port}`;
   });
