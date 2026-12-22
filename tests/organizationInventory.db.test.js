@@ -132,6 +132,14 @@ test("manual levels for branches that don't count units, and who may change stoc
   assert.equal(await levelOf(branch._id, "O+"), "none", "groups not sent are out");
   r = await h.call(officer, "PUT", W(orgId, "/inventory/levels"), { branchId: String(branch._id), stock: [{ bloodGroup: "B-", level: "lots" }] });
   assert.equal(r.status, 400);
+  // The retired owner stock screen's PUT follows the same rules (older app versions).
+  const listing = await h.M.BloodBank.findOne({ branchId: branch._id }).lean();
+  r = await h.call(user, "PUT", `/forms/update-bloodbank/${listing._id}`, {});
+  assert.equal(r.status, 400, "no stock sent, nothing changes");
+  assert.equal(await levelOf(branch._id, "B-"), "high");
+  r = await h.call(user, "PUT", `/forms/update-bloodbank/${listing._id}`, { stock: [{ bloodGroup: "B-", level: "low" }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(await levelOf(branch._id, "B-"), "low");
 
   // Front desk can look but not change; outsiders can't look.
   r = await h.call(desk, "GET", W(orgId, "/inventory"));

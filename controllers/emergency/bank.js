@@ -3,7 +3,7 @@ const { resolveImageField, deleteStoredImage, ImageUploadError } = require("../.
 const { validateDirectoryInput, errorMessage, pick } = require("../../utils/directoryValidation");
 const { isLegacyBloodBank, isPublicBloodBank, LEGACY_MESSAGE } = require("../../services/organizations/listing");
 
-// Fields an owner may write on update. `stock` is the stock-only PUT from manage-stock.
+// Fields the owner of an old-form (legacy) listing may write on update.
 // Anything else (isVerified, user, formType, the removed whatsapp field...) is ignored.
 const WRITABLE = ["name", "orgType", "timing", "operatingDays", "image", "open24h", "openMinutes", "closeMinutes", "stock"];
 
@@ -66,16 +66,20 @@ const updateBank = async (req, res) => {
       }
     }
 
-    // A branch that counts units in the organization's inventory (F6) shows levels worked
-    // out from its stock, so they can't be typed here.
-    if (existing.branchId && req.body && req.body.stock !== undefined) {
-      if (await require("../../services/organizations/inventory").usesInventory(existing.branchId)) {
-        return res.status(409).json({
-          success: false,
-          code: "USES_INVENTORY",
-          message: "This branch counts its blood units, so its levels follow its stock. Update the inventory instead.",
+    // A verified listing's stock goes through the organization workspace rules (F10): the
+    // caller's role, suspension, and branches that count units (whose levels follow
+    // their stock). Older app versions that still send this PUT keep working.
+    if (!isLegacyBloodBank(existing)) {
+      if (!Array.isArray(req.body.stock)) return res.status(400).json({ success: false, message: "Send the stock levels to update." });
+      try {
+        await require("../../services/organizations/inventory").setLevels(req.user, existing.organizationId, {
+          branchId: existing.branchId,
+          stock: req.body.stock,
         });
+      } catch (err) {
+        return require("../organizationController").sendError(res, err);
       }
+      return res.json({ success: true, data: await BloodBankModel.findById(existing._id).lean() });
     }
 
     // Same validation as create, but only for the field groups actually sent
@@ -95,16 +99,6 @@ const updateBank = async (req, res) => {
       new: true,
       runValidators: true,
     });
-    if (updated && updated.organizationId && updateBody.stock !== undefined) {
-      await require("../../services/organizations/activity").record({
-        organizationId: updated.organizationId,
-        branchId: updated.branchId,
-        type: "stock_updated",
-        actor: { _id: req.user.id || req.user._id, name: req.user.name },
-        data: { low: (updated.stock || []).filter((x) => x.level === "low" || x.level === "none").map((x) => x.bloodGroup) },
-      });
-      require("../../services/organizations/listing").clearDirectoryCaches();
-    }
 
     res.json({ success: true, data: updated });
   } catch (error) {

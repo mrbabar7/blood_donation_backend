@@ -137,12 +137,8 @@ async function create(user, body = {}, { now = Date.now() } = {}) {
   if (!bank) throw new ApplicationError(404, "NOT_FOUND", "Blood bank not found.");
   // Only a blood bank that passed the review, and isn't suspended, takes reservations.
   if (!isPublicBloodBank(bank)) throw new ApplicationError(403, "BANK_NOT_VERIFIED", "This blood bank isn't taking reservations right now.");
-  if (bank.organizationId) {
-    const staff = await Membership.exists({ organizationId: bank.organizationId, userId: user._id, status: "active" });
-    if (staff) throw new ApplicationError(400, "OWN_ORGANIZATION", "You work for this blood bank, so you can't reserve from it.");
-  } else if (String(bank.user) === String(user._id)) {
-    throw new ApplicationError(400, "OWN_ORGANIZATION", "You can't reserve from your own listing.");
-  }
+  const staff = await Membership.exists({ organizationId: bank.organizationId, userId: user._id, status: "active" });
+  if (staff) throw new ApplicationError(400, "OWN_ORGANIZATION", "You work for this blood bank, so you can't reserve from it.");
   const { isBlockedBetween } = require("../../utils/blocks");
   if (await isBlockedBetween(user._id, bank.user)) throw new ApplicationError(403, "BLOCKED", "This blood bank isn't available to you.");
 
@@ -167,12 +163,9 @@ async function create(user, body = {}, { now = Date.now() } = {}) {
     history: [{ status: "pending", at: new Date(now), by: "seeker" }],
   });
   const msg = `${(me && me.name) || "Someone"} asked to reserve ${units} unit(s) of ${r.bloodGroup} at ${bank.name}.`;
-  if (bank.organizationId) {
-    await notifyBranchStaff(r, { title: "New blood reservation", message: msg });
-    await activity.record({ organizationId: bank.organizationId, branchId: bank.branchId, type: "reservation_received", actor: null, data: { reservationId: String(r._id), bloodGroup: r.bloodGroup, units } });
-  } else {
-    await notify({ userId: bank.user, title: "New blood reservation", message: msg, link: "/bank-reservations", category: "requests" });
-  }
+  // Only verified listings (with an organization) get this far: isPublicBloodBank above.
+  await notifyBranchStaff(r, { title: "New blood reservation", message: msg });
+  await activity.record({ organizationId: bank.organizationId, branchId: bank.branchId, type: "reservation_received", actor: null, data: { reservationId: String(r._id), bloodGroup: r.bloodGroup, units } });
   return seekerView(r.toObject(), bank);
 }
 
