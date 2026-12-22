@@ -788,6 +788,7 @@ module.exports = {
   NEARBY_BRANCH_METRES,
   addressKey,
   metresBetween,
+  reviewFlagsFor,
   toView,
   createApplication,
   listMine,

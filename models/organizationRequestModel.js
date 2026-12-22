@@ -4,8 +4,9 @@ const mongoose = require("mongoose");
 //   licence_renewal     the owner or a manager sends a renewed licence for a branch
 //   ownership_transfer  the owner (or an admin, when the owner is gone) hands the
 //                       organization to another person, who must accept and prove identity
-// Later features add more types (new branches in F5). Documents live inside the request.
-const REQUEST_TYPES = ["licence_renewal", "ownership_transfer"];
+//   new_branch          the owner or a manager adds a branch; it goes live once reviewed (F5)
+// Documents live inside the request.
+const REQUEST_TYPES = ["licence_renewal", "ownership_transfer", "new_branch"];
 const REQUEST_STATUSES = [
   "draft", // being prepared by the requester
   "awaiting_acceptance", // ownership transfer: waiting for the new owner

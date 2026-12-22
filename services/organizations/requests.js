@@ -38,7 +38,11 @@ const FILE_KINDS = {
     // admin started the transfer (the owner isn't there to consent in the app).
     ownership_document: { label: "Signed ownership document", by: "target", required: "admin_initiated" },
   },
+  new_branch: { licence: { label: "Licence for the new branch", by: "requester", required: true } },
 };
+
+// Which permission each request type needs from the member who prepares it.
+const PREPARE_PERMISSION = { licence_renewal: "licence.renew", ownership_transfer: "ownership.transfer", new_branch: "branch.manage" };
 
 const OPEN_STATUSES = ["draft", "awaiting_acceptance", "submitted"];
 
@@ -136,6 +140,7 @@ function missingFiles(r) {
 function memberView(r, org, { viewerId } = {}) {
   const isTarget = viewerId && r.targetUserId && String(r.targetUserId) === String(viewerId);
   const data = { ...(r.data || {}) };
+  delete data.flags; // reviewer-only
   if (data.newOwner && !isTarget) data.newOwner = { fullName: data.newOwner.fullName };
   if (data.newOwner && data.newOwner.cnic) data.newOwner = { ...data.newOwner, cnic: v.formatCnic(data.newOwner.cnic) };
   return {
@@ -189,6 +194,7 @@ async function adminView(r) {
     files: (r.files || []).map(fileView),
     missingFiles: missingFiles(r),
     review: r.review,
+    flags: r.type === "new_branch" ? await flagsView((r.data && r.data.flags) || []) : [],
     twoPersonApproval: r.type === "ownership_transfer" && twoPersonApproval(),
     history: (r.history || []).map((h) => ({ type: h.type, actorType: h.actorType, actorName: h.actorName, at: h.at, data: h.data })),
     submittedAt: r.submittedAt,
@@ -282,7 +288,7 @@ function canUploadKind(r, kind, asTarget) {
 
 async function uploadFile(user, id, kind, file) {
   const { r, org, asTarget } = await loadForUser(user, id, "org.view");
-  if (!asTarget) await members.requireOrgPermission(user._id, r.organizationId, r.type === "licence_renewal" ? "licence.renew" : "ownership.transfer");
+  if (!asTarget) await members.requireOrgPermission(user._id, r.organizationId, PREPARE_PERMISSION[r.type]);
   if (!canUploadKind(r, kind, asTarget)) throw new ApplicationError(409, "NOT_EDITABLE", "This document can't be uploaded now.");
   const checked = storage.checkDocumentFile(file);
   const saved = await storage.getDocumentStorage().save(file, checked);
@@ -535,6 +541,7 @@ async function adminApprove(admin, id, body = {}, { now = Date.now() } = {}) {
   if (body.revision !== undefined && Number(body.revision) !== r.revision) throw new ApplicationError(409, "STALE", "This request changed since you opened it. Reload it.");
   if (r.status !== "submitted") throw new ApplicationError(409, "NOT_OPEN", "Only a submitted request can be approved.");
   if (r.type === "licence_renewal") return approveRenewal(admin, r, body, now);
+  if (r.type === "new_branch") return approveNewBranch(admin, r, body, now);
   return approveTransfer(admin, r, body, now);
 }
 
@@ -708,7 +715,7 @@ async function adminReject(admin, id, body = {}, { now = Date.now() } = {}) {
     $push: { history: ev("rejected", { type: "admin", id: admin._id, name: nameOf(admin) }) },
   });
   await auditLog(admin, `Rejected the ${r.type.replace("_", " ")} of ${orgName(org)}: ${note}`);
-  const label = r.type === "licence_renewal" ? "Licence renewal" : "Ownership transfer";
+  const label = { licence_renewal: "Licence renewal", ownership_transfer: "Ownership transfer", new_branch: "New branch" }[r.type] || "Request";
   if (r.requestedBy) await tell(r.requestedBy, `${label} not approved`, note, `/organization/request/${r._id}`);
   if (r.targetUserId) await tell(r.targetUserId, `${label} not approved`, note, `/organization/request/${r._id}`);
   return adminView(next);
@@ -726,8 +733,217 @@ async function adminCancelApproval(admin, id) {
   return adminView(next);
 }
 
+
+// ---- new branch (F5) -------------------------------------------------------------------------
+
+const BRANCH_FIELDS = ["name", "phone", "province", "city", "fullAddress", "location", "open24h", "openMinutes", "closeMinutes", "operatingDays"];
+const LICENCE_FIELDS = ["number", "issueDate", "expiryDate"];
+
+/**
+ * Validates what was sent, merged over what the draft already holds. With requireAll,
+ * everything needed to review the branch must be there. Error keys are the field names.
+ */
+function validateNewBranch(body, current, org, now, { requireAll }) {
+  const inBranch = {};
+  const inLicence = {};
+  const src = body || {};
+  for (const k of BRANCH_FIELDS) if (src.branch && k in src.branch) inBranch[k] = src.branch[k];
+  for (const k of LICENCE_FIELDS) if (src.licence && k in src.licence) inLicence[k] = src.licence[k];
+  const br = v.validateBranch(inBranch);
+  const branch = { ...((current && current.branch) || {}), ...br.value };
+  const lic = v.validateLicence(inLicence, { province: branch.province, type: org.type, now });
+  const licence = { ...((current && current.licence) || {}), ...lic.value };
+  const errors = { ...br.errors, ...lic.errors };
+  if (requireAll) {
+    const need = (k, label) => { if (branch[k] === undefined || branch[k] === null || branch[k] === "") errors[k] = errors[k] || `${label} is required.`; };
+    need("name", "Branch name"); need("phone", "Branch phone"); need("province", "Province"); need("city", "City"); need("fullAddress", "Address");
+    if (!branch.location) errors.location = errors.location || "Place the map pin on the branch.";
+    if (!branch.open24h && (branch.openMinutes == null || branch.closeMinutes == null)) errors.openMinutes = errors.openMinutes || "Give the opening hours, or mark it open 24 hours.";
+    if (!branch.operatingDays || !branch.operatingDays.length) errors.operatingDays = errors.operatingDays || "Choose the days it is open.";
+    for (const [k, label] of [["number", "Licence number"], ["issueDate", "Issue date"], ["expiryDate", "Expiry date"]]) if (!licence[k]) errors[k] = errors[k] || `${label} is required.`;
+    // The licence must still be valid on the day it is sent.
+    if (licence.expiryDate && licence.expiryDate <= v.pktToday(now)) errors.expiryDate = "This licence has expired.";
+  }
+  if (Object.keys(errors).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", errors);
+  return { branch, licence };
+}
+
+async function requireUnlimitedManager(user, orgId) {
+  const { org, membership } = await members.requireOrgPermission(user._id, orgId, "branch.manage");
+  if ((membership.branchIds || []).length) throw new ApplicationError(403, "NOT_ALLOWED", "Only the owner or a manager of every branch can add a branch.");
+  if (org.status !== "verified") throw new ApplicationError(423, "ORGANIZATION_SUSPENDED", "You can add branches once the organization is active again.");
+  return { org, membership };
+}
+
+async function startNewBranch(user, orgId, body = {}, { now = Date.now() } = {}) {
+  const { org } = await requireUnlimitedManager(user, orgId);
+  const data = validateNewBranch(body, null, org, now, { requireAll: false });
+  try {
+    const r = await Request.create({
+      type: "new_branch",
+      status: "draft",
+      organizationId: org._id,
+      requestedBy: user._id,
+      requestedByName: nameOf(user),
+      data,
+      history: [ev("started", { type: "user", id: user._id, name: nameOf(user) })],
+    });
+    await feed(r, r.history[0]);
+    return memberView(r.toObject(), org, { viewerId: user._id });
+  } catch (err) {
+    if (err && err.code === 11000) throw new ApplicationError(409, "ALREADY_OPEN", "A new branch is already being prepared or reviewed. Finish or cancel it first.");
+    throw err;
+  }
+}
+
+async function updateNewBranch(user, r, org, body, now) {
+  if (r.status !== "draft") throw new ApplicationError(409, "NOT_EDITABLE", "This request can't be changed now.");
+  await requireUnlimitedManager(user, r.organizationId);
+  if (body.revision !== undefined && Number(body.revision) !== r.revision) throw new ApplicationError(409, "STALE", "This request changed elsewhere. Reload it.");
+  const data = validateNewBranch(body, r.data, org, now, { requireAll: false });
+  const next = await commit(r, { status: "draft" }, { $set: { "data.branch": data.branch, "data.licence": data.licence } });
+  return memberView(next, org, { viewerId: user._id });
+}
+
+function licenceKeyFor(org, data) {
+  const authority = config.licensingAuthorityFor(data.branch.province, org.type);
+  return { authority, key: `${authority.code}:${v.normalizeKey(data.licence.number)}` };
+}
+
+async function submitNewBranch(user, r, org, body, now) {
+  if (r.status !== "draft") throw new ApplicationError(409, "NOT_EDITABLE", "This request can't be sent now.");
+  await requireUnlimitedManager(user, r.organizationId);
+  if (body.revision !== undefined && Number(body.revision) !== r.revision) throw new ApplicationError(409, "STALE", "This request changed elsewhere. Reload it.");
+  const data = validateNewBranch({}, r.data, org, now, { requireAll: true });
+  const missing = missingFiles(r);
+  if (missing.length) throw new ApplicationError(400, "INCOMPLETE", "Upload the licence for the new branch first.", { missing });
+  const { key } = licenceKeyFor(org, data);
+  if (await Branch.exists({ dedupeActive: true, "licence.key": key })) {
+    throw new ApplicationError(409, "DUPLICATE_LICENCE", "This licence is already registered to a branch.", { number: "Already registered." });
+  }
+  const apps = require("./applications");
+  const addrKey = apps.addressKey(data.branch.fullAddress, data.branch.city);
+  const raw = await apps.reviewFlagsFor({ ...data.branch }, addrKey).catch(() => []);
+  // The organization's own branches aren't duplicates of each other.
+  const related = await Branch.find({ _id: { $in: raw.filter((f) => f.relatedBranchId).map((f) => f.relatedBranchId) } }).select("organizationId").lean();
+  const flags = raw.filter((f) => !f.relatedBranchId || !related.some((b) => String(b._id) === String(f.relatedBranchId) && String(b.organizationId) === String(org._id)));
+  const next = await commit(r, { status: "draft" }, {
+    $set: { status: "submitted", submittedAt: new Date(now), "data.flags": flags },
+    $push: { history: ev("submitted", { type: "user", id: user._id, name: nameOf(user) }) },
+  });
+  await notifyReviewers("New branch to check", `${orgName(org)} wants to add ${data.branch.name} in ${data.branch.city}.`, `/organization-requests/${r._id}`);
+  return memberView(next, org, { viewerId: user._id });
+}
+
+async function flagsView(flags) {
+  if (!flags.length) return [];
+  const ids = flags.map((f) => f.relatedBranchId).filter(Boolean);
+  const branches = ids.length ? await Branch.find({ _id: { $in: ids } }).select("name address organizationId status").lean() : [];
+  const orgs = branches.length ? await Organization.find({ _id: { $in: branches.map((b) => b.organizationId) } }).select("legalName tradingName").lean() : [];
+  return flags.map((f) => {
+    const b = branches.find((x) => String(x._id) === String(f.relatedBranchId));
+    const o = b && orgs.find((x) => String(x._id) === String(b.organizationId));
+    return {
+      code: f.code,
+      detail: f.detail,
+      related: b ? { branchName: b.name, address: `${b.address.fullAddress}, ${b.address.city}`, organizationName: orgName(o), status: b.status } : null,
+    };
+  });
+}
+
+async function approveNewBranch(admin, r, body, now) {
+  const method = str(body.method, 40);
+  const reference = str(body.reference, 120);
+  const fields = {};
+  if (!rc.PBTA_METHODS.includes(method)) fields.method = "Say how the licence was confirmed with the licensing authority.";
+  if (body.documentMatches !== true) fields.documentMatches = "Confirm the uploaded licence matches the details.";
+  if (body.locationVerified !== true) fields.locationVerified = "Confirm the address and map pin match the licence.";
+  if (Object.keys(fields).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", fields);
+  const org = await Organization.findById(r.organizationId).lean();
+  if (!org) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
+  if (org.status !== "verified") throw new ApplicationError(409, "ORGANIZATION_NOT_ACTIVE", "The organization isn't active. Resolve that first.");
+  const d = r.data || {};
+  if (!d.licence || !d.licence.expiryDate || d.licence.expiryDate <= v.pktToday(now)) throw new ApplicationError(400, "LICENCE_EXPIRED", "The licence has expired.");
+  const { authority, key } = licenceKeyFor(org, d);
+  const apps = require("./applications");
+  let branch;
+  try {
+    branch = await Branch.create({
+      organizationId: org._id,
+      status: "active",
+      isMain: false,
+      name: d.branch.name,
+      phone: d.branch.phone,
+      address: { province: d.branch.province, city: d.branch.city, fullAddress: d.branch.fullAddress, key: apps.addressKey(d.branch.fullAddress, d.branch.city) },
+      location: d.branch.location,
+      open24h: !!d.branch.open24h,
+      openMinutes: d.branch.open24h ? null : d.branch.openMinutes,
+      closeMinutes: d.branch.open24h ? null : d.branch.closeMinutes,
+      operatingDays: d.branch.operatingDays || [],
+      licence: { number: d.licence.number, key, authorityCode: authority.code, authorityName: authority.name, issueDate: d.licence.issueDate, expiryDate: d.licence.expiryDate },
+      dedupeActive: true,
+      requestId: r._id,
+    });
+  } catch (err) {
+    if (err && err.code === 11000) throw new ApplicationError(409, "DUPLICATE_LICENCE", "This licence is already registered to a branch.");
+    throw err;
+  }
+  let next;
+  try {
+    next = await commit(r, { status: "submitted" }, {
+      $set: {
+        status: "approved",
+        open: false,
+        branchId: branch._id,
+        "review.checks": {
+          licence: { result: "passed", method, reference, by: admin._id, byName: nameOf(admin), at: new Date(now) },
+          location: { result: "passed", by: admin._id, byName: nameOf(admin), at: new Date(now) },
+        },
+        "review.decidedAt": new Date(now),
+        "review.decidedBy": admin._id,
+        "review.decidedByName": nameOf(admin),
+      },
+      $push: { history: ev("approved", { type: "admin", id: admin._id, name: nameOf(admin) }, { method }) },
+    });
+  } catch (err) {
+    await Branch.deleteOne({ _id: branch._id }); // someone else decided first
+    throw err;
+  }
+  await require("./listing").syncOrganization(org._id, { now }).catch((e) => console.error("listing sync failed:", e.message));
+  await auditLog(admin, `Approved a new branch for ${orgName(org)}: ${d.branch.name}, ${d.branch.city} (licence ${d.licence.number})`);
+  await members.notifyMembers(org._id, {
+    title: "New branch approved",
+    message: `${d.branch.name} is verified and now listed for people searching for blood.`,
+    link: `/organization/org/${org._id}`,
+  });
+  return adminView(next);
+}
+
+/** Saves a draft request of any type the member can edit. */
+async function updateRequest(user, id, body = {}, { now = Date.now() } = {}) {
+  const r = await load(id);
+  if (r.type === "new_branch") {
+    const { org } = await loadForUser(user, id, "branch.manage");
+    return updateNewBranch(user, r, org, body, now);
+  }
+  return updateLicenceRenewal(user, id, body, { now });
+}
+
+/** Sends a draft request of any type for review. */
+async function submitRequest(user, id, body = {}, { now = Date.now() } = {}) {
+  const r = await load(id);
+  if (r.type === "new_branch") {
+    const { org } = await loadForUser(user, id, "branch.manage");
+    return submitNewBranch(user, r, org, body, now);
+  }
+  return submitLicenceRenewal(user, id, body, { now });
+}
+
 module.exports = {
   FILE_KINDS,
+  startNewBranch,
+  updateRequest,
+  submitRequest,
   ADMIN_TABS,
   listForOrganization,
   getForUser,

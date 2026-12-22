@@ -79,6 +79,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     const capture = async (n) => { h.notes.push(n); };
     const auditCapture = async (a) => { h.audits.push(a); };
     require("../../services/organizations/team").setNotifier(capture);
+    require("../../services/organizations/branches").setNotifier(capture);
     for (const svc of ["review", "requests"]) {
       const s = require(`../../services/organizations/${svc}`);
       s.setNotifier(capture);

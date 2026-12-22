@@ -5,6 +5,7 @@ const requests = require("../services/organizations/requests");
 const members = require("../services/organizations/members");
 const dashboard = require("../services/organizations/dashboard");
 const team = require("../services/organizations/team");
+const branches = require("../services/organizations/branches");
 const { withUrl } = require("../services/organizations/documentAccess");
 const { sendError } = require("./organizationController");
 
@@ -47,10 +48,10 @@ exports.startRenewal = handle(async (req) => ({ request: await requests.startLic
 exports.startTransfer = handle(async (req) => ({ request: await requests.startOwnershipTransfer(req.user, req.params.orgId, body(req)) }), 201);
 exports.incoming = handle(async (req) => ({ requests: await requests.incomingForUser(req.user) }));
 exports.getRequest = handle(async (req) => ({ request: await requests.getForUser(req.user, req.params.id) }));
-exports.updateRequest = handle(async (req) => ({ request: await requests.updateLicenceRenewal(req.user, req.params.id, body(req)) }));
+exports.updateRequest = handle(async (req) => ({ request: await requests.updateRequest(req.user, req.params.id, body(req)) }));
 exports.uploadFile = handle(async (req) => ({ request: await requests.uploadFile(req.user, req.params.id, req.params.kind, req.file) }));
 exports.fileLink = handle(async (req) => ({ link: withUrl(await requests.fileLinkForUser(req.user, req.params.id, req.params.fileId), req) }));
-exports.submit = handle(async (req) => ({ request: await requests.submitLicenceRenewal(req.user, req.params.id, body(req)) }));
+exports.submit = handle(async (req) => ({ request: await requests.submitRequest(req.user, req.params.id, body(req)) }));
 exports.cancel = handle(async (req) => ({ request: await requests.cancel(req.user, req.params.id) }));
 exports.accept = handle(async (req) => ({ request: await requests.acceptOwnershipTransfer(req.user, req.params.id, body(req)) }));
 exports.decline = handle(async (req) => ({ request: await requests.declineOwnershipTransfer(req.user, req.params.id) }));
@@ -67,3 +68,7 @@ exports.leave = handle(async (req) => team.leave(req.user, req.params.orgId));
 exports.myInvitations = handle(async (req) => ({ invitations: await team.mine(req.user) }));
 exports.acceptInvitation = handle(async (req) => team.accept(req.user, req.params.id));
 exports.declineInvitation = handle(async (req) => team.decline(req.user, req.params.id));
+exports.startNewBranch = handle(async (req) => ({ request: await requests.startNewBranch(req.user, req.params.orgId, body(req)) }), 201);
+exports.branches = handle(async (req) => branches.list(req.user, req.params.orgId));
+exports.updateBranch = handle(async (req) => ({ branch: await branches.update(req.user, req.params.orgId, req.params.branchId, body(req)) }));
+exports.closeBranch = handle(async (req) => branches.close(req.user, req.params.orgId, req.params.branchId, body(req)));

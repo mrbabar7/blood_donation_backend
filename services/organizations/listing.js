@@ -47,49 +47,69 @@ function timingOf(branch) {
 }
 
 /**
- * Brings the organization's public listing in line with its status. Creates the listing
- * the first time the organization is verified. Safe to call any number of times.
+ * Brings the organization's public listings in line with its status: one listing per
+ * branch. Creates a branch's listing the first time it can be public. A listing is public
+ * only while the organization is verified, the branch is active and its licence is in
+ * date. Safe to call any number of times.
  */
 async function syncListing(app, { now = Date.now() } = {}) {
   if (!app || !app.organizationId) return null;
   const org = await Organization.findById(app.organizationId).lean();
   if (!org) return null;
-  const branch = app.branchId
+  const main = app.branchId
     ? await Branch.findById(app.branchId).lean()
     : await Branch.findOne({ organizationId: org._id, isMain: true }).lean();
-  if (!branch) return null;
-
-  let existing = await BloodBank.findOne({ branchId: branch._id }).select("_id").lean();
-  const verified = org.status === "verified";
-  const suspended = org.status === "suspended";
-  if (!existing && !verified) return null;
+  if (!main) return null;
 
   // First publication: if the applicant chose their old listing, that record becomes the
-  // verified listing, so its history, reviews and stock carry over.
-  if (!existing && app.legacyListingId) {
-    const claimed = await BloodBank.findOneAndUpdate(
+  // verified listing of the main branch, so its history, reviews and stock carry over.
+  if (org.status === "verified" && app.legacyListingId && !(await BloodBank.exists({ branchId: main._id }))) {
+    await BloodBank.findOneAndUpdate(
       { _id: app.legacyListingId, user: app.applicantId, organizationId: null },
-      { $set: { organizationId: org._id, branchId: branch._id } },
-      { new: true },
-    ).lean();
-    if (claimed) existing = { _id: claimed._id };
+      { $set: { organizationId: org._id, branchId: main._id } },
+    );
   }
+  const owner = await ownerUserId(org._id, app.applicantId);
+  const branches = await Branch.find({ organizationId: org._id, status: { $in: ["active", "under_review", "closed"] } }).lean();
+  let mainListing = null;
+  for (const b of branches) {
+    const saved = await syncBranch(org, b, { now, ownerId: owner, clearCaches: false });
+    if (String(b._id) === String(main._id)) mainListing = saved;
+  }
+  clearDirectoryCaches();
+  return mainListing;
+}
 
-  const visibility = verified
-    ? { isVerified: true, isSuspended: false, suspendReason: "", suspendedAt: null }
-    : suspended
-      ? {
-          isVerified: false,
-          isSuspended: true,
-          suspendReason: (org.suspension && org.suspension.reason) || "Suspended",
-          suspendedAt: (org.suspension && org.suspension.at) || new Date(now),
-        }
-      : { isVerified: false, isSuspended: false };
+async function ownerUserId(orgId, fallback = null) {
+  const Membership = require("../../models/organizationMembershipModel");
+  const m = await Membership.findOne({ organizationId: orgId, role: "owner", status: "active" }).select("userId").lean();
+  return m ? m.userId : fallback;
+}
 
-  // Details come from what the reviewer verified, so they're refreshed on every sync.
+/** Why a branch's listing is hidden, or "" when it may be public. */
+function hiddenReason(org, branch, now) {
+  if (org.status === "suspended") return (org.suspension && org.suspension.reason) || "Suspended";
+  if (org.status !== "verified") return "Not verified";
+  if (branch.status === "closed") return "Branch closed";
+  if (branch.status !== "active") return "Branch not verified";
+  if (!branch.licence || !branch.licence.expiryDate || branch.licence.expiryDate <= pktToday(now)) return "Branch licence expired";
+  return "";
+}
+
+const pktToday = (now) => new Date(now + 5 * 3600 * 1000).toISOString().slice(0, 10);
+
+/** One branch's listing. Creates it only when the branch can be public. */
+async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clearCaches = true } = {}) {
+  const existing = await BloodBank.findOne({ branchId: branch._id }).select("_id").lean();
+  const reason = hiddenReason(org, branch, now);
+  if (!existing && reason) return null;
+  const visibility = reason
+    ? { isVerified: false, isSuspended: true, suspendReason: reason, suspendedAt: new Date(now) }
+    : { isVerified: true, isSuspended: false, suspendReason: "", suspendedAt: null };
   const legalForm = config.LEGAL_FORMS.find((f) => f.key === org.legalForm);
+  const orgName = org.tradingName || org.legalName;
   const details = {
-    name: org.tradingName || org.legalName,
+    name: branch.isMain ? orgName : `${orgName} (${branch.name})`,
     orgType: legalForm ? legalForm.label : "Blood bank",
     timing: timingOf(branch) || "See opening days",
     phone: branch.phone,
@@ -102,17 +122,28 @@ async function syncListing(app, { now = Date.now() } = {}) {
     openMinutes: branch.open24h ? null : branch.openMinutes,
     closeMinutes: branch.open24h ? null : branch.closeMinutes,
   };
-
+  const owner = ownerId || (await ownerUserId(org._id));
+  if (!existing && !owner) return null;
   const saved = await BloodBank.findOneAndUpdate(
     { branchId: branch._id },
     {
       $set: { ...details, ...visibility, organizationId: org._id },
-      $setOnInsert: { user: app.applicantId, formType: "bloodbank" },
+      $setOnInsert: { user: owner, formType: "bloodbank" },
     },
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
   ).lean();
-  clearDirectoryCaches();
+  if (clearCaches) clearDirectoryCaches();
   return saved;
+}
+
+/** Syncs every branch of an organization (after a branch is added, changed or closed). */
+async function syncOrganization(orgId, { now = Date.now() } = {}) {
+  const org = await Organization.findById(orgId).lean();
+  if (!org) return;
+  const owner = await ownerUserId(org._id);
+  const branches = await Branch.find({ organizationId: org._id }).lean();
+  for (const b of branches) await syncBranch(org, b, { now, ownerId: owner, clearCaches: false });
+  clearDirectoryCaches();
 }
 
 /**
@@ -171,5 +202,8 @@ module.exports = {
   isLegacyBloodBank,
   isPublicBloodBank,
   syncListing,
+  syncBranch,
+  syncOrganization,
+  hiddenReason,
   clearDirectoryCaches,
 };

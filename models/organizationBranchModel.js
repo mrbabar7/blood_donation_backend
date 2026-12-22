@@ -4,7 +4,8 @@ const mongoose = require("mongoose");
 // the application; more branches are added in a later feature (F5).
 // The licence key (normalized licence number) is unique among branches that count
 // for duplicate checks, so the same licence can't be registered twice.
-const BRANCH_STATUSES = ["under_review", "active", "rejected", "withdrawn"];
+// closed: the organization stopped operating this branch (F5); its listing is hidden.
+const BRANCH_STATUSES = ["under_review", "active", "rejected", "withdrawn", "closed"];
 
 const branchSchema = new mongoose.Schema(
   {
@@ -39,6 +40,11 @@ const branchSchema = new mongoose.Schema(
       expiryDate: { type: String, required: true }, // YYYY-MM-DD
     },
     dedupeActive: { type: Boolean, default: true },
+    // Branches added after verification come from a reviewed new-branch request (F5).
+    requestId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationRequest", default: null },
+    closedAt: { type: Date, default: null },
+    closedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    closedReason: { type: String, default: "", maxlength: 500 },
   },
   { timestamps: true },
 );
