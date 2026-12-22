@@ -639,7 +639,7 @@ async function report(user, id, { messageId = null, reason, note = "" } = {}, { 
       await require("../adminNotificationService").notifyAdmins({
         title: "A service chat was reported",
         message: `A ${acc.side === "user" ? "person" : "staff member"} reported a conversation (${reason}).`,
-        link: `/chat-reports/${r._id}`,
+        link: "/chat-monitor?tab=services",
         category: "safety",
       });
     } catch (_) { /* best effort */ }
