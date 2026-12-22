@@ -119,7 +119,7 @@ async function list(user, orgId, { now = Date.now() } = {}) {
     const inv = await Invitation.find({ organizationId: org._id, status: "pending" }).sort({ createdAt: -1 }).lean();
     invitations = inv.filter((i) => !expired(i, now)).map((i) => ({ ...invitationView(i, org, { now }), canCancel: can.includes(i.role) && withinScope(membership, i.branchIds) }));
   }
-  return { members: rows, invitations, canManage, assignableRoles: can, yourBranchIds: (membership.branchIds || []).map(String) };
+  return { members: rows, invitations, canManage, assignableRoles: can, organizationType: org.type, roles: ["owner", "manager", ...(members.STAFF_ROLES[org.type] || members.STAFF_ROLES.bloodbank)], yourBranchIds: (membership.branchIds || []).map(String) };
 }
 
 // ---- invitations -------------------------------------------------------------------------
