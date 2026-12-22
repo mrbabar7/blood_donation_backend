@@ -132,6 +132,7 @@ function memberView(r, org, { viewerId } = {}) {
     startedByPlatform: !!r.requestedByAdmin,
     targetName: r.targetName,
     youAreNewOwner: !!isTarget,
+    youStartedIt: !!(viewerId && r.requestedBy && String(r.requestedBy) === String(viewerId)),
     data,
     files: (r.files || []).filter((f) => f.status === "current").map(fileView),
     missingFiles: missingFiles(r),
