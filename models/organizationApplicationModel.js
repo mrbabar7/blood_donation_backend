@@ -5,7 +5,22 @@ const mongoose = require("mongoose");
 // Submitted: complete and validated; the Organization, its main Branch and a pending
 // Owner membership exist, and the application waits for Admin review (F2 adds the
 // review statuses). Withdrawn: ended by the applicant; kept for history.
-const APPLICATION_STATUSES = ["draft", "submitted", "withdrawn"];
+// draft -> submitted -> in_review -> changes_requested -> submitted ... -> approved | rejected.
+// withdrawn is the applicant stopping it. See services/organizations/review.js (F2).
+const APPLICATION_STATUSES = ["draft", "submitted", "in_review", "changes_requested", "approved", "rejected", "withdrawn"];
+
+const checkSchema = new mongoose.Schema(
+  {
+    result: { type: String, enum: ["passed", "failed", null], default: null },
+    note: { type: String, default: "" },
+    method: { type: String, default: "" }, // licence_pbta only: how PBTA records were checked
+    reference: { type: String, default: "" },
+    by: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+    byName: { type: String, default: "" },
+    at: { type: Date, default: null },
+  },
+  { _id: false },
+);
 
 const applicationSchema = new mongoose.Schema(
   {
@@ -51,6 +66,50 @@ const applicationSchema = new mongoose.Schema(
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationBranch", default: null },
     // Facts for the Admin reviewer (F2), never shown to the applicant, for example
     // "another organization is already registered at this address".
+    resubmittedAt: { type: Date, default: null },
+    review: {
+      assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      assignedName: { type: String, default: "" },
+      assignedAt: { type: Date, default: null },
+      checks: {
+        licence_details: { type: checkSchema, default: () => ({}) },
+        licence_document: { type: checkSchema, default: () => ({}) },
+        licence_pbta: { type: checkSchema, default: () => ({}) },
+        legal_registration: { type: checkSchema, default: () => ({}) },
+        representative_identity: { type: checkSchema, default: () => ({}) },
+        authorization: { type: checkSchema, default: () => ({}) },
+      },
+      video: {
+        status: { type: String, enum: ["not_scheduled", "scheduled", "passed", "failed", "no_show"], default: "not_scheduled" },
+        scheduledAt: { type: Date, default: null },
+        method: { type: String, default: "" },
+        link: { type: String, default: "" },
+        instructions: { type: String, default: "" },
+        notes: { type: String, default: "" },
+        confirmations: {
+          originalCnic: { type: Boolean, default: false },
+          originalLicence: { type: Boolean, default: false },
+          identityMatched: { type: Boolean, default: false },
+          atBranch: { type: Boolean, default: false },
+        },
+        outcomeAt: { type: Date, default: null },
+        by: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+        byName: { type: String, default: "" },
+      },
+      corrections: {
+        type: [{ section: String, field: String, reason: String, _id: false }],
+        default: [],
+      },
+      correctionMessage: { type: String, default: "" },
+      correctionsRequestedAt: { type: Date, default: null },
+      rejection: {
+        reasons: { type: [String], default: [] },
+        note: { type: String, default: "" },
+      },
+      decidedAt: { type: Date, default: null },
+      decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      decidedByName: { type: String, default: "" },
+    },
     reviewFlags: {
       type: [{ code: String, detail: String, relatedBranchId: mongoose.Schema.Types.ObjectId, _id: false }],
       default: [],
@@ -61,6 +120,7 @@ const applicationSchema = new mongoose.Schema(
 
 applicationSchema.index({ applicantId: 1, status: 1, updatedAt: -1 });
 applicationSchema.index({ status: 1, submittedAt: 1 });
+applicationSchema.index({ "review.video.status": 1, "review.video.scheduledAt": 1 });
 
 module.exports = mongoose.model("OrganizationApplication", applicationSchema);
 module.exports.APPLICATION_STATUSES = APPLICATION_STATUSES;

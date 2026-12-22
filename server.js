@@ -15,6 +15,7 @@ require("./config/firebaseAdmin");
 const { initSocket } = require("./services/socketService");
 const initChatCleanupCron = require("./services/chatCleanupCron");
 const initDonorAvailabilityCron = require("./services/donorAvailabilityCron");
+const initLicenceExpiryCron = require("./services/organizations/licenceExpiryCron");
 const {
   initDonationLifecycleJobs,
 } = require("./services/donationLifecycle/jobs");
@@ -123,6 +124,7 @@ if (
 ) {
   initChatCleanupCron();
   initDonorAvailabilityCron();
+  initLicenceExpiryCron();
 }
 // Durable 12-hour request expiry + "Mark Complete" reminders (services/donationLifecycle/).
 initDonationLifecycleJobs();

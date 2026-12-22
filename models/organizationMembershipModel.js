@@ -5,7 +5,7 @@ const mongoose = require("mongoose");
 // "pending" status at submission; it becomes active only when Admin verifies the
 // organization (F2). Staff invitations, more roles and revocation come in F4.
 const MEMBERSHIP_ROLES = ["owner"];
-const MEMBERSHIP_STATUSES = ["pending", "revoked"];
+const MEMBERSHIP_STATUSES = ["pending", "active", "revoked"];
 
 const membershipSchema = new mongoose.Schema(
   {

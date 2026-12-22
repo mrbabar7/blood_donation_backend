@@ -9,7 +9,9 @@ const mongoose = require("mongoose");
 // review now; verified, suspended or expired later). A partial unique index on the
 // normalized registration key makes the "one organization per registration" rule
 // hold even when two applications are submitted at the same moment.
-const ORGANIZATION_STATUSES = ["under_review", "withdrawn"];
+// under_review -> verified (approved) | rejected | withdrawn; verified <-> suspended (F2).
+// Only "verified" counts as active anywhere (services/organizations/access.js).
+const ORGANIZATION_STATUSES = ["under_review", "verified", "rejected", "suspended", "withdrawn"];
 
 const organizationSchema = new mongoose.Schema(
   {
@@ -26,6 +28,13 @@ const organizationSchema = new mongoose.Schema(
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     applicationId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationApplication", required: true },
     dedupeActive: { type: Boolean, default: true },
+    verifiedAt: { type: Date, default: null },
+    verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+    suspension: {
+      reason: { type: String, default: "" },
+      code: { type: String, default: "" }, // "admin" | "licence_expired"
+      at: { type: Date, default: null },
+    },
   },
   { timestamps: true },
 );

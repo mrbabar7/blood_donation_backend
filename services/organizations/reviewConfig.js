@@ -1,0 +1,134 @@
+// Admin review settings (feature F2: Blood Bank admin review and verification).
+
+// The checks a reviewer records. `appliesTo(app)` decides whether a check is required for
+// an application; approval needs every applicable check passed.
+const CHECKS = Object.freeze({
+  licence_details: {
+    label: "Licence details",
+    help: "Number, issuing authority and dates on the form match the licence document.",
+    appliesTo: () => true,
+  },
+  licence_document: {
+    label: "Licence document",
+    help: "The uploaded licence is legible, unaltered and issued to this organization and branch.",
+    appliesTo: () => true,
+  },
+  licence_pbta: {
+    label: "Licence valid with PBTA",
+    help: "The licence was confirmed as valid and current in the licensing authority's records.",
+    appliesTo: () => true,
+    needsMethod: true,
+  },
+  legal_registration: {
+    label: "Legal registration",
+    help: "Registration number, authority and certificate (or government notification) match the organization.",
+    appliesTo: () => true,
+  },
+  representative_identity: {
+    label: "Representative identity",
+    help: "Name and CNIC number on the form match both sides of the CNIC.",
+    appliesTo: () => true,
+  },
+  authorization: {
+    label: "Authorization to apply",
+    help: "The authorization letter is signed by the owner or the board and names this representative.",
+    appliesTo: (app) => !!(app.representative && app.representative.isOwner === false),
+  },
+});
+
+// How the PBTA record was checked (PBTA has no public API).
+const PBTA_METHODS = Object.freeze(["pbta_website", "pbta_phone", "pbta_letter", "pbta_office_visit"]);
+
+const VIDEO_METHODS = Object.freeze(["google_meet", "whatsapp_video", "zoom", "microsoft_teams", "other"]);
+const VIDEO_OUTCOMES = Object.freeze(["passed", "failed", "no_show"]);
+const VIDEO_CONFIRMATIONS = Object.freeze(["originalCnic", "originalLicence", "identityMatched", "atBranch"]);
+
+const REJECTION_REASONS = Object.freeze({
+  licence_invalid: "The licence could not be verified.",
+  licence_expired: "The licence has expired.",
+  registration_invalid: "The organization's legal registration could not be verified.",
+  identity_mismatch: "The representative's identity could not be confirmed.",
+  not_authorized: "The representative is not authorized to apply for this organization.",
+  video_failed: "The video verification was not successful.",
+  duplicate: "This organization or branch is already registered.",
+  false_information: "Some information provided was not accurate.",
+  other: "Another reason, explained in the note.",
+});
+
+// Items a reviewer can send back for correction, by wizard section.
+const CORRECTABLE = Object.freeze({
+  organization: ["legalName", "tradingName", "legalForm", "registrationNumber", "registrationAuthority"],
+  branch: ["name", "phone", "province", "city", "fullAddress", "location", "hours", "operatingDays"],
+  representative: ["fullName", "designation", "cnic", "isOwner"],
+  licence: ["number", "issueDate", "expiryDate"],
+  documents: ["licence", "legal_registration", "cnic_front", "cnic_back", "authorization_letter"],
+});
+
+// A corrected item makes the checks that depend on it unchecked again.
+function checksAffectedBy({ section, field }) {
+  if (section === "organization") return ["legal_registration"];
+  if (section === "licence") return ["licence_details", "licence_document", "licence_pbta"];
+  if (section === "representative") {
+    return field === "fullName" || field === "cnic" ? ["representative_identity", "authorization"] : ["authorization"];
+  }
+  if (section === "documents") {
+    if (field === "licence") return ["licence_details", "licence_document", "licence_pbta"];
+    if (field === "legal_registration") return ["legal_registration"];
+    if (field === "cnic_front" || field === "cnic_back") return ["representative_identity"];
+    if (field === "authorization_letter") return ["authorization"];
+  }
+  return [];
+}
+
+// Fields of a saved section that a correction item unlocks ("hours" covers the three time fields).
+function fieldsUnlockedBy(section, field) {
+  if (section === "branch" && field === "hours") return ["open24h", "openMinutes", "closeMinutes"];
+  return [field];
+}
+
+// A verified organization's owner is warned this many days before its licence expires.
+const LICENCE_WARNING_DAYS = 30;
+
+// Applicant-facing labels.
+const LABELS = Object.freeze({
+  pbta_website: "PBTA website",
+  pbta_phone: "Phone call to PBTA",
+  pbta_letter: "Letter from PBTA",
+  pbta_office_visit: "PBTA office visit",
+  google_meet: "Google Meet",
+  whatsapp_video: "WhatsApp video call",
+  zoom: "Zoom",
+  microsoft_teams: "Microsoft Teams",
+  other: "Video call",
+});
+
+function publicReviewConfig() {
+  return {
+    checks: Object.entries(CHECKS).map(([key, c]) => ({ key, label: c.label, help: c.help, needsMethod: !!c.needsMethod })),
+    pbtaMethods: PBTA_METHODS.map((key) => ({ key, label: LABELS[key] })),
+    videoMethods: VIDEO_METHODS.map((key) => ({ key, label: LABELS[key] })),
+    videoConfirmations: [
+      { key: "originalCnic", label: "Showed the original CNIC" },
+      { key: "originalLicence", label: "Showed the original licence" },
+      { key: "identityMatched", label: "Person matches the CNIC photo" },
+      { key: "atBranch", label: "Call taken at the branch" },
+    ],
+    rejectionReasons: Object.entries(REJECTION_REASONS).map(([key, label]) => ({ key, label })),
+    correctable: CORRECTABLE,
+  };
+}
+
+module.exports = {
+  CHECKS,
+  PBTA_METHODS,
+  VIDEO_METHODS,
+  VIDEO_OUTCOMES,
+  VIDEO_CONFIRMATIONS,
+  REJECTION_REASONS,
+  CORRECTABLE,
+  LICENCE_WARNING_DAYS,
+  LABELS,
+  checksAffectedBy,
+  fieldsUnlockedBy,
+  publicReviewConfig,
+};

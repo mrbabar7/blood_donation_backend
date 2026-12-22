@@ -83,6 +83,25 @@ router.get("/verification-queue", requirePermission(PERMISSIONS.APPROVE_VERIFICA
 router.post("/verification-queue/:type/:id/approve", requirePermission(PERMISSIONS.APPROVE_VERIFICATION), approveVerification);
 router.post("/verification-queue/:type/:id/reject", requirePermission(PERMISSIONS.APPROVE_VERIFICATION), rejectVerification);
 
+// Organization applications: review and verification (feature F2). Every action also
+// requires being the reviewer who claimed the application (services/organizations/review.js).
+const orgReview = require("../controllers/admin/organizationReviewController");
+const canReview = requirePermission(PERMISSIONS.APPROVE_VERIFICATION);
+router.get("/organization-applications/config", canReview, orgReview.config);
+router.get("/organization-applications", canReview, orgReview.list);
+router.get("/organization-applications/:id", canReview, orgReview.get);
+router.get("/organization-applications/:id/documents/:documentId/link", canReview, orgReview.documentLink);
+router.post("/organization-applications/:id/claim", canReview, orgReview.claim);
+router.post("/organization-applications/:id/release", canReview, orgReview.release);
+router.put("/organization-applications/:id/checks/:check", canReview, orgReview.setCheck);
+router.post("/organization-applications/:id/video", canReview, orgReview.scheduleVideo);
+router.post("/organization-applications/:id/video/outcome", canReview, orgReview.recordVideo);
+router.post("/organization-applications/:id/corrections", canReview, orgReview.requestCorrections);
+router.post("/organization-applications/:id/approve", canReview, orgReview.approve);
+router.post("/organization-applications/:id/reject", canReview, orgReview.reject);
+router.post("/organization-applications/:id/suspend", canReview, orgReview.suspend);
+router.post("/organization-applications/:id/reinstate", canReview, orgReview.reinstate);
+
 // Directory management (ongoing, all statuses — not just new submissions)
 router.get("/directories/:type", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listAll);
 router.get("/directories/:type/:id", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getEntry);

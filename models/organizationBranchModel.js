@@ -4,13 +4,15 @@ const mongoose = require("mongoose");
 // the application; more branches are added in a later feature (F5).
 // The licence key (normalized licence number) is unique among branches that count
 // for duplicate checks, so the same licence can't be registered twice.
-const BRANCH_STATUSES = ["under_review", "withdrawn"];
+const BRANCH_STATUSES = ["under_review", "active", "rejected", "withdrawn"];
 
 const branchSchema = new mongoose.Schema(
   {
     organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", required: true },
     status: { type: String, enum: BRANCH_STATUSES, default: "under_review" },
     isMain: { type: Boolean, default: false },
+    // The licence expiry date the owner was last warned about (F2 daily job), so each expiry warns once.
+    expiryWarnedFor: { type: String, default: "" },
     name: { type: String, required: true, trim: true, maxlength: 120 },
     phone: { type: String, required: true, trim: true },
     address: {

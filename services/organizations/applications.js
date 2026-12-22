@@ -16,6 +16,12 @@ const OrgEvent = require("../../models/organizationEventModel");
 const config = require("./config");
 const v = require("./validation");
 const storage = require("./documentStorage");
+const reviewConfig = require("./reviewConfig");
+
+// Statuses the applicant can still edit: a draft, or the items a reviewer sent back.
+const EDITABLE = ["draft", "changes_requested"];
+// Statuses still waiting for a decision (count as "open", can be withdrawn).
+const UNDER_REVIEW = ["submitted", "in_review", "changes_requested"];
 
 class ApplicationError extends Error {
   constructor(status, code, message, fields) {
@@ -73,9 +79,46 @@ async function currentDocuments(applicationId) {
 }
 
 /** The applicant's view of an application. Review flags are never included. */
-function toView(app, documents, { now = Date.now() } = {}) {
+/** What the applicant may see of the review: never checks, notes, flags or reviewer names. */
+function applicantReview(app, organization) {
+  const r = app.review || {};
+  const video = r.video || {};
+  const showVideo = video.status && video.status !== "not_scheduled";
+  return {
+    video: showVideo
+      ? {
+          status: video.status,
+          scheduledAt: video.scheduledAt,
+          method: video.method,
+          methodLabel: reviewConfig.LABELS[video.method] || "Video call",
+          link: video.status === "scheduled" ? video.link || "" : "",
+          instructions: video.status === "scheduled" ? video.instructions || "" : "",
+        }
+      : null,
+    corrections: app.status === "changes_requested" ? (r.corrections || []).map((c) => ({ ...c })) : [],
+    correctionMessage: app.status === "changes_requested" ? r.correctionMessage || "" : "",
+    rejection:
+      app.status === "rejected"
+        ? {
+            reasons: (r.rejection && r.rejection.reasons ? r.rejection.reasons : []).map(
+              (k) => reviewConfig.REJECTION_REASONS[k] || k,
+            ),
+            note: (r.rejection && r.rejection.note) || "",
+          }
+        : null,
+    decidedAt: r.decidedAt || null,
+    organizationStatus: organization ? organization.status : null,
+    suspension:
+      organization && organization.status === "suspended"
+        ? { reason: (organization.suspension && organization.suspension.reason) || "", at: organization.suspension && organization.suspension.at }
+        : null,
+  };
+}
+
+function toView(app, documents, { now = Date.now(), organization = null } = {}) {
   const authority = app.branch && app.branch.province ? config.licensingAuthorityFor(app.branch.province, app.type) : null;
-  const missing = app.status === "draft" ? v.missingItems(app, documents, { now }) : [];
+  const editable = EDITABLE.includes(app.status);
+  const missing = editable ? v.missingItems(app, documents, { now }) : [];
   return {
     id: String(app._id),
     type: app.type,
@@ -97,12 +140,16 @@ function toView(app, documents, { now = Date.now() } = {}) {
       uploadedAt: d.createdAt,
     })),
     missing,
-    canEdit: app.status === "draft",
-    canSubmit: app.status === "draft" && missing.length === 0,
-    canWithdraw: app.status === "submitted",
+    canEdit: editable,
+    canSubmit: editable && missing.length === 0,
+    canWithdraw: UNDER_REVIEW.includes(app.status),
+    // While corrections are requested, only these items can change.
+    editableItems: app.status === "changes_requested" ? ((app.review && app.review.corrections) || []).map((c) => ({ section: c.section, field: c.field })) : null,
+    review: applicantReview(app, organization),
     createdAt: app.createdAt,
     updatedAt: app.updatedAt,
     submittedAt: app.submittedAt,
+    resubmittedAt: app.resubmittedAt || null,
     withdrawnAt: app.withdrawnAt,
   };
 }
@@ -120,6 +167,32 @@ function requireDraft(app) {
   }
 }
 
+function requireEditable(app) {
+  if (!EDITABLE.includes(app.status)) {
+    throw new ApplicationError(409, "NOT_EDITABLE", "This application is with our team and can't be changed right now.");
+  }
+}
+
+/** While corrections are requested: the fields of `section` the reviewer unlocked. */
+function unlockedFields(app, section) {
+  const out = new Set();
+  for (const c of (app.review && app.review.corrections) || []) {
+    if (c.section === section) reviewConfig.fieldsUnlockedBy(section, c.field).forEach((f) => out.add(f));
+  }
+  return out;
+}
+
+function documentUnlocked(app, kind) {
+  if (app.status === "draft") return true;
+  return ((app.review && app.review.corrections) || []).some((c) => c.section === "documents" && c.field === kind);
+}
+
+const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+
+async function organizationOf(app) {
+  return app.organizationId ? Organization.findById(app.organizationId).select("status suspension").lean() : null;
+}
+
 // ---- operations -----------------------------------------------------------------
 
 async function createApplication(user, { type } = {}, { now = Date.now() } = {}) {
@@ -130,7 +203,7 @@ async function createApplication(user, { type } = {}, { now = Date.now() } = {})
   if (!config.OPEN_TYPES.includes(type)) {
     throw new ApplicationError(400, "TYPE_NOT_OPEN", "Registration for this type of organization isn't open yet.");
   }
-  const open = await Application.countDocuments({ applicantId: user._id, status: { $in: ["draft", "submitted"] } });
+  const open = await Application.countDocuments({ applicantId: user._id, status: { $in: ["draft", ...UNDER_REVIEW] } });
   if (open >= config.MAX_OPEN_APPLICATIONS) {
     throw new ApplicationError(409, "TOO_MANY_OPEN", `You can have up to ${config.MAX_OPEN_APPLICATIONS} open applications. Finish or discard one first.`);
   }
@@ -142,12 +215,15 @@ async function createApplication(user, { type } = {}, { now = Date.now() } = {})
 async function listMine(userId, { now = Date.now() } = {}) {
   const apps = await Application.find({ applicantId: userId }).sort({ updatedAt: -1 }).limit(20).lean();
   const docs = await OrgDocument.find({ applicationId: { $in: apps.map((a) => a._id) }, status: "current" }).lean();
-  return apps.map((a) => toView(a, docs.filter((d) => String(d.applicationId) === String(a._id)), { now }));
+  const orgIds = apps.map((a) => a.organizationId).filter(Boolean);
+  const orgs = orgIds.length ? await Organization.find({ _id: { $in: orgIds } }).select("status suspension").lean() : [];
+  const orgOf = (a) => orgs.find((o) => String(o._id) === String(a.organizationId)) || null;
+  return apps.map((a) => toView(a, docs.filter((d) => String(d.applicationId) === String(a._id)), { now, organization: orgOf(a) }));
 }
 
 async function getMine(userId, id, { now = Date.now() } = {}) {
   const app = await loadOwn(userId, id);
-  return toView(app, await currentDocuments(app._id), { now });
+  return toView(app, await currentDocuments(app._id), { now, organization: await organizationOf(app) });
 }
 
 /**
@@ -159,29 +235,45 @@ async function saveSection(userId, id, section, data, { revision, now = Date.now
   const def = SECTIONS[section];
   if (!def) throw new ApplicationError(400, "BAD_SECTION", "Unknown section.");
   const app = await loadOwn(userId, id);
-  requireDraft(app);
+  requireEditable(app);
   if (revision !== undefined && revision !== null && Number(revision) !== app.revision) {
     throw new ApplicationError(409, "STALE", "This application was changed elsewhere. Reload it and try again.");
   }
   const r = def.validate(data || {}, app, now);
   if (!r.ok) throw new ApplicationError(400, "INVALID", "Some details need fixing.", r.errors);
 
+  let value = r.value;
+  if (app.status === "changes_requested") {
+    // Unchanged fields are ignored; a changed field the reviewer didn't send back is refused.
+    const unlocked = unlockedFields(app, section);
+    const stored = app[section] || {};
+    value = {};
+    const locked = {};
+    for (const [k, val] of Object.entries(r.value)) {
+      if (same(val, stored[k])) continue;
+      if (unlocked.has(k)) value[k] = val;
+      else locked[k] = "Our team didn't ask for this to change.";
+    }
+    if (Object.keys(locked).length) throw new ApplicationError(400, "NOT_REQUESTED", "Only the items our team sent back can be changed.", locked);
+  }
+
   const $set = {};
-  for (const [k, val] of Object.entries(r.value)) $set[`${section}.${k}`] = val;
+  for (const [k, val] of Object.entries(value)) $set[`${section}.${k}`] = val;
   const updated = await Application.findOneAndUpdate(
-    { _id: app._id, applicantId: userId, status: "draft", revision: app.revision },
+    { _id: app._id, applicantId: userId, status: app.status, revision: app.revision },
     { $set, $inc: { revision: 1 } },
     { new: true, lean: true },
   );
   if (!updated) throw new ApplicationError(409, "STALE", "This application was changed elsewhere. Reload it and try again.");
-  await logEvent(updated, userId, "section_saved", { section, fields: Object.keys(r.value) });
-  return toView(updated, await currentDocuments(updated._id), { now });
+  await logEvent(updated, userId, "section_saved", { section, fields: Object.keys(value) });
+  return toView(updated, await currentDocuments(updated._id), { now, organization: await organizationOf(updated) });
 }
 
 async function uploadDocument(userId, id, kind, file, { now = Date.now() } = {}) {
   if (!config.DOCUMENT_KINDS[kind]) throw new ApplicationError(400, "BAD_KIND", "Unknown document type.");
   const app = await loadOwn(userId, id);
-  requireDraft(app);
+  requireEditable(app);
+  if (!documentUnlocked(app, kind)) throw new ApplicationError(400, "NOT_REQUESTED", "Only the documents our team sent back can be changed.");
   const checked = storage.checkDocumentFile(file);
   const store = storage.getDocumentStorage();
   const saved = await store.save(file, checked);
@@ -217,8 +309,9 @@ async function uploadDocument(userId, id, kind, file, { now = Date.now() } = {})
     }
     throw err;
   }
-  // A replaced draft document is not needed by anyone: delete the file, keep the row.
-  if (previous) await store.remove(previous.storage).catch((e) => console.error("document cleanup failed:", e.message));
+  // A replaced draft document is not needed by anyone: delete the file, keep the row. A document
+  // the reviewer already saw (a correction) keeps its file, so the review history stays complete.
+  if (previous && app.status === "draft") await store.remove(previous.storage).catch((e) => console.error("document cleanup failed:", e.message));
   await Application.updateOne({ _id: app._id }, { $inc: { revision: 1 } });
   await logEvent(app, userId, previous ? "document_replaced" : "document_uploaded", { kind, documentId: doc._id });
   return getMine(userId, id, { now });
@@ -226,15 +319,19 @@ async function uploadDocument(userId, id, kind, file, { now = Date.now() } = {})
 
 async function removeDocument(userId, id, documentId, { now = Date.now() } = {}) {
   const app = await loadOwn(userId, id);
-  requireDraft(app);
+  requireEditable(app);
   if (!isId(documentId)) throw new ApplicationError(404, "NOT_FOUND", "Document not found.");
+  const current = await OrgDocument.findOne({ _id: documentId, applicationId: app._id, status: "current" }).select("kind").lean();
+  if (current && !documentUnlocked(app, current.kind)) {
+    throw new ApplicationError(400, "NOT_REQUESTED", "Only the documents our team sent back can be changed.");
+  }
   const doc = await OrgDocument.findOneAndUpdate(
     { _id: documentId, applicationId: app._id, status: "current" },
     { $set: { status: "removed", endedAt: new Date(now) } },
     { new: true },
   );
   if (!doc) throw new ApplicationError(404, "NOT_FOUND", "Document not found.");
-  await storage.getDocumentStorage().remove(doc.storage).catch((e) => console.error("document cleanup failed:", e.message));
+  if (app.status === "draft") await storage.getDocumentStorage().remove(doc.storage).catch((e) => console.error("document cleanup failed:", e.message));
   await Application.updateOne({ _id: app._id }, { $inc: { revision: 1 } });
   await logEvent(app, userId, "document_removed", { kind: doc.kind, documentId: doc._id });
   return getMine(userId, id, { now });
@@ -285,6 +382,7 @@ async function reviewFlagsFor(branchData, addrKey) {
 
 async function submit(userId, id, { declarationAccepted, revision, now = Date.now() } = {}) {
   const app = await loadOwn(userId, id);
+  if (app.status === "changes_requested") return resubmit(userId, app, { declarationAccepted, revision, now });
   requireDraft(app);
   if (revision !== undefined && revision !== null && Number(revision) !== app.revision) {
     throw new ApplicationError(409, "STALE", "This application was changed elsewhere. Reload it and try again.");
@@ -398,18 +496,146 @@ async function submit(userId, id, { declarationAccepted, revision, now = Date.no
     throw new ApplicationError(409, "STALE", "This application was changed elsewhere. Reload it and try again.");
   }
   await logEvent(submitted, userId, "submitted", { organizationId: org._id, branchId: branch._id, flags: flags.map((f) => f.code) });
+  notifyReviewers(submitted, "submitted");
   return toView(submitted, docs, { now });
+}
+
+/**
+ * Sends a corrected application back to the review queue. Everything is validated again,
+ * the organization and branch records are brought in line with the corrected details, and
+ * duplicates are checked against every other organization. The same reviewer keeps it.
+ */
+async function resubmit(userId, app, { declarationAccepted, revision, now }) {
+  if (revision !== undefined && revision !== null && Number(revision) !== app.revision) {
+    throw new ApplicationError(409, "STALE", "This application was changed elsewhere. Reload it and try again.");
+  }
+  if (declarationAccepted !== true) {
+    throw new ApplicationError(400, "DECLARATION_REQUIRED", "Confirm the declaration before submitting.");
+  }
+  const docs = await currentDocuments(app._id);
+  const missing = v.missingItems(app, docs, { now });
+  if (missing.length) throw new ApplicationError(400, "INCOMPLETE", "Some required details or documents are missing.", { missing });
+  const errors = revalidateAll(app, now);
+  if (Object.keys(errors).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", errors);
+
+  const province = app.branch.province;
+  const authority = config.licensingAuthorityFor(province, app.type);
+  if (!config.isProvinceEnabled(province) || !authority) {
+    throw new ApplicationError(400, "PROVINCE_NOT_OPEN", `Registration isn't available in ${province} yet.`);
+  }
+  const form = v.legalFormOf(app.organization.legalForm);
+  const registrationKey = form.registrationRequired && app.organization.registrationNumber
+    ? `${form.key}:${v.normalizeKey(app.organization.registrationNumber)}`
+    : "";
+  const licenceKey = `${authority.code}:${v.normalizeKey(app.licence.number)}`;
+  const addrKey = addressKey(app.branch.fullAddress, app.branch.city);
+
+  if (await Branch.exists({ _id: { $ne: app.branchId }, dedupeActive: true, "licence.key": licenceKey })) {
+    throw new ApplicationError(409, "DUPLICATE_LICENCE", "This licence number is already registered. If you believe this is wrong, contact support.");
+  }
+  if (registrationKey && (await Organization.exists({ _id: { $ne: app.organizationId }, dedupeActive: true, registrationKey }))) {
+    throw new ApplicationError(409, "DUPLICATE_ORGANIZATION", "An organization with this registration number is already registered. If you believe this is wrong, contact support.");
+  }
+  const flags = (await reviewFlagsFor(app.branch, addrKey)).filter((f) => String(f.relatedBranchId) !== String(app.branchId));
+
+  try {
+    await Organization.updateOne(
+      { _id: app.organizationId },
+      {
+        $set: {
+          legalName: app.organization.legalName,
+          tradingName: app.organization.tradingName || "",
+          legalForm: form.key,
+          registrationNumber: app.organization.registrationNumber || "",
+          registrationAuthority: app.organization.registrationAuthority || "",
+          registrationKey,
+          province,
+        },
+      },
+    );
+    await Branch.updateOne(
+      { _id: app.branchId },
+      {
+        $set: {
+          name: app.branch.name,
+          phone: app.branch.phone,
+          address: { province, city: app.branch.city, fullAddress: app.branch.fullAddress, key: addrKey },
+          location: app.branch.location,
+          open24h: !!app.branch.open24h,
+          openMinutes: app.branch.open24h ? null : app.branch.openMinutes,
+          closeMinutes: app.branch.open24h ? null : app.branch.closeMinutes,
+          operatingDays: app.branch.operatingDays,
+          licence: {
+            number: app.licence.number,
+            key: licenceKey,
+            authorityCode: authority.code,
+            authorityName: authority.name,
+            issueDate: app.licence.issueDate,
+            expiryDate: app.licence.expiryDate,
+          },
+        },
+      },
+    );
+  } catch (err) {
+    if (err && err.code === 11000) {
+      const licence = /licence\.key/.test(String(err.message));
+      throw new ApplicationError(409, licence ? "DUPLICATE_LICENCE" : "DUPLICATE_ORGANIZATION", licence
+        ? "This licence number is already registered. If you believe this is wrong, contact support."
+        : "An organization with this registration number is already registered. If you believe this is wrong, contact support.");
+    }
+    throw err;
+  }
+
+  // Checks that depend on a corrected item are cleared for the reviewer to do again.
+  const $set = {
+    status: "submitted",
+    resubmittedAt: new Date(now),
+    declarationAccepted: true,
+    reviewFlags: flags,
+    "review.corrections": [],
+    "review.correctionMessage": "",
+  };
+  const reset = new Set();
+  for (const c of (app.review && app.review.corrections) || []) reviewConfig.checksAffectedBy(c).forEach((k) => reset.add(k));
+  for (const k of reset) $set[`review.checks.${k}`] = {};
+  const updated = await Application.findOneAndUpdate(
+    { _id: app._id, applicantId: userId, status: "changes_requested", revision: app.revision },
+    { $set, $inc: { revision: 1 } },
+    { new: true, lean: true },
+  );
+  if (!updated) throw new ApplicationError(409, "STALE", "This application was changed elsewhere. Reload it and try again.");
+  await logEvent(updated, userId, "resubmitted", { checksReset: [...reset], flags: flags.map((f) => f.code) });
+  notifyReviewers(updated, "resubmitted");
+  return toView(updated, docs, { now, organization: await organizationOf(updated) });
+}
+
+/** Tells reviewers in the dashboard that an application is waiting. Never blocks the applicant. */
+function notifyReviewers(app, what) {
+  try {
+    const name = (app.organization && (app.organization.tradingName || app.organization.legalName)) || "A blood bank";
+    require("../adminNotificationService").notifyAdmins({
+      type: what === "resubmitted" ? "org_application_resubmitted" : "org_application_submitted",
+      category: "verification",
+      severity: "warning",
+      title: what === "resubmitted" ? "Corrected blood bank application" : "New blood bank application",
+      message: name,
+      link: `/organization-applications/${app._id}`,
+      meta: { model: "OrganizationApplication", id: String(app._id) },
+    });
+  } catch (err) {
+    console.error("reviewer notification failed:", err.message);
+  }
 }
 
 async function withdraw(userId, id, { now = Date.now() } = {}) {
   const app = await loadOwn(userId, id);
-  if (app.status !== "submitted") throw new ApplicationError(409, "NOT_WITHDRAWABLE", "Only a submitted application can be withdrawn.");
+  if (!UNDER_REVIEW.includes(app.status)) throw new ApplicationError(409, "NOT_WITHDRAWABLE", "Only an application under review can be withdrawn.");
   const updated = await Application.findOneAndUpdate(
-    { _id: app._id, applicantId: userId, status: "submitted" },
+    { _id: app._id, applicantId: userId, status: { $in: UNDER_REVIEW } },
     { $set: { status: "withdrawn", withdrawnAt: new Date(now) }, $inc: { revision: 1 } },
     { new: true, lean: true },
   );
-  if (!updated) throw new ApplicationError(409, "NOT_WITHDRAWABLE", "Only a submitted application can be withdrawn.");
+  if (!updated) throw new ApplicationError(409, "NOT_WITHDRAWABLE", "Only an application under review can be withdrawn.");
   await endOrganization(updated, now, "withdrawn_by_applicant");
   await logEvent(updated, userId, "withdrawn");
   return toView(updated, await currentDocuments(updated._id), { now });
@@ -448,7 +674,7 @@ async function removeAllFiles(applicationId) {
  * withdrawn so nothing stays under review for a person who no longer exists.
  */
 async function closeForAccount(userId, { now = Date.now() } = {}) {
-  const apps = await Application.find({ applicantId: userId, status: { $in: ["draft", "submitted"] } }).lean();
+  const apps = await Application.find({ applicantId: userId, status: { $in: ["draft", ...UNDER_REVIEW] } }).lean();
   for (const app of apps) {
     if (app.status === "draft") {
       await Application.deleteOne({ _id: app._id, status: "draft" });
@@ -456,7 +682,7 @@ async function closeForAccount(userId, { now = Date.now() } = {}) {
       await logEvent(app, userId, "draft_discarded", { reason: "account_deleted" });
     } else {
       const updated = await Application.findOneAndUpdate(
-        { _id: app._id, status: "submitted" },
+        { _id: app._id, status: { $in: UNDER_REVIEW } },
         { $set: { status: "withdrawn", withdrawnAt: new Date(now) }, $inc: { revision: 1 } },
         { new: true, lean: true },
       );
@@ -471,6 +697,11 @@ async function closeForAccount(userId, { now = Date.now() } = {}) {
 
 module.exports = {
   ApplicationError,
+  EDITABLE,
+  UNDER_REVIEW,
+  currentDocuments,
+  endOrganization,
+  logEvent,
   SECTIONS,
   NEARBY_BRANCH_METRES,
   addressKey,

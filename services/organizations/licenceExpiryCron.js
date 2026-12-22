@@ -1,0 +1,27 @@
+const cron = require("node-cron");
+const { runLicenceExpiry } = require("./review");
+
+// Daily at 02:10 Pakistan time (21:10 UTC): suspend verified organizations whose licence
+// expired and warn owners 30 days ahead (feature F2). Also runs shortly after boot so a
+// server that was down at the scheduled time catches up. Safe to run repeatedly.
+let running = false;
+async function run() {
+  if (running) return;
+  running = true;
+  try {
+    const r = await runLicenceExpiry();
+    if (r.suspended || r.warned) console.log(`[licence-expiry] suspended ${r.suspended}, warned ${r.warned}`);
+  } catch (err) {
+    console.error("[licence-expiry] error:", err.message);
+  } finally {
+    running = false;
+  }
+}
+
+const initLicenceExpiryCron = () => {
+  cron.schedule("10 21 * * *", run, { timezone: "UTC" });
+  setTimeout(run, 30000).unref?.();
+};
+
+module.exports = initLicenceExpiryCron;
+module.exports.run = run;
