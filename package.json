@@ -17,7 +17,7 @@
     "test:session": "node --test tests/sessionLogic.test.js tests/sessionService.test.js",
     "test:heroes": "node --test tests/ourHeroes.test.js",
     "test:directory": "node --test tests/directoryValidation.test.js",
-    "test:organizations": "node --test tests/organizationValidation.test.js tests/organizationApplications.db.test.js tests/organizationReview.db.test.js tests/organizationGovernance.db.test.js tests/organizationDashboard.db.test.js tests/organizationTeam.db.test.js tests/organizationBranches.db.test.js tests/organizationInventory.db.test.js",
+    "test:organizations": "node --test tests/organizationValidation.test.js tests/organizationApplications.db.test.js tests/organizationReview.db.test.js tests/organizationGovernance.db.test.js tests/organizationDashboard.db.test.js tests/organizationTeam.db.test.js tests/organizationBranches.db.test.js tests/organizationInventory.db.test.js tests/bloodBankDiscovery.db.test.js",
     "test:authprovider": "node --test tests/authProvider.test.js",
     "test:security": "node --test tests/socketSecurity.test.js tests/chatRetention.test.js tests/legacyClientNotice.test.js tests/callAuth.test.js tests/sessionService.test.js",
     "test": "echo \"Error: no test specified\" && exit 1"

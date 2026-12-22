@@ -12,7 +12,10 @@
 //    Response adds { hasMore, nextCursor } and, on the first page only, `total` (the
 //    number of listings matching the query).
 //  - Optional filters (paginated mode): `search` (name/address, case-insensitive,
-//    literal match), `hasOPlus=1` (blood banks only: O+ stock not "none").
+//    literal match), `bloodGroup=B-` (blood banks only: that group's stock not "none";
+//    `minLevel=medium` asks for at least that level), `hasOPlus=1` (older form of
+//    bloodGroup=O+).
+//  - `toPublic` (optional) turns each stored listing into what the public may see.
 const mongoose = require("mongoose");
 const { withDistance, haversineKm, validCoord } = require("./geo");
 const { cached } = require("./ttlCache");
@@ -46,14 +49,18 @@ function decodeNearCursor(raw) {
   }
 }
 
-async function listDirectory({ Model, key, baseFilter, req, res, supportsStock = false }) {
+const BLOOD_GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
+const LEVELS_FROM = { low: ["low", "medium", "high"], medium: ["medium", "high"], high: ["high"] };
+
+async function listDirectory({ Model, key, baseFilter, req, res, supportsStock = false, toPublic = (x) => x }) {
   const q = req.query || {};
+  const send = (status, body) => res.status(status).json(body.data ? { ...body, data: body.data.map(toPublic) } : body);
 
   // ---- legacy (unpaginated) ----------------------------------------------------
   if (q.limit === undefined) {
     const all = await cached(`directory:${key}`, DIRECTORY_CACHE_MS, () => Model.find(baseFilter).sort({ createdAt: -1 }).lean());
     const items = withDistance(all, q);
-    return res.status(200).json({ success: true, count: items.length, data: items });
+    return send(200, { success: true, count: items.length, data: items });
   }
 
   // ---- paginated -----------------------------------------------------------------
@@ -65,7 +72,11 @@ async function listDirectory({ Model, key, baseFilter, req, res, supportsStock =
     and.push({ $or: [{ name: re }, { address: re }] });
   }
   const hasOPlus = supportsStock && (q.hasOPlus === "1" || q.hasOPlus === "true");
-  if (hasOPlus) and.push({ stock: { $elemMatch: { bloodGroup: "O+", level: { $ne: "none" } } } });
+  const group = supportsStock && BLOOD_GROUPS.includes(q.bloodGroup) ? q.bloodGroup : hasOPlus ? "O+" : null;
+  if (group) {
+    const levels = LEVELS_FROM[q.minLevel] || LEVELS_FROM.low;
+    and.push({ stock: { $elemMatch: { bloodGroup: group, level: { $in: levels } } } });
+  }
   const queryFilter = and.length ? { ...baseFilter, $and: and } : { ...baseFilter };
 
   const lat = parseFloat(q.lat);
@@ -100,7 +111,7 @@ async function listDirectory({ Model, key, baseFilter, req, res, supportsStock =
     const byId = new Map(docs.map((d) => [String(d._id), d]));
     const ordered = pageRanks.map((r) => byId.get(r.id)).filter(Boolean);
     const last = pageRanks[pageRanks.length - 1];
-    return res.status(200).json({
+    return send(200, {
       success: true,
       data: withDistance(ordered, coordsOnly),
       hasMore,
@@ -126,7 +137,7 @@ async function listDirectory({ Model, key, baseFilter, req, res, supportsStock =
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
-  return res.status(200).json({
+  return send(200, {
     success: true,
     data: withDistance(page, coordsOnly),
     hasMore,

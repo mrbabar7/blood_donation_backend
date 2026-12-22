@@ -30,6 +30,17 @@ const PUBLIC_BLOOD_BANK_FILTER = Object.freeze({
 
 const isLegacyBloodBank = (bank) => !!bank && !bank.organizationId;
 
+// Fields of a stored listing the public never sees: who owns it and internal state.
+const PRIVATE_LISTING_FIELDS = ["user", "suspendReason", "isSuspended", "__v"];
+
+/** A blood bank listing as shown to people searching (F7). */
+function publicBloodBank(doc) {
+  if (!doc) return doc;
+  const out = { ...doc };
+  for (const k of PRIVATE_LISTING_FIELDS) delete out[k];
+  return out;
+}
+
 /** Whether a blood bank may be shown to the public and take reservations. */
 function isPublicBloodBank(bank) {
   return !!bank && !!bank.organizationId && bank.isVerified === true && bank.isSuspended !== true;
@@ -196,6 +207,8 @@ async function closeLegacyReservations({ now = Date.now(), limit = 500 } = {}) {
 }
 
 module.exports = {
+  publicBloodBank,
+  PRIVATE_LISTING_FIELDS,
   closeLegacyReservations,
   PUBLIC_BLOOD_BANK_FILTER,
   LEGACY_MESSAGE,
