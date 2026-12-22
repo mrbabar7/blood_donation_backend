@@ -21,9 +21,8 @@ const base = (over = {}) => ({
   ...over,
 });
 
-test("only the three supported organization types exist (no NGO, no Partner)", () => {
+test("only the three supported organization types exist", () => {
   assert.deepEqual(Object.keys(ORG_TYPES).sort(), ["ambulance", "bloodbank", "hospital"]);
-  assert.ok(!/partner|ngo/i.test(JSON.stringify(ORG_TYPES)));
 });
 
 test("a complete manual address validates and is normalized", () => {

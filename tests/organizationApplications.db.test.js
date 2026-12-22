@@ -164,7 +164,7 @@ test("only signed-in, verified people can start; only open types; at most 3 open
   assert.equal(r1.body.code, "ACCOUNT_NOT_VERIFIED");
   const u = await makeUser();
   assert.equal((await call(u, "POST", "/organizations/applications", { type: "hospital" })).body.code, "TYPE_NOT_OPEN");
-  assert.equal((await call(u, "POST", "/organizations/applications", { type: "ngo" })).body.code, "BAD_TYPE");
+  assert.equal((await call(u, "POST", "/organizations/applications", { type: "pharmacy" })).body.code, "BAD_TYPE");
   for (let i = 0; i < 3; i++) await createApp(u);
   const r4 = await call(u, "POST", "/organizations/applications", { type: "bloodbank" });
   assert.equal(r4.status, 409);

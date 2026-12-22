@@ -41,7 +41,7 @@ test("drafts may hold empty fields, but a filled field must be valid", () => {
   assert.equal(r.ok, true);
   assert.deepEqual(r.value, { legalName: "", registrationNumber: "" });
   assert.equal(v.validateOrganization({ legalName: "A" }).ok, false);
-  assert.equal(v.validateOrganization({ legalForm: "ngo" }).ok, false);
+  assert.equal(v.validateOrganization({ legalForm: "club" }).ok, false);
   assert.equal(v.validateOrganization({ registrationNumber: "RC#12" }).ok, false);
   assert.equal(v.validateOrganization({ registrationNumber: "RC-12/2020" }).ok, true);
 });

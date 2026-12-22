@@ -1,7 +1,7 @@
 # Directory refactor: three organization types, structured address, no live tracking
 
 ## What changed
-- **Types:** only Hospital, Ambulance and Blood Bank can be created. NGO was removed from the product completely (models, routes, screens and admin pages); `scripts/removeNgoData.js` deletes leftover NGO data from a development database and development storage (guarded against production). `formType` is set by the server and can no longer be chosen by the client.
+- **Types:** only Hospital, Ambulance and Blood Bank can be created. `formType` is set by the server and can no longer be chosen by the client.
 - **Address:** requests carry `addressDetails { province, city, fullAddress, source: "manual" | "gps" }`. Coordinates stay in `location`.
   The legacy `address` string is still stored (composed as "Street, City, Province") so older clients, search and directions keep working.
   Province, city and full address are all required; `source: "gps"` additionally requires valid coordinates. Sending `location: null` on update clears stored coordinates.
