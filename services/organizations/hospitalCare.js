@@ -419,7 +419,8 @@ async function publicCare(listingId, { now = Date.now() } = {}) {
   const Hospital = require("../../models/hospitalModel");
   const l = await Hospital.findById(listingId).select("organizationId branchId isVerified isSuspended name phone").lean();
   if (!l || l.isVerified !== true || l.isSuspended === true) throw new ApplicationError(404, "NOT_FOUND", "Hospital not found.");
-  if (!l.organizationId || !l.branchId) return { bookable: false, departments: [], beds: null, staleHours: LIMITS.staleHours };
+  const hospital = { name: l.name, phone: l.phone };
+  if (!l.organizationId || !l.branchId) return { hospital, bookable: false, departments: [], beds: null, staleHours: LIMITS.staleHours };
   const [depts, avail, org] = await Promise.all([
     Department.find({ branchId: l.branchId, current: true }).sort({ key: 1, name: 1 }).lean(),
     Availability.findOne({ branchId: l.branchId }).lean(),
@@ -427,6 +428,7 @@ async function publicCare(listingId, { now = Date.now() } = {}) {
   ]);
   const open = !!org && org.status === "verified";
   return {
+    hospital,
     bookable: open,
     departments: depts.map((d) => departmentView(d)).filter((d) => d.services.length || d.phone),
     beds: avail ? { ...bedsView(avail, now), revision: undefined, updatedByName: undefined } : null,
