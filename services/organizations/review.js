@@ -54,7 +54,18 @@ async function record(app, admin, type, data = {}, actorType = "admin") {
   } catch (err) {
     console.error("organization event log failed:", err.message);
   }
+  // The organization's own feed (F3) shows decisions about it, without the reviewer's name.
+  if (app.organizationId && ORG_FEED.has(type)) {
+    await require("./activity").record({
+      organizationId: app.organizationId,
+      type: `organization_${type}`,
+      actor: admin,
+      actorType: admin ? "admin" : "system",
+      data: type === "suspended" ? { reason: data.reason === "licence_expired" ? "licence_expired" : "admin" } : type === "licence_expiry_warning" ? { expiryDate: data.expiryDate } : {},
+    });
+  }
 }
+const ORG_FEED = new Set(["approved", "suspended", "reinstated", "licence_expiry_warning"]);
 
 function displayName(app) {
   return (app.organization && (app.organization.tradingName || app.organization.legalName)) || "your blood bank";

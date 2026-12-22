@@ -78,10 +78,21 @@ const updateBank = async (req, res) => {
     if (resolvedImage !== undefined) updateBody.image = resolvedImage;
     else delete updateBody.image;
 
+    if (updateBody.stock !== undefined) updateBody.stockUpdatedAt = new Date();
     const updated = await BloodBankModel.findByIdAndUpdate(existing._id, { $set: updateBody }, {
       new: true,
       runValidators: true,
     });
+    if (updated && updated.organizationId && updateBody.stock !== undefined) {
+      await require("../../services/organizations/activity").record({
+        organizationId: updated.organizationId,
+        branchId: updated.branchId,
+        type: "stock_updated",
+        actor: { _id: req.user.id || req.user._id, name: req.user.name },
+        data: { low: (updated.stock || []).filter((x) => x.level === "low" || x.level === "none").map((x) => x.bloodGroup) },
+      });
+      require("../../services/organizations/listing").clearDirectoryCaches();
+    }
 
     res.json({ success: true, data: updated });
   } catch (error) {

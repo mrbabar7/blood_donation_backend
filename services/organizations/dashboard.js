@@ -1,0 +1,186 @@
+// The provider dashboard of a verified organization (F3): one call that tells a member
+// where their organization stands and what needs attention, limited to what their role
+// may see and the branches they work at.
+const Branch = require("../../models/organizationBranchModel");
+const Membership = require("../../models/organizationMembershipModel");
+const Request = require("../../models/organizationRequestModel");
+const BloodBank = require("../../models/bankModel");
+const Reservation = require("../../models/reservationModel");
+const members = require("./members");
+const activity = require("./activity");
+const v = require("./validation");
+const { isPublicBloodBank } = require("./listing");
+
+const GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
+const DAY = 24 * 3600 * 1000;
+// Thresholds for the attention list.
+const LIMITS = Object.freeze({
+  licenceCriticalDays: 14,
+  licenceWarningDays: 60,
+  reservationWaitMinutes: 120,
+  stockStaleDays: 3,
+});
+
+function daysBetween(fromIso, toIso) {
+  return Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / DAY);
+}
+
+/** Start of today in Pakistan time, as a Date. */
+function pktMidnight(now) {
+  return new Date(Date.parse(`${v.pktToday(now)}T00:00:00+05:00`));
+}
+
+function stockView(listing) {
+  const levels = new Map((listing && listing.stock ? listing.stock : []).map((s) => [s.bloodGroup, s.level]));
+  return GROUPS.map((g) => ({ bloodGroup: g, level: levels.get(g) || "none" }));
+}
+
+/**
+ * The dashboard for `user` in `orgId`. `branchId` narrows reservations, stock and the feed
+ * to one branch; without it the member sees every branch they work at.
+ */
+async function overview(user, orgId, { branchId = null, now = Date.now() } = {}) {
+  const { membership, org } = await members.requireOrgPermission(user._id, orgId, "org.view");
+  const role = membership.role;
+  const can = (p) => members.roleCan(role, p);
+  const today = v.pktToday(now);
+
+  const allBranches = await Branch.find({ organizationId: org._id, status: { $in: ["active", "under_review"] } })
+    .sort({ isMain: -1, createdAt: 1 })
+    .lean();
+  const myBranches = allBranches.filter((b) => members.coversBranch(membership, b._id));
+  if (branchId && !myBranches.some((b) => String(b._id) === String(branchId))) {
+    throw new (require("./applications").ApplicationError)(403, "NOT_YOUR_BRANCH", "You don't work at this branch.");
+  }
+  const scope = branchId ? myBranches.filter((b) => String(b._id) === String(branchId)) : myBranches;
+  const scopeIds = scope.map((b) => b._id);
+  const listings = await BloodBank.find({ organizationId: org._id, branchId: { $in: myBranches.map((b) => b._id) } })
+    .select("branchId stock stockUpdatedAt createdAt isVerified isSuspended organizationId")
+    .lean();
+  const listingOf = (b) => listings.find((l) => String(l.branchId) === String(b._id)) || null;
+
+  const branches = myBranches.map((b) => {
+    const l = listingOf(b);
+    return {
+      id: String(b._id),
+      name: b.name,
+      city: b.address.city,
+      isMain: !!b.isMain,
+      status: b.status,
+      licence: { number: b.licence.number, expiryDate: b.licence.expiryDate, daysLeft: daysBetween(today, b.licence.expiryDate) },
+      listed: !!(l && isPublicBloodBank(l)),
+      stock: can("inventory.view") ? stockView(l) : null,
+      stockUpdatedAt: l ? l.stockUpdatedAt || null : null,
+    };
+  });
+
+  // Reservations, for roles that see them.
+  let reservations = null;
+  if (can("reservations.view")) {
+    const bankIds = listings.filter((l) => scopeIds.some((id) => String(id) === String(l.branchId))).map((l) => l._id);
+    const since = pktMidnight(now);
+    const [pending, confirmedToday, declinedToday, oldest, recent] = await Promise.all([
+      Reservation.countDocuments({ bankId: { $in: bankIds }, status: "pending" }),
+      Reservation.countDocuments({ bankId: { $in: bankIds }, status: "confirmed", respondedAt: { $gte: since } }),
+      Reservation.countDocuments({ bankId: { $in: bankIds }, status: "declined", respondedAt: { $gte: since } }),
+      Reservation.findOne({ bankId: { $in: bankIds }, status: "pending" }).sort({ createdAt: 1 }).select("createdAt").lean(),
+      Reservation.find({ bankId: { $in: bankIds }, status: "pending" }).sort({ createdAt: 1 }).limit(5).lean(),
+    ]);
+    const branchOfBank = (bankId) => {
+      const l = listings.find((x) => String(x._id) === String(bankId));
+      return l ? String(l.branchId) : null;
+    };
+    reservations = {
+      pending,
+      confirmedToday,
+      declinedToday,
+      oldestPendingAt: oldest ? oldest.createdAt : null,
+      waiting: recent.map((r) => ({
+        id: String(r._id),
+        bloodGroup: r.bloodGroup,
+        units: r.units,
+        requesterName: r.requesterName || "",
+        branchId: branchOfBank(r.bankId),
+        createdAt: r.createdAt,
+      })),
+    };
+  }
+
+  const [teamRows, openRequests, feed] = await Promise.all([
+    Membership.aggregate([{ $match: { organizationId: org._id, status: "active" } }, { $group: { _id: "$role", n: { $sum: 1 } } }]),
+    Request.find({ organizationId: org._id, open: true }).select("type status").lean(),
+    activity.list(org._id, { branchIds: membership.branchIds && membership.branchIds.length ? membership.branchIds : null, limit: 8 }),
+  ]);
+  const byRole = Object.fromEntries(teamRows.map((r) => [r._id, r.n]));
+  const team = { total: teamRows.reduce((a, r) => a + r.n, 0), byRole };
+
+  return {
+    organization: {
+      id: String(org._id),
+      type: org.type,
+      name: org.tradingName || org.legalName,
+      legalName: org.legalName,
+      status: org.status,
+      suspension: org.status === "suspended" ? { reason: org.suspension.reason, code: org.suspension.code, at: org.suspension.at } : null,
+      verifiedAt: org.verifiedAt || null,
+    },
+    you: { role, permissions: members.permissionsOf(role), branchIds: (membership.branchIds || []).map(String) },
+    branchId: branchId ? String(branchId) : null,
+    branches,
+    reservations,
+    team,
+    requests: openRequests.map((r) => ({ id: String(r._id), type: r.type, status: r.status })),
+    alerts: alertsFor({ org, role, branches: branchId ? branches.filter((b) => b.id === String(branchId)) : branches, reservations, openRequests, team, now }),
+    activity: feed.items,
+    generatedAt: new Date(now),
+  };
+}
+
+/**
+ * What needs attention, most urgent first. Each alert has a code the app turns into text
+ * and an action, and the branch it concerns when there is one.
+ */
+function alertsFor({ org, role, branches, reservations, openRequests, team, now }) {
+  const out = [];
+  const can = (p) => members.roleCan(role, p);
+  if (org.status === "suspended") out.push({ code: "SUSPENDED", severity: "critical", data: { reason: org.suspension.code || "admin" } });
+  const renewalOpen = openRequests.some((r) => r.type === "licence_renewal");
+  for (const b of branches) {
+    const d = b.licence.daysLeft;
+    if (d < 0) out.push({ code: "LICENCE_EXPIRED", severity: "critical", branchId: b.id, data: { expiryDate: b.licence.expiryDate, renewalOpen } });
+    else if (d <= LIMITS.licenceCriticalDays) out.push({ code: "LICENCE_EXPIRING", severity: "critical", branchId: b.id, data: { days: d, renewalOpen } });
+    else if (d <= LIMITS.licenceWarningDays) out.push({ code: "LICENCE_EXPIRING", severity: "warning", branchId: b.id, data: { days: d, renewalOpen } });
+  }
+  const draft = openRequests.find((r) => r.type === "licence_renewal" && r.status === "draft");
+  if (draft && can("licence.renew")) out.push({ code: "RENEWAL_NOT_SENT", severity: "warning", data: { requestId: String(draft._id) } });
+  if (reservations && reservations.oldestPendingAt) {
+    const mins = Math.floor((now - new Date(reservations.oldestPendingAt).getTime()) / 60000);
+    if (mins >= LIMITS.reservationWaitMinutes) out.push({ code: "RESERVATIONS_WAITING", severity: "critical", data: { count: reservations.pending, minutes: mins } });
+    else if (reservations.pending > 0) out.push({ code: "RESERVATIONS_PENDING", severity: "warning", data: { count: reservations.pending } });
+  }
+  if (can("inventory.view") && org.status === "verified") {
+    for (const b of branches) {
+      if (!b.stock) continue;
+      const at = b.stockUpdatedAt ? new Date(b.stockUpdatedAt).getTime() : null;
+      if (!at) out.push({ code: "STOCK_NEVER_SET", severity: "warning", branchId: b.id, data: {} });
+      else if (now - at > LIMITS.stockStaleDays * DAY) out.push({ code: "STOCK_STALE", severity: "warning", branchId: b.id, data: { days: Math.floor((now - at) / DAY) } });
+      const empty = b.stock.filter((s) => s.level === "none").map((s) => s.bloodGroup);
+      const low = b.stock.filter((s) => s.level === "low").map((s) => s.bloodGroup);
+      if (at && (empty.length || low.length)) out.push({ code: "STOCK_LOW", severity: "info", branchId: b.id, data: { empty, low } });
+    }
+  }
+  if (role === "owner" && team.total <= 1 && org.status === "verified") out.push({ code: "NO_TEAM", severity: "info", data: {} });
+  const rank = { critical: 0, warning: 1, info: 2 };
+  return out.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+async function activityFeed(user, orgId, { before = null, limit = 20 } = {}) {
+  const { membership, org } = await members.requireOrgPermission(user._id, orgId, "org.view");
+  return activity.list(org._id, {
+    branchIds: membership.branchIds && membership.branchIds.length ? membership.branchIds : null,
+    before,
+    limit,
+  });
+}
+
+module.exports = { overview, activityFeed, alertsFor, LIMITS, GROUPS };

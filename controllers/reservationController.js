@@ -4,6 +4,7 @@ const userModel = require("../models/userMode");
 const { createNotification } = require("./notificationController");
 const { isBlockedBetween } = require("../utils/blocks");
 const { isPublicBloodBank } = require("../services/organizations/listing");
+const activity = require("../services/organizations/activity");
 
 const GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 
@@ -49,6 +50,16 @@ exports.createReservation = async (req, res) => {
       link: "/bank-reservations",
       category: "requests",
     });
+
+    if (bank.organizationId) {
+      await activity.record({
+        organizationId: bank.organizationId,
+        branchId: bank.branchId,
+        type: "reservation_received",
+        actor: null,
+        data: { reservationId: String(reservation._id), bloodGroup, units },
+      });
+    }
 
     res.status(201).json({ success: true, reservation });
   } catch (error) {
@@ -107,7 +118,7 @@ exports.respondToReservation = async (req, res) => {
     if (!["confirm", "decline"].includes(action)) return res.status(400).json({ success: false, message: "Invalid action." });
     const r = await BankReservation.findById(req.params.id);
     if (!r) return res.status(404).json({ success: false, message: "Reservation not found." });
-    const bank = await BloodBank.findOne({ _id: r.bankId, user: userId }).select("_id name organizationId isVerified isSuspended");
+    const bank = await BloodBank.findOne({ _id: r.bankId, user: userId }).select("_id name organizationId branchId isVerified isSuspended");
     if (!bank) return res.status(403).json({ success: false, message: "You don't manage this blood bank." });
     if (r.status !== "pending") return res.status(400).json({ success: false, message: "This reservation was already answered." });
     // Only a verified, active blood bank confirms reservations (F2). It can still decline.
@@ -118,6 +129,15 @@ exports.respondToReservation = async (req, res) => {
     r.status = action === "confirm" ? "confirmed" : "declined";
     r.respondedAt = new Date();
     await r.save();
+    if (bank.organizationId) {
+      await activity.record({
+        organizationId: bank.organizationId,
+        branchId: bank.branchId,
+        type: action === "confirm" ? "reservation_confirmed" : "reservation_declined",
+        actor: { _id: userId, name: req.user.name },
+        data: { reservationId: String(r._id), bloodGroup: r.bloodGroup, units: r.units },
+      });
+    }
 
     await createNotification({
       userId: r.userId,

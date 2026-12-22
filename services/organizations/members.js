@@ -122,7 +122,10 @@ async function handleMemberLost(userId, reason, { now = Date.now() } = {}) {
   let suspended = 0;
   for (const m of ms) {
     await Membership.updateOne({ _id: m._id }, { $set: { status: "revoked", revokedAt: new Date(now), revokedReason: reason } });
-    if (m.role !== "owner") continue;
+    if (m.role !== "owner") {
+      await require("./activity").record({ organizationId: m.organizationId, type: "member_left", data: { role: m.role, reason } });
+      continue;
+    }
     const reasonText =
       reason === "banned"
         ? "The owner's account was suspended by the platform. A new owner must be confirmed."
@@ -136,6 +139,7 @@ async function handleMemberLost(userId, reason, { now = Date.now() } = {}) {
     if (org) suspended += 1;
     const app = current && current.applicationId ? await Application.findById(current.applicationId).lean() : null;
     if (app) await listing.syncListing(app, { now }).catch(() => {});
+    await require("./activity").record({ organizationId: m.organizationId, type: "organization_owner_left", data: { reason } });
     try {
       await require("../adminNotificationService").notifyAdmins({
         title: "A blood bank lost its owner",

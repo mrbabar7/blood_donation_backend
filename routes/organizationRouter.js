@@ -47,6 +47,8 @@ router.delete("/applications/:id", protect, c.discard);
 // services/organizations/members.js for every call.
 const w = require("../controllers/organizationWorkspaceController");
 router.get("/workspace", protect, w.listMine);
+router.get("/workspace/:orgId/dashboard", protect, w.dashboard);
+router.get("/workspace/:orgId/activity", protect, w.activity);
 router.get("/workspace/:orgId/requests", protect, w.listRequests);
 router.post("/workspace/:orgId/requests/licence-renewal", protect, perUser("org:request", 20, 60 * 60 * 1000), w.startRenewal);
 router.post("/workspace/:orgId/requests/ownership-transfer", protect, perUser("org:request", 20, 60 * 60 * 1000), w.startTransfer);

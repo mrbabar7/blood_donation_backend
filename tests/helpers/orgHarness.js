@@ -68,6 +68,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
       BloodBank: require("../../models/bankModel"),
       Hospital: require("../../models/hospitalModel"),
       Reservation: require("../../models/reservationModel"),
+      Activity: require("../../models/organizationActivityModel"),
       Notification: require("../../models/notificationModel"),
     };
     for (const m of Object.values(h.M)) await m.syncIndexes();

@@ -3,6 +3,7 @@
 // Authorization is checked in the services (services/organizations/members.js).
 const requests = require("../services/organizations/requests");
 const members = require("../services/organizations/members");
+const dashboard = require("../services/organizations/dashboard");
 const { withUrl } = require("../services/organizations/documentAccess");
 const { sendError } = require("./organizationController");
 
@@ -52,3 +53,6 @@ exports.submit = handle(async (req) => ({ request: await requests.submitLicenceR
 exports.cancel = handle(async (req) => ({ request: await requests.cancel(req.user, req.params.id) }));
 exports.accept = handle(async (req) => ({ request: await requests.acceptOwnershipTransfer(req.user, req.params.id, body(req)) }));
 exports.decline = handle(async (req) => ({ request: await requests.declineOwnershipTransfer(req.user, req.params.id) }));
+
+exports.dashboard = handle(async (req) => ({ dashboard: await dashboard.overview(req.user, req.params.orgId, { branchId: req.query.branchId || null }) }));
+exports.activity = handle(async (req) => dashboard.activityFeed(req.user, req.params.orgId, { before: req.query.before, limit: req.query.limit }));

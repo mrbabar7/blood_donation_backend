@@ -50,6 +50,8 @@ const BloodBankSchema = new mongoose.Schema(
       type: [{ bloodGroup: String, level: { type: String, enum: ["high", "medium", "low", "none"], default: "none" } }],
       default: [],
     },
+    // When the stock levels last changed (F3 dashboard shows stale stock).
+    stockUpdatedAt: { type: Date, default: null },
 
     // Set only on listings published by the blood bank review (F2): the verified
     // organization and branch this listing shows. Listings without it are legacy

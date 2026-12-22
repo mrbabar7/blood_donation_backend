@@ -22,6 +22,7 @@ const v = require("./validation");
 const storage = require("./documentStorage");
 const rc = require("./reviewConfig");
 const members = require("./members");
+const activity = require("./activity");
 const { ApplicationError, logEvent } = require("./applications");
 
 const isId = (x) => mongoose.isValidObjectId(x);
@@ -90,7 +91,24 @@ async function commit(reqDoc, filter, update) {
     { new: true, lean: true },
   );
   if (!next) throw new ApplicationError(409, "STALE", "This request changed since you opened it. Reload it and try again.");
+  const pushed = update.$push && update.$push.history;
+  if (pushed && FEED_EVENTS.has(pushed.type)) await feed(next, pushed);
   return next;
+}
+
+// Request events that show in the organization's activity feed (F3). Document uploads
+// and views stay in the request's own history.
+const FEED_EVENTS = new Set(["started", "submitted", "accepted", "declined", "cancelled", "approved", "rejected"]);
+
+function feed(r, e) {
+  return activity.record({
+    organizationId: r.organizationId,
+    branchId: r.branchId || null,
+    type: `${r.type}_${e.type}`,
+    actor: e.actorId ? { _id: e.actorId, name: e.actorName } : null,
+    actorType: e.actorType === "admin" ? "admin" : "user",
+    data: { requestId: String(r._id), ...(r.type === "licence_renewal" && r.data && r.data.number ? { number: r.data.number } : {}), ...(r.targetName ? { targetName: r.targetName } : {}) },
+  });
 }
 
 async function load(id) {
@@ -223,6 +241,7 @@ async function startLicenceRenewal(user, orgId, body = {}, { now = Date.now() } 
       data,
       history: [ev("started", { type: "user", id: user._id, name: nameOf(user) })],
     });
+    await feed(r, r.history[0]);
     return memberView(r.toObject(), org, { viewerId: user._id });
   } catch (err) {
     if (err && err.code === 11000) throw new ApplicationError(409, "ALREADY_OPEN", "A licence renewal is already in progress for this organization.");
@@ -373,6 +392,7 @@ async function startOwnershipTransfer(user, orgId, body = {}) {
       history: [ev("started", { type: "user", id: user._id, name: nameOf(user) }, { target: target.name })],
     });
     await tell(target._id, "You've been asked to take over an organization", `${nameOf(user)} wants to transfer ${orgName(org)} to you. Open the app to accept or decline.`, `/organization/request/${r._id}`);
+    await feed(r, r.history[0]);
     return memberView(r.toObject(), org, { viewerId: user._id });
   } catch (err) {
     if (err && err.code === 11000) throw new ApplicationError(409, "ALREADY_OPEN", "An ownership transfer is already in progress for this organization.");
@@ -502,6 +522,7 @@ async function adminStartOwnershipTransfer(admin, orgId, body = {}) {
     });
     await auditLog(admin, `Started an ownership transfer of ${orgName(org)} to ${target.name}`);
     await tell(target._id, "You've been asked to take over an organization", `Our team asked you to take over ${orgName(org)}. Open the app to accept or decline.`, `/organization/request/${r._id}`);
+    await feed(r, r.history[0]);
     return adminView(r.toObject());
   } catch (err) {
     if (err && err.code === 11000) throw new ApplicationError(409, "ALREADY_OPEN", "An ownership transfer is already in progress for this organization.");
