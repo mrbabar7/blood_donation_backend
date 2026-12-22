@@ -41,5 +41,5 @@ test("a failed load is not cached: the next request retries", async () => {
 test("different keys never share results", async () => {
   clear();
   assert.equal(await cached("hospitals", 1000, async () => "H"), "H");
-  assert.equal(await cached("ngos", 1000, async () => "N"), "N");
+  assert.equal(await cached("ambulances", 1000, async () => "A"), "A");
 });

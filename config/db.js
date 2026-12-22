@@ -57,7 +57,7 @@ async function seedDefaultFeatureFlags() {
       // rewrite an admin's existing setting on an already-running deployment.
       { key: "voice_calling", label: "Voice Calling", status: "ga", rolloutPercent: 100 },
       { key: "live_location_search", label: "Search Donors by Live Location", status: "ga", rolloutPercent: 100 },
-      { key: "directory_registration", label: "Directory Self-Registration (Hospitals/Ambulances/Blood Banks/NGOs)", status: "ga", rolloutPercent: 100 },
+      { key: "directory_registration", label: "Directory Self-Registration (Hospitals/Ambulances/Blood Banks)", status: "ga", rolloutPercent: 100 },
       { key: "donor_card_share", label: "Digital Donor Card Sharing", status: "ga", rolloutPercent: 100 },
       { key: "map_location_picker", label: "Map-Based Location Picker on Emergency Requests", status: "ga", rolloutPercent: 100 },
     ];

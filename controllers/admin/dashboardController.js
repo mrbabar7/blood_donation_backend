@@ -3,7 +3,6 @@ const DonationLog = require("../../models/donationLogModel");
 const Hospital = require("../../models/hospitalModel");
 const BloodBank = require("../../models/bankModel");
 const Ambulance = require("../../models/ambulanceModel");
-const NGO = require("../../models/ngoModel");
 const PlatformSettings = require("../../models/platformSettingsModel");
 
 // GET /admin/dashboard — every number here is a real query against your actual
@@ -38,7 +37,6 @@ async function computeDashboard() {
       Hospital.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
       BloodBank.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
       Ambulance.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
-      NGO.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
     ]).then((counts) => counts.reduce((a, b) => a + b, 0)),
     // Avg response time: mean(updatedAt - createdAt) for requests that left "pending" (updatedAt is a proxy for
     // "accepted at" — the schema has no dedicated timestamp).

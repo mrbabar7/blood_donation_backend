@@ -1,7 +1,6 @@
 const BloodBank = require("../../models/bankModel");
 const Hospital = require("../../models/hospitalModel");
 const Ambulance = require("../../models/ambulanceModel");
-const NGO = require("../../models/ngoModel");
 const { cached } = require("../../utils/ttlCache");
 const { DIRECTORY_CACHE_MS } = require("../../utils/directoryList");
 
@@ -10,13 +9,12 @@ const { DIRECTORY_CACHE_MS } = require("../../utils/directoryList");
 const getDirectoryCounts = async (req, res) => {
   try {
     const counts = await cached("directory:counts", DIRECTORY_CACHE_MS, async () => {
-      const [bloodbanks, hospitals, ambulances, ngos] = await Promise.all([
+      const [bloodbanks, hospitals, ambulances] = await Promise.all([
         BloodBank.countDocuments({ isVerified: true }),
         Hospital.countDocuments({ isVerified: true }),
         Ambulance.countDocuments({ isVerified: true }),
-        NGO.countDocuments({ isVerified: true, archived: { $ne: true } }),
       ]);
-      return { bloodbanks, hospitals, ambulances, ngos };
+      return { bloodbanks, hospitals, ambulances };
     });
     res.status(200).json({ success: true, data: counts });
   } catch (err) {

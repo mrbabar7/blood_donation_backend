@@ -4,7 +4,6 @@ const { Donor, DonationRequest } = require("../../models/formModel");
 const Hospital = require("../../models/hospitalModel");
 const BloodBank = require("../../models/bankModel");
 const Ambulance = require("../../models/ambulanceModel");
-const NGO = require("../../models/ngoModel");
 const PlatformSettings = require("../../models/platformSettingsModel");
 const { ChatFlag } = require("../../models/chatModerationModels");
 const SupportCall = require("../../models/supportCallModel");
@@ -34,7 +33,6 @@ async function computeLive() {
         Hospital.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
         BloodBank.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
         Ambulance.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
-        NGO.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
       ]).then((c) => c.reduce((a, b) => a + b, 0)),
       DonationRequest.countDocuments({ status: "pending" }),
       DonationRequest.countDocuments({ status: "pending", requestedAt: { $lt: alertCutoff } }),

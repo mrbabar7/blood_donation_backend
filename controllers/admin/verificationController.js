@@ -1,13 +1,12 @@
 const Hospital = require("../../models/hospitalModel");
 const BloodBank = require("../../models/bankModel");
 const Ambulance = require("../../models/ambulanceModel");
-const NGO = require("../../models/ngoModel");
 const { writeAuditLog } = require("./auditLogController");
 
-const MODELS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance, ngos: NGO };
-const LABELS = { hospitals: "Hospital", bloodbanks: "Blood Bank", ambulances: "Ambulance", ngos: "NGO" };
+const MODELS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance };
+const LABELS = { hospitals: "Hospital", bloodbanks: "Blood Bank", ambulances: "Ambulance" };
 
-// GET /admin/verification-queue — merges all 4 directory collections' unverified
+// GET /admin/verification-queue — merges all 3 directory collections' unverified
 // entries into one queue, oldest-first, so nothing waits longer just because it's
 // in a less-checked collection.
 exports.getVerificationQueue = async (req, res) => {

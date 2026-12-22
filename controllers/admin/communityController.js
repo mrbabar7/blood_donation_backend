@@ -8,10 +8,9 @@ const { Donor } = require("../../models/formModel");
 const Hospital = require("../../models/hospitalModel");
 const BloodBank = require("../../models/bankModel");
 const Ambulance = require("../../models/ambulanceModel");
-const NGO = require("../../models/ngoModel");
 const PlatformSettings = require("../../models/platformSettingsModel");
 
-const ORGS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance, ngos: NGO };
+const ORGS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance };
 const day = 24 * 3600 * 1000;
 
 exports.getOverview = async (req, res) => {

@@ -19,7 +19,7 @@ const HospitalSchema = new mongoose.Schema({
   orgType: {
     type: String,
     required: true,
-    enum: ["Private", "Government", "Semi-Government", "Trust / NGO"],
+    enum: ["Private", "Government", "Semi-Government", "Trust / Charitable"],
   },
   timing: {
     type: String,

@@ -16,7 +16,7 @@
     "test:scale": "node --test tests/ttlCache.test.js tests/clusterReady.test.js",
     "test:session": "node --test tests/sessionLogic.test.js tests/sessionService.test.js",
     "test:heroes": "node --test tests/ourHeroes.test.js",
-    "test:directory": "node --test tests/directoryValidation.test.js",
+    "test:directory": "node --test tests/directoryValidation.test.js tests/ngoRemoval.db.test.js",
     "test:authprovider": "node --test tests/authProvider.test.js",
     "test:security": "node --test tests/socketSecurity.test.js tests/chatRetention.test.js tests/legacyClientNotice.test.js tests/callAuth.test.js tests/sessionService.test.js",
     "test": "echo \"Error: no test specified\" && exit 1"
@@ -26,6 +26,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@socket.io/redis-adapter": "^8.3.0",
     "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",
@@ -48,8 +49,10 @@
     "nodemon": "^3.1.11",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
-    "@socket.io/redis-adapter": "^8.3.0",
     "socket.io": "^4.8.3",
     "twilio": "^5.3.0"
+  },
+  "devDependencies": {
+    "mongodb-memory-server-core": "^10.4.3"
   }
 }

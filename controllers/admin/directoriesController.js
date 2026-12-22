@@ -2,12 +2,11 @@ const mongoose = require("mongoose");
 const Hospital = require("../../models/hospitalModel");
 const BloodBank = require("../../models/bankModel");
 const Ambulance = require("../../models/ambulanceModel");
-const NGO = require("../../models/ngoModel");
 const { writeAuditLog } = require("./auditLogController");
 const { createNotification } = require("../notificationController");
 
-const MODELS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance, ngos: NGO };
-const LABELS = { hospitals: "hospital", bloodbanks: "blood bank", ambulances: "ambulance service", ngos: "NGO" };
+const MODELS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance };
+const LABELS = { hospitals: "hospital", bloodbanks: "blood bank", ambulances: "ambulance service" };
 const isId = (v) => mongoose.isValidObjectId(v);
 const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

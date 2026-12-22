@@ -3,12 +3,6 @@ const router = express.Router();
 const { protect } = require("../middlewares/authMiddleware");
 
 const {
-  registerNGO,
-  getNGOByEmail,
-  updateNGO,
-  deleteNGO,
-} = require("../controllers/emergency/ngo");
-const {
   registerHospital,
   updateHospital,
   deleteHospital,
@@ -27,19 +21,12 @@ const {
   deleteBank,
 } = require("../controllers/emergency/bank");
 
-const { getNgo } = require("../controllers/emergency/NgoDiscovery");
 const { getHospitals } = require("../controllers/emergency/HospitalDiscovery");
 const {
   getBloodBanks,
 } = require("../controllers/emergency/BloodBankDiscovery");
 const { getAmbulances } = require("../controllers/emergency/AmbulanceDiscover");
 const { getDirectoryCounts } = require("../controllers/emergency/DirectoryCounts");
-
-// NGO ROUTES
-router.post("/ngo-register", protect, registerNGO);
-router.get("/get-ngo-data", protect, getNGOByEmail);
-router.put("/update-ngo/:id", protect, updateNGO);
-router.delete("/delete-ngo/:id", protect, deleteNGO);
 
 // HOSPITAL ROUTES
 router.post("/emergency-register", protect, registerHospital);
@@ -60,7 +47,6 @@ router.put("/update-ambulance/:id", protect, updateAmbulance);
 router.delete("/delete-ambulance/:id", protect, deleteAmbulance);
 // DISCOVERY ROUTES (Public)
 router.get("/directory-counts", getDirectoryCounts);
-router.get("/ngos", getNgo);
 router.get("/hospitals", getHospitals);
 router.get("/bloodbanks", getBloodBanks);
 router.get("/ambulances", getAmbulances);

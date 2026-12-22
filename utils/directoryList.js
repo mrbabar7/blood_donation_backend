@@ -1,5 +1,5 @@
-// Shared list logic for the four public directory endpoints (blood banks, hospitals,
-// ambulances, NGOs). They use separate collections but identical list contracts, so
+// Shared list logic for the three public directory endpoints (blood banks, hospitals,
+// ambulances). They use separate collections but identical list contracts, so
 // the pagination/search/filter/distance behaviour lives here once and each controller
 // only supplies its model + base visibility filter.
 //

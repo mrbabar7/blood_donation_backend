@@ -20,7 +20,6 @@ const WATCH = {
   Hospital: { entity: "verification", watchUpdates: true },
   BloodBank: { entity: "verification", watchUpdates: true },
   Ambulance: { entity: "verification", watchUpdates: true },
-  NGO: { entity: "verification", watchUpdates: true },
   Review: { entity: "reviews", watchUpdates: true },
   OurHero: { entity: "heroes", watchUpdates: true },
   SupportMessage: { entity: "support", watchUpdates: false },
@@ -32,7 +31,7 @@ const WATCH = {
   StaticPage: { entity: "content", watchUpdates: true },
   Region: { entity: "regions", watchUpdates: true },
 };
-const ORG_LABEL = { Hospital: "hospital", BloodBank: "blood bank", Ambulance: "ambulance service", NGO: "NGO" };
+const ORG_LABEL = { Hospital: "hospital", BloodBank: "blood bank", Ambulance: "ambulance service" };
 
 // ---- throttled emit ---------------------------------------------------------
 const pending = new Map();
