@@ -7,6 +7,15 @@ const { DonationRequest } = require("../models/formModel");
 const { CHAT_READABLE_STATUSES, CHAT_WRITABLE_STATUSES } = require("../services/donationLifecycle/constants");
 const { isBlockedBetween } = require("../utils/blocks");
 
+// Who may read and write. After the Request Lifecycle (PR 3) is merged its chatAccess
+// decides for both engines; until then the legacy status lists apply.
+let chatAccess;
+try {
+  chatAccess = require("../services/requestLifecycle/chatAccess").chatAccess;
+} catch (_) {
+  chatAccess = (r) => ({ read: CHAT_READABLE_STATUSES.includes(r.status), write: CHAT_WRITABLE_STATUSES.includes(r.status) });
+}
+
 const STEPS = [
   ["requestedAt", "pending"],
   ["lockedAt", "locked"],
@@ -23,6 +32,9 @@ const STEPS = [
 ];
 
 function contextView(r, side) {
+  // New-engine cards (Request Lifecycle) show their own status in the app; only the
+  // engine is returned so the chat can leave the card to them.
+  if (r.engine === "v2") return { requestId: String(r._id), side, engine: "v2", canWrite: chatAccess(r).write };
   const history = STEPS.filter(([f]) => r[f]).map(([f, status]) => ({ status, at: new Date(r[f]).toISOString() }));
   history.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return {
@@ -32,7 +44,8 @@ function contextView(r, side) {
     bloodGroup: r.requestedBloodType,
     city: (r.seekerLocation && r.seekerLocation.city) || "",
     requestedAt: r.requestedAt || r.createdAt || null,
-    canWrite: CHAT_WRITABLE_STATUSES.includes(r.status),
+    engine: "legacy",
+    canWrite: chatAccess(r).write,
     history,
   };
 }
@@ -50,7 +63,7 @@ exports.getContext = async (req, res) => {
     if (!r || (me !== donorUserId && me !== seekerUserId)) {
       return res.status(403).json({ success: false, message: "You are not part of this conversation." });
     }
-    if (!CHAT_READABLE_STATUSES.includes(r.status)) {
+    if (!chatAccess(r).read) {
       return res.status(403).json({ success: false, message: "Chat unlocks once this request is accepted." });
     }
     const other = me === seekerUserId ? donorUserId : seekerUserId;
