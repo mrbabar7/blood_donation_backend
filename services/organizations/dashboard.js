@@ -69,6 +69,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
       status: b.status,
       licence: { number: b.licence.number, expiryDate: b.licence.expiryDate, daysLeft: daysBetween(today, b.licence.expiryDate) },
       listed: !!(l && isPublicBloodBank(l)),
+      listingId: l ? String(l._id) : null,
       stock: can("inventory.view") ? stockView(l) : null,
       stockUpdatedAt: l ? l.stockUpdatedAt || null : null,
     };
