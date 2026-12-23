@@ -1,6 +1,9 @@
 const express = require("express");
 const passport = require("passport");
-const { startSession, startPendingSession } = require("../utils/sessionService");
+const {
+  startSession,
+  startPendingSession,
+} = require("../utils/sessionService");
 const { ACCESS_TOKEN_TTL_MS } = require("../config/sessionPolicy");
 const { sendLoginAlert, rememberLang } = require("../email-sender/mailer");
 const router = express.Router();
@@ -93,7 +96,9 @@ router.get(
       return res.redirect(`${frontendURL}/google-auth-success`);
     } catch (err) {
       console.error("OAuth Error:", err);
-      res.redirect(`${process.env.PUBLIC_WEB_URL || "http://localhost:5173"}/login?error=failed`);
+      res.redirect(
+        `${process.env.PUBLIC_WEB_URL || "http://localhost:5173"}/login?error=failed`,
+      );
     }
   },
 );

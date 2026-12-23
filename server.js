@@ -23,6 +23,7 @@ const { startCallExpirySweeper } = require("./services/callLifecycleService");
 
 // Routes
 const route = require("./routes/authRouter");
+const googleExchangeRouter = require("./routes/googleExchangeRouter");
 const addressRouter = require("./routes/addressRouter");
 const userRouter = require("./routes/userRouter");
 const donorRoutes = require("./routes/donorRoutes");
@@ -186,6 +187,7 @@ app.use("/feature-flags", (req, res, next) => {
     res,
   );
 });
+app.use("/api/auth", googleExchangeRouter);
 app.use("/api/auth", googleSignup);
 
 const { log404 } = require("./middlewares/redirectMiddleware");
