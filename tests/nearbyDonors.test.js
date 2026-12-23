@@ -98,6 +98,9 @@ test("base filters exclude self, blocked, suspended, hidden and apply blood/avai
   assert.deepEqual(q.bloodType, { $in: ["O+", "A-"] });
   assert.equal(q.isAvailable, true);
   assert.deepEqual(q.isSuspended, { $ne: true });
+  // Committed donors are hidden from discovery (D-29, RL-50)
+  assert.equal(q.commitmentCardId, null);
+  assert.ok("commitmentCardId" in q);
   assert.deepEqual(q.visibilityScope, { $ne: "hidden" });
   assert.ok(q.province instanceof RegExp && q.province.test("punjab"));
   assert.ok(q.$and[0].$or[0].district.test("LAHORE"));
@@ -226,4 +229,22 @@ test("exactAreaRegex: exact + whitespace tolerant, never partial", () => {
   assert.equal(r.test(" Dera   Ghazi  Khan "), true);
   assert.equal(r.test("Dera Ghazi Khan City"), false);
   assert.equal(exactAreaRegex("Lahore").test("Lahore Cantt"), false);
+});
+
+test("sort by Seekability: parsed, bound to the cursor, and ordered after voluntary first", () => {
+  const { seekabilityStages, encodeCursor, decodeCursor } = require("../utils/nearbyDonors");
+  const a = parseNearbyParams({ bloodType: "O+", sortBy: "seekability" }).params;
+  const b = parseNearbyParams({ bloodType: "O+" }).params;
+  assert.equal(a.sortBy, "seekability");
+  assert.equal(b.sortBy, "distance");
+  assert.equal(parseNearbyParams({ bloodType: "O+", sortBy: "anything" }).params.sortBy, "distance");
+  // A cursor from one order is refused for the other
+  const cur = encodeCursor(a, "area", 25);
+  assert.equal(decodeCursor({ ...b, cursor: cur }), null);
+  assert.deepEqual(decodeCursor({ ...a, cursor: cur }), { segment: "area", skip: 25 });
+  const st = seekabilityStages({ distanceField: "distM" });
+  const sort = st[st.length - 1].$sort;
+  assert.deepEqual(Object.keys(sort), ["_isComp", "_seek", "distM", "_id"]);
+  assert.equal(sort._seek, -1);
+  assert.equal(st[0].$lookup.from, "donationrequests");
 });

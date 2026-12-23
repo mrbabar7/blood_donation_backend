@@ -31,6 +31,25 @@ exports.updateDonorProfile = async (req, res) => {
       }
     }
 
+    // Availability switch (Q-DISC-5, RL-52, RL-78): cannot be turned off while the
+    // donor is under the Commitment Lock of the new Request Lifecycle. The donor's
+    // own choice is also kept in availabilitySwitch (TB-4), apart from resting.
+    const switchValue =
+      updatedData.isAvailable === true || updatedData.isAvailable === "true"
+        ? true
+        : updatedData.isAvailable === false || updatedData.isAvailable === "false"
+          ? false
+          : null;
+    if (switchValue === false && donor.commitmentCardId) {
+      return res.status(409).json({
+        success: false,
+        code: "SWITCH_LOCKED_COMMITTED",
+        message: localize(req, "availabilityLockedCommitted"),
+      });
+    }
+    delete updatedData.availabilitySwitch;
+    if (switchValue !== null) donor.availabilitySwitch = switchValue;
+
     Object.keys(updatedData).forEach((key) => {
       if (!["nextAvailableDate", "userId", "donorCode", "cardIssuedAt", "cardVerifiedAt"].includes(key)) {
         donor[key] = updatedData[key];
@@ -39,10 +58,19 @@ exports.updateDonorProfile = async (req, res) => {
 
     await donor.save();
 
+    // Switched off with cards still open: they continue, and the app reminds the
+    // donor about them (RL-78). Counts new-engine cards only.
+    let openCards;
+    if (switchValue === false) {
+      const { DonationRequest } = require("../../models/formModel");
+      openCards = await DonationRequest.countDocuments({ engine: "v2", donorId: donor._id, "lc.final.status": null });
+    }
+
     res.status(200).json({
       success: true,
       message: localize(req, "profileUpdatedSuccess"),
       donor,
+      ...(openCards !== undefined ? { openCards } : {}),
     });
   } catch (error) {
     console.error("Update Error:", error);

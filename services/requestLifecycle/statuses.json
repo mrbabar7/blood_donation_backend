@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "source": "Blood Request Lifecycle Feature Documentation v1.0, sections 4.1 and 4.2; UI/UX Design v1.0, section C",
+  "stages": [
+    { "key": "pending", "name": "Pending", "stageIndex": 1, "family": "pending" },
+    { "key": "accepted", "name": "Accepted", "stageIndex": 2, "family": "accepted" },
+    { "key": "seeker_selected", "name": "Seeker Selected (Awaiting Confirmation)", "stageIndex": 3, "family": "seeker_selected" },
+    { "key": "arrangement_confirmed", "name": "Arrangement Confirmed", "stageIndex": 4, "family": "arrangement_confirmed" },
+    { "key": "donation_started", "name": "Donation Started", "stageIndex": 5, "family": "donation_started" },
+    { "key": "needs_attention", "name": "Needs Attention", "stageIndex": 5, "family": "needs_attention" }
+  ],
+  "holdReasons": [
+    { "key": "donor_busy", "name": "Donor Busy" },
+    { "key": "unit_being_arranged", "name": "Unit Being Arranged" }
+  ],
+  "labels": [
+    { "key": "waiting_for_seeker_decision", "name": "Waiting for seeker's decision" },
+    { "key": "committed_elsewhere", "name": "Committed Elsewhere" },
+    { "key": "failure_reported", "name": "Failure reported, waiting for [other party]" },
+    { "key": "frozen_campaign", "name": "Frozen: campaign decision pending" }
+  ],
+  "finals": [
+    { "key": "rejected", "name": "Rejected", "family": "other_final" },
+    { "key": "withdrawn", "name": "Withdrawn", "family": "other_final" },
+    { "key": "ended_by_seeker", "name": "Ended by Seeker", "family": "other_final" },
+    { "key": "cancelled_by_seeker", "name": "Cancelled by Seeker", "family": "other_final" },
+    { "key": "expired", "name": "Expired", "family": "other_final" },
+    { "key": "released", "name": "Released", "family": "other_final" },
+    { "key": "arrangement_cancelled", "name": "Arrangement Cancelled", "family": "other_final" },
+    { "key": "confirmation_time_ended", "name": "Confirmation Time Ended", "family": "other_final" },
+    { "key": "donation_not_started", "name": "Donation Not Started", "family": "other_final" },
+    { "key": "donation_not_completed", "name": "Donation Not Completed", "family": "other_final" },
+    { "key": "completed_seeker_confirmed", "name": "Completed (Seeker-confirmed)", "family": "completed" },
+    { "key": "completed_admin_verified", "name": "Completed (Admin-verified)", "family": "completed" },
+    { "key": "closed_unverified", "name": "Closed – Unverified", "family": "other_final" },
+    { "key": "unit_filled", "name": "Unit Filled", "family": "other_final" },
+    { "key": "donor_donated_elsewhere", "name": "Donor Donated Elsewhere", "family": "other_final" },
+    { "key": "appointment_window_closed", "name": "Appointment Window Closed", "family": "other_final" },
+    { "key": "appointment_date_passed", "name": "Appointment Date Passed", "family": "other_final" },
+    { "key": "campaign_ended", "name": "Campaign Ended", "family": "other_final" },
+    { "key": "account_closed", "name": "Account Closed", "family": "other_final" }
+  ],
+  "families": {
+    "pending": { "text": "#7C3A00", "tint": "#FEF0C7", "icon": "hourglass", "card": "white" },
+    "accepted": { "text": "#1E3A8A", "tint": "#DBE7FE", "icon": "check_circle", "card": "white" },
+    "seeker_selected": { "text": "#4C1D95", "tint": "#EAE4FD", "icon": "person_check", "card": "white" },
+    "arrangement_confirmed": { "text": "#0F5249", "tint": "#CDF5EC", "icon": "calendar_check", "card": "white_phone_row" },
+    "donation_started": { "text": "#8F1233", "tint": "#FFE1E6", "icon": "blood_drop", "card": "white" },
+    "needs_attention": { "text": "#8A2C06", "tint": "#FFE2CC", "icon": "warning", "card": "orange_outline" },
+    "on_hold": { "text": "#2B3A4E", "tint": "#E1E7EF", "icon": "pause", "card": "dashed_outline" },
+    "completed": { "text": "#14532D", "tint": "#D3F4DE", "icon": "badge_check", "card": "grey_final_green_band" },
+    "other_final": { "text": "#3F3A36", "tint": "#EDEBE9", "icon": "x_clock_slash", "card": "grey_final" }
+  }
+}

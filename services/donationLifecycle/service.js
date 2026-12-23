@@ -108,7 +108,9 @@ function createLifecycleService(deps) {
   async function claimDonorMutex(donorId, requestId) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const got = await Donor.findOneAndUpdate(
-        { _id: donorId, activeDonationRequestId: null },
+        // Cross-engine (TB-3): a donor under the new engine's Commitment Lock is
+        // never claimed here either. Always null while the new engine is off.
+        { _id: donorId, activeDonationRequestId: null, commitmentCardId: null },
         { $set: { activeDonationRequestId: requestId } },
         { new: true },
       )

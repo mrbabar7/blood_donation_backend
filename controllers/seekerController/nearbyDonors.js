@@ -24,6 +24,7 @@ const { blockedEitherWay } = require("../../utils/blocks");
 const { distanceKm } = require("../../utils/donorMatching");
 const { effectiveAvailability } = require("../../utils/donorAvailability");
 const { attachSubscriptionState, reconcileStaleInBackground } = require("../../services/donorAvailabilityService");
+const { attachLifecycleState } = require("../../services/requestLifecycle/discovery");
 const {
   parseNearbyParams,
   encodeCursor,
@@ -32,8 +33,10 @@ const {
   areaSegmentFilter,
   AREA_SORT,
   voluntaryFirstStages,
+  seekabilityStages,
   shapeNearbyDonor,
 } = require("../../utils/nearbyDonors");
+const { isLifecycleV2Enabled } = require("../../services/requestLifecycle/flag");
 
 const toId = (v) => (v instanceof mongoose.Types.ObjectId ? v : new mongoose.Types.ObjectId(String(v)));
 const USER_FIELDS = "isOnline lastSeen profilePicture";
@@ -64,6 +67,8 @@ exports.getNearbyDonors = async (req, res) => {
       return res.status(400).json({ success: false, code: parsed.code, message: parsed.message });
     }
     const p = parsed.params;
+    // Seekability exists only with the new Request Lifecycle on; otherwise the usual order
+    if (p.sortBy === "seekability" && !(await isLifecycleV2Enabled())) p.sortBy = "distance";
 
     // A blood group is REQUIRED. Without one the feed is an empty list - never "all donors"
     // (Seeker Home shows nothing until the seeker picks a group; every other caller sends one).
@@ -122,7 +127,14 @@ exports.getNearbyDonors = async (req, res) => {
         const limitN = Math.max(take, 0) + 1;
         // With the compensation opt-in on, voluntary donors must still come first, which
         // needs a computed sort key -> aggregation. Otherwise the plain indexed find().
-        const docs = p.includeCompensation
+        const docs = p.sortBy === "seekability"
+          ? await Donor.aggregate([
+              { $match: filter },
+              ...seekabilityStages(),
+              ...(areaSkip ? [{ $skip: areaSkip }] : []),
+              { $limit: limitN },
+            ])
+          : p.includeCompensation
           ? await Donor.aggregate([
               { $match: filter },
               ...voluntaryFirstStages(),
@@ -154,6 +166,7 @@ exports.getNearbyDonors = async (req, res) => {
     // whose window ended while the scheduled job lagged get their transition
     // persisted in the background.
     await attachSubscriptionState(currentUserId, donors);
+    await attachLifecycleState(currentUserId, donors);
     reconcileStaleInBackground(donorDocs.filter((doc) => effectiveAvailability(doc, now).needsReconcile));
 
     res.set("Cache-Control", "private, no-store");

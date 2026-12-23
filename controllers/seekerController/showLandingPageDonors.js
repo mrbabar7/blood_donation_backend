@@ -12,6 +12,12 @@ exports.showLandingPageDonors = async (req, res) => {
       $or: [{ nextAvailableDate: { $gt: today } }, { isAvailable: true }],
       isSuspended: { $ne: true },
       appearsInPublicSearch: { $ne: false },
+      // A donor under the Commitment Lock is hidden from discovery (D-29, RL-50).
+      commitmentCardId: null,
+      // A donor under a non-cooperation restriction is hidden too (FD 13, Q-ADM-4).
+      requestRestrictedUntil: { $not: { $gt: new Date() } },
+      // A donor who turned the Availability switch off is never listed (FD 15).
+      availabilitySwitch: { $ne: false },
     };
 
     if (currentUserId) {

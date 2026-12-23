@@ -7,7 +7,8 @@
 //
 // Pure + injectable (tests use fakes). The default export is wired to the real models.
 const { cached } = require("../utils/ttlCache");
-const { CHAT_WRITABLE_STATUSES, CHAT_READABLE_STATUSES } = require("./donationLifecycle/constants");
+// Calls follow the chat rule of both engines (TB-2).
+const { chatAccess } = require("./requestLifecycle/chatAccess");
 
 const OBJECT_ID = /^[a-f0-9]{24}$/i;
 const PARTICIPANT_TTL_MS = Number(process.env.CALL_AUTH_CACHE_MS) || 30_000;
@@ -18,11 +19,11 @@ function createCallAuth({ DonationRequest, Donor, cache = cached, isBlocked = as
   async function fetchRequest(requestId) {
     const id = str(requestId);
     if (!OBJECT_ID.test(id)) return null;
-    const r = await DonationRequest.findById(id).select("seekerId donorId status").lean();
+    const r = await DonationRequest.findById(id).select("seekerId donorId status engine lc").lean();
     if (!r) return null;
     const donor = r.donorId ? await Donor.findById(r.donorId).select("userId").lean() : null;
     if (!donor || !donor.userId) return null;
-    return { seekerId: str(r.seekerId), donorUserId: str(donor.userId), status: r.status };
+    return { seekerId: str(r.seekerId), donorUserId: str(donor.userId), status: r.status, access: chatAccess(r) };
   }
 
   // Participants never change for a request, so signaling (dozens of ICE candidates per
@@ -56,7 +57,7 @@ function createCallAuth({ DonationRequest, Donor, cache = cached, isBlocked = as
     if (!pair) return { ok: false, reason: "not_participants" };
     // Calls follow the chat rules: only while the chat is writable (a final
     // status makes the conversation read-only, so no new calls either).
-    if (!CHAT_WRITABLE_STATUSES.includes(p.status)) return { ok: false, reason: "request_not_open" };
+    if (!p.access.write) return { ok: false, reason: "request_not_open" };
     if (await isBlocked(caller, callee)) return { ok: false, reason: "blocked" };
     return { ok: true };
   }
@@ -73,7 +74,7 @@ function createCallAuth({ DonationRequest, Donor, cache = cached, isBlocked = as
     if (!p) return false;
     const other = me === p.seekerId ? p.donorUserId : me === p.donorUserId ? p.seekerId : "";
     if (!other) return false;
-    if (!CHAT_READABLE_STATUSES.includes(p.status)) return false;
+    if (!p.access.read) return false;
     if (await isBlocked(me, other)) return false;
     return true;
   }

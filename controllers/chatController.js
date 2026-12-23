@@ -1,14 +1,13 @@
 const mongoose = require("mongoose");
-const {
-  CHAT_READABLE_STATUSES,
-  CHAT_WRITABLE_STATUSES,
-} = require("../services/donationLifecycle/constants");
+const { CHAT_READABLE_STATUSES } = require("../services/donationLifecycle/constants");
 
 // Final lifecycle statuses keep the conversation readable but closed for new
 // messages (Request Lifecycle baseline §5.3). Old app builds show `message`;
 // new builds switch to a read-only view on `code`.
 const CHAT_READ_ONLY = "CHAT_READ_ONLY";
-const isWritableStatus = (status) => CHAT_WRITABLE_STATUSES.includes(status);
+// One rule for both engines (TB-2): legacy status lists, or the new card's stage.
+const { chatAccess } = require("../services/requestLifecycle/chatAccess");
+const isWritable = (row) => chatAccess(row).write;
 const readOnlyResponse = (res) =>
   res.status(403).json({
     success: false,
@@ -18,9 +17,10 @@ const readOnlyResponse = (res) =>
   });
 // Gate for anything that changes a conversation (send, react, live location).
 // -> true when a response was sent.
-const rejectUnlessWritable = (res, status) => {
-  if (isWritableStatus(status)) return false;
-  if (CHAT_READABLE_STATUSES.includes(status)) {
+const rejectUnlessWritable = (res, request) => {
+  const access = chatAccess(request);
+  if (access.write) return false;
+  if (access.read) {
     readOnlyResponse(res);
     return true;
   }
@@ -36,7 +36,7 @@ const pickActiveRow = (rows) => {
   const byRecent = [...rows].sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
   );
-  const writable = byRecent.find((r) => isWritableStatus(r.status));
+  const writable = byRecent.find((r) => isWritable(r));
   return { row: writable || byRecent[0], readOnly: !writable };
 };
 const Message = require("../models/messageModel");
@@ -268,7 +268,7 @@ exports.getMessages = async (req, res) => {
           message: "You are not part of this conversation.",
         });
     }
-    if (!CHAT_READABLE_STATUSES.includes(ctx.request.status)) {
+    if (!chatAccess(ctx.request).read) {
       return res
         .status(403)
         .json({
@@ -281,7 +281,7 @@ exports.getMessages = async (req, res) => {
         .status(403)
         .json({ success: false, message: "This conversation is unavailable." });
     }
-    let readOnly = !isWritableStatus(ctx.request.status);
+    let readOnly = !isWritable(ctx.request);
 
     // Paginated mode (?limit=N[&before=cursor][&merged=1]). Without `limit`
     // everything below behaves exactly as before.
@@ -411,7 +411,7 @@ exports.sendMessage = async (req, res) => {
           message: "You are not part of this conversation.",
         });
     }
-    if (rejectUnlessWritable(res, ctx.request.status)) return;
+    if (rejectUnlessWritable(res, ctx.request)) return;
     if (await isBlockedBetween(userId, ctx.otherUserId)) {
       return res
         .status(403)
@@ -588,6 +588,9 @@ exports.sendMessage = async (req, res) => {
   }
 };
 
+// New-engine cards share one status value; chatAccess() decides per row.
+const CHAT_ROW_STATUSES = [...CHAT_READABLE_STATUSES, "lifecycle_v2"];
+
 const getRequestRows = async (userId) => {
   // Seeker-side requests and the donor-profile lookup don't depend on each
   // other, so fetch them together; .lean() skips document hydration (only
@@ -595,7 +598,7 @@ const getRequestRows = async (userId) => {
   const [asSeeker, donorDoc] = await Promise.all([
     DonationRequest.find({
       seekerId: userId,
-      status: { $in: CHAT_READABLE_STATUSES },
+      status: { $in: CHAT_ROW_STATUSES },
     })
       .populate({
         path: "donorId",
@@ -607,9 +610,9 @@ const getRequestRows = async (userId) => {
   const asDonor = donorDoc
     ? await DonationRequest.find({
         donorId: donorDoc._id,
-        status: { $in: CHAT_READABLE_STATUSES },
+        status: { $in: CHAT_ROW_STATUSES },
       })
-        .populate("seekerId", "name profilePicture")
+          .populate("seekerId", "name profilePicture")
         .lean()
     : [];
 
@@ -620,6 +623,8 @@ const getRequestRows = async (userId) => {
       otherName: r.donorId?.fullName || r.donorId?.userId?.name || "Donor",
       otherProfilePicture: r.donorId?.userId?.profilePicture || "",
       status: r.status,
+      engine: r.engine,
+      lc: r.lc,
       updatedAt: r.updatedAt,
     })),
     ...asDonor.map((r) => ({
@@ -628,9 +633,11 @@ const getRequestRows = async (userId) => {
       otherName: r.seekerName || r.seekerId?.name || "Seeker",
       otherProfilePicture: r.seekerId?.profilePicture || "",
       status: r.status,
+      engine: r.engine,
+      lc: r.lc,
       updatedAt: r.updatedAt,
     })),
-  ].filter((row) => row.otherUserId);
+  ].filter((row) => row.otherUserId && chatAccess(row).read);
 };
 
 // One Chats-list row for the conversation with `otherUserId` (all shared
@@ -986,7 +993,7 @@ exports.updateLiveLocation = async (req, res) => {
         });
     }
 
-    if (rejectUnlessWritable(res, ctx.request.status)) return;
+    if (rejectUnlessWritable(res, ctx.request)) return;
 
     const message = await Message.findOne({
       _id: messageId,
@@ -1248,7 +1255,7 @@ exports.reactToMessage = async (req, res) => {
           message: "You are not part of this conversation.",
         });
     }
-    if (rejectUnlessWritable(res, ctx.request.status)) return;
+    if (rejectUnlessWritable(res, ctx.request)) return;
 
     const message = await Message.findOne({ _id: messageId, requestId }).select(
       "reactions deletedForEveryone",

@@ -6,6 +6,7 @@ const { blockedEitherWay } = require("../../utils/blocks");
 const { donorVisibleTo, exactAreaRegex } = require("../../utils/donorMatching");
 const { effectiveAvailability } = require("../../utils/donorAvailability");
 const { attachSubscriptionState, reconcileStaleInBackground } = require("../../services/donorAvailabilityService");
+const { attachLifecycleState } = require("../../services/requestLifecycle/discovery");
 
 // Verbose search logging is development-only (it prints the raw query, which
 // contains user and blocked-user ids).
@@ -83,7 +84,15 @@ exports.searchDonors = async (req, res) => {
       geoDistrict,
       page = 1,
       limit = 10,
+      // "seekability" (new Request Lifecycle, board 15): highest Seekability first.
+      // Without the new engine there is no Seekability and the usual order stays.
+      sortBy,
     } = req.query;
+    const bySeekability = sortBy === "seekability";
+    // Voluntary donors keep their place; inside a group, higher Seekability first and
+    // hidden (null) last. Stable, so the existing order breaks ties.
+    const seekRank = (d) => (d.lifecycle && d.lifecycle.seekability != null ? d.lifecycle.seekability : -1);
+    const sortBySeekability = (list) => list.sort((a, b) => voluntaryRank(a) - voluntaryRank(b) || seekRank(b) - seekRank(a));
 
     // Required parameters. A blood group is mandatory (missing/empty -> empty list, never "all
     // donors") and so is a location: either BOTH province and city (exact match, NO radius), or a
@@ -140,6 +149,12 @@ exports.searchDonors = async (req, res) => {
       isBlacklisted: { $ne: true },
       appearsInPublicSearch: { $ne: false },
       visibilityScope: { $ne: "hidden" },
+      // A donor under the Commitment Lock is hidden from discovery (D-29, RL-50).
+      commitmentCardId: null,
+      // A donor under a non-cooperation restriction is hidden too (FD 13, Q-ADM-4).
+      requestRestrictedUntil: { $not: { $gt: new Date() } },
+      // A donor who turned the Availability switch off is never listed (FD 15).
+      availabilitySwitch: { $ne: false },
     };
 
     // Enforced in the query: no opt-in -> no COMPENSATION donor (legacy donors = VOLUNTARY).
@@ -302,8 +317,14 @@ exports.searchDonors = async (req, res) => {
 
       const merged = [...withDistance, ...areaFallback];
       const totalDonors = merged.length;
+      // Sorting by Seekability needs every candidate's state before paging
+      if (bySeekability) {
+        await attachLifecycleState(currentUserId, merged);
+        sortBySeekability(merged);
+      }
       const paged = merged.slice(skip, skip + limitNum).map(applyDistancePrivacy);
       await attachSubscriptionState(currentUserId, paged);
+      if (!bySeekability) await attachLifecycleState(currentUserId, paged);
       reconcileStaleInBackground(staleDonors);
 
       return res.status(200).json({
@@ -415,6 +436,7 @@ exports.searchDonors = async (req, res) => {
       };
     });
     await attachSubscriptionState(currentUserId, donorsWithStatus);
+    await attachLifecycleState(currentUserId, donorsWithStatus);
     reconcileStaleInBackground(stalePlain);
 
     // 6. Sort Online & Available Donors First
@@ -425,6 +447,8 @@ exports.searchDonors = async (req, res) => {
       }
       return b.isOnline - a.isOnline;
     });
+    // Exact-area search pages in the database, so Seekability orders each page
+    if (bySeekability) sortBySeekability(donorsWithStatus);
 
     res.status(200).json({
       success: true,

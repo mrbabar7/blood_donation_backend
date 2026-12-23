@@ -106,6 +106,24 @@ exports.sendBloodRequest = async (req, res) => {
         .status(403)
         .json({ success: false, message: localize(req, "donorNotAccepting") });
     }
+    // Cross-engine (TB-3): a donor committed in the new Request Lifecycle cannot get
+    // a request, and one open card per seeker-donor pair across both engines.
+    // Both checks find nothing while the new engine is off.
+    if (donor.requestRestrictedUntil && new Date(donor.requestRestrictedUntil) > new Date()) {
+      return res
+        .status(403)
+        .json({ success: false, code: "DONOR_RESTRICTED", message: localize(req, "donorNotAccepting") });
+    }
+    if (donor.commitmentCardId) {
+      return res
+        .status(403)
+        .json({ success: false, code: "DONOR_COMMITTED", message: localize(req, "donorNotAccepting") });
+    }
+    if (await DonationRequest.exists({ engine: "v2", seekerId, donorId, "lc.final.status": null })) {
+      return res
+        .status(400)
+        .json({ success: false, message: localize(req, "alreadyRequested") });
+    }
     if (donor.isSuspended) {
       return res
         .status(403)

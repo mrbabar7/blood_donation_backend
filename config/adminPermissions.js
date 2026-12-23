@@ -20,6 +20,8 @@ const PERMISSIONS = {
   MANAGE_SECURITY: "manage_security",
   MONITOR_CHATS: "monitor_chats", // read user conversations + moderation
   SUPPORT_CALLS: "support_calls", // answer in-app support calls
+  HANDLE_CASES: "handle_cases", // Needs Attention cases: contact, evidence, outcome, appeals (FD 13)
+  SUPERVISE_CASES: "supervise_cases", // case supervisors: reassign, all evidence, legal hold
 };
 
 // Human-readable catalogue — powers the permission checkboxes in the role editor.
@@ -32,6 +34,8 @@ const PERMISSION_CATALOG = [
   { key: PERMISSIONS.SUPPORT_INBOX, label: "Live chat support", group: "Support", description: "Answer user support chats, saved replies, assignments." },
   { key: PERMISSIONS.SUPPORT_CALLS, label: "Support calls", group: "Support", description: "Receive and handle in-app support calls from users." },
   { key: PERMISSIONS.MONITOR_CHATS, label: "Monitor user chats", group: "Safety", description: "Read conversations between users, review flagged messages, warn or mute users. Every view is logged." },
+  { key: PERMISSIONS.HANDLE_CASES, label: "Handle request cases", group: "Safety", description: "Work Needs Attention cases: contact parties, review evidence, record outcomes, decide appeals made against another Admin's outcome, lift restrictions. Every evidence view is logged." },
+  { key: PERMISSIONS.SUPERVISE_CASES, label: "Supervise request cases", group: "Safety", description: "Reassign cases, open any case's evidence, set legal holds on evidence." },
   { key: PERMISSIONS.SEND_BROADCASTS, label: "Send broadcasts", group: "Reach", description: "Send push notifications to groups of users." },
   { key: PERMISSIONS.MANAGE_CONTENT, label: "Manage content", group: "Reach", description: "Pages, popups, heroes, reviews and SEO." },
   { key: PERMISSIONS.EDIT_SETTINGS, label: "Edit app settings", group: "Platform", description: "Maintenance mode, version gate, platform settings." },

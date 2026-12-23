@@ -1,0 +1,135 @@
+// What a participant sees of a new-engine card. The app renders exactly this:
+// buttons come from `allowedActions` (D-22), the countdown from `deadline`, the chat
+// line from `chatState`. Contact details follow services/requestPrivacy.js: the
+// seeker's phone and full address, and the donor's phone, only from Arrangement
+// Confirmed (Q-DISC-2, owner decision of 20 Dec 2026).
+const sm = require("./stateMachine");
+const { formatPktClock, pktDateKey } = require("../../utils/pkt");
+
+// Actions the API serves so far. Later Phase 1 steps add to this list; an action
+// not on it is never offered, so the app never shows a button the server refuses.
+const SERVED_ACTIONS = new Set([
+  // Step 3
+  "accept",
+  "cant_help_now",
+  "cancel_request",
+  // Step 4
+  "choose",
+  "cancel_selection",
+  "release",
+  "no_longer_need",
+  // Step 5
+  "confirm_arrangement",
+  "cancel_arrangement",
+  "cant_proceed",
+  "extend_start_time",
+  "donation_started",
+  "mark_complete",
+  "remind_seeker",
+  // Step 6: decision windows and Unlimited check-ins
+  "extend_24h",
+  "make_unlimited",
+  "remove",
+  "find_more_donors",
+  "keep",
+  "checkin_still_needed",
+  "checkin_no_longer_needed",
+  // Failure reports and Needs Attention statements (FD 12)
+  "donation_didnt_happen",
+  "i_have_donated",
+]);
+
+const iso = (d) => (d ? new Date(d).toISOString() : null);
+
+function deadlineView(lc, now) {
+  const d = lc.deadline || {};
+  if (!d.at || d.pausedRemainingMs != null || sm.isHeld(lc) || sm.isFinal(lc)) return null;
+  const at = new Date(d.at);
+  return {
+    kind: d.kind,
+    at: iso(at),
+    pktTime: formatPktClock(at),
+    pktDate: pktDateKey(at),
+    remainingMs: Math.max(0, at.getTime() - new Date(now).getTime()),
+  };
+}
+
+function cardView(card, role, now = new Date(), { donor = null } = {}) {
+  const lc = card.lc || {};
+  const revealed = !!card.contactRevealedAt;
+  const loc = card.seekerLocation || {};
+  const seekerSees = role === "seeker";
+  return {
+    id: String(card._id),
+    engine: "v2",
+    role,
+    method: lc.method,
+    requestId: String(lc.parentRequestId),
+    unitId: String(lc.unitId),
+    bloodGroup: card.requestedBloodType,
+    stage: lc.stage || null,
+    // The seeker of a card held as Donor Busy sees "Committed Elsewhere" (FD 5.2, K.2).
+    label: lc.label || (role === "seeker" && (lc.holdReasons || []).includes("donor_busy") ? "committed_elsewhere" : null),
+    holdReasons: lc.holdReasons || [],
+    final: lc.final && lc.final.status ? { status: lc.final.status, at: iso(lc.final.at), by: lc.final.byKind } : null,
+    deadline: deadlineView(lc, now),
+    // While held the countdown is paused: "Paused · [time] kept" (UI/UX C).
+    paused:
+      sm.isHeld(lc) && !sm.isFinal(lc) && lc.deadline && lc.deadline.pausedRemainingMs != null
+        ? { remainingMs: lc.deadline.pausedRemainingMs }
+        : null,
+    validity: lc.validity || null,
+    // Appointment (I.1 to I.4): the fixed times on the card; they never pause
+    appointment:
+      lc.method === "appointment" && lc.appt
+        ? {
+            date: lc.appt.date,
+            cutoff: iso(lc.appt.cutoff),
+            chooseOpensAt: iso(lc.appt.chooseOpensAt),
+            dateEnd: iso(lc.appt.dateEnd),
+            multiUnit: !!lc.appt.multiUnit,
+          }
+        : null,
+    allowedActions: sm.allowedActions(lc, role, now).filter((a) => SERVED_ACTIONS.has(a.action)),
+    chatState: sm.chatState(lc),
+    version: lc.version || 0,
+    t3ExtensionsLeft: Math.max(0, 2 - (lc.t3Extensions || 0)),
+    needsAttentionAt: iso(lc.needsAttentionAt),
+    // Donation Started · failure reported (G.6): who reported, and the reply window
+    failure: lc.failure
+      ? {
+          reportedBy: lc.failure.reportedBy,
+          reportedAt: iso(lc.failure.reportedAt),
+          byMe: lc.failure.reportedBy === role,
+          answeredAt: lc.failure.response ? iso(lc.failure.response.at) : null,
+        }
+      : null,
+    // Unlimited check-in waiting for the seeker's answer (Q-SIM-7)
+    checkIn: lc.checkIn && lc.checkIn.promptedAt ? { promptedAt: iso(lc.checkIn.promptedAt), prompts: lc.checkIn.prompts || 0 } : null,
+    createdAt: iso(card.createdAt),
+    acceptedAt: iso(lc.acceptedAt),
+    contactShared: revealed,
+    // Footer: Help on every card; Report a Problem from Accepted onward (RL-95).
+    canReportProblem: !!lc.acceptedAt,
+    seeker: {
+      id: String(card.seekerId),
+      name: card.seekerName || "",
+      phone: seekerSees || revealed ? card.seekerPhone || "" : "",
+    },
+    location: {
+      province: loc.province || "",
+      city: loc.city || "",
+      addressLine: seekerSees || revealed ? loc.addressLine || "" : "",
+    },
+    donor: donor
+      ? {
+          id: String(donor._id),
+          name: donor.fullName || "",
+          bloodType: donor.bloodType || "",
+          phone: !seekerSees || revealed ? donor.mobileNumber || "" : "",
+        }
+      : { id: String(card.donorId) },
+  };
+}
+
+module.exports = { cardView, deadlineView, SERVED_ACTIONS };
