@@ -15,6 +15,7 @@ require("./config/firebaseAdmin");
 const { initSocket } = require("./services/socketService");
 const initChatCleanupCron = require("./services/chatCleanupCron");
 const initDonorAvailabilityCron = require("./services/donorAvailabilityCron");
+const initLicenceExpiryCron = require("./services/organizations/licenceExpiryCron");
 const {
   initDonationLifecycleJobs,
 } = require("./services/donationLifecycle/jobs");
@@ -124,6 +125,7 @@ if (
 ) {
   initChatCleanupCron();
   initDonorAvailabilityCron();
+  initLicenceExpiryCron();
 }
 // Durable 12-hour request expiry + "Mark Complete" reminders (services/donationLifecycle/).
 initDonationLifecycleJobs();
@@ -172,6 +174,8 @@ const ourHeroesRouter = require("./routes/ourHeroesRouter");
 app.use("/our-heroes", ourHeroesRouter);
 app.use("/api/our-heroes", ourHeroesRouter);
 app.use("/reservations", require("./routes/reservationRouter"));
+app.use("/organizations", require("./routes/organizationRouter"));
+app.use("/conversations", require("./routes/conversationRouter"));
 app.use("/pages", require("./routes/publicPagesRouter"));
 app.use("/announcements", require("./routes/announcementsPublicRouter"));
 app.use("/", require("./routes/seoPublicRouter"));

@@ -4,8 +4,8 @@
 // (services/callAuthService.js). Only the database models and push services
 // are in-memory fakes, so it runs without MongoDB, Redis or Firebase.
 //
-// Needs the `socket.io-client` package (not a runtime dependency). Without it
-// the test is skipped:  npm install --no-save socket.io-client@4
+// Uses the `socket.io-client` dev dependency (installed by `npm install`). If it is
+// missing the suite fails instead of skipping, so a green run always means it ran.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -169,7 +169,8 @@ const record = (c) => {
   return got;
 };
 
-const skip = !ioClient && "socket.io-client not installed (npm install --no-save socket.io-client@4)";
+if (!ioClient) throw new Error("socket.io-client is missing: run npm install (it is a devDependency)");
+const skip = false;
 
 test.before(async () => {
   if (skip) return;

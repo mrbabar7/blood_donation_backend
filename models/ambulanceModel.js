@@ -44,9 +44,15 @@ const AmbulanceSchema = new mongoose.Schema(
     open24h: { type: Boolean, default: false },
     openMinutes: { type: Number, default: null, min: 0, max: 1439 },
     closeMinutes: { type: Number, default: null, min: 0, max: 1439 },
+
+    // Set only on listings published by the ambulance service review: the verified
+    // organization and station (branch) behind the listing. Older listings have neither.
+    organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", default: null },
+    branchId: { type: mongoose.Schema.Types.ObjectId, default: null },
   },
   { timestamps: true },
 );
+AmbulanceSchema.index({ branchId: 1 }, { unique: true, partialFilterExpression: { branchId: { $type: "objectId" } } });
 
 // Matches AmbulanceDiscover.js's find({ isVerified: true }).sort({ createdAt: -1 }).
 AmbulanceSchema.index({ isVerified: 1, createdAt: -1 });

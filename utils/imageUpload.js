@@ -14,7 +14,6 @@
 //   "profile",
 //   "hospital",
 //   "bloodbank",
-//   "ngo",
 //   "ambulance",
 // ];
 
@@ -186,7 +185,7 @@
 //   const idx = imageUrl.indexOf(marker);
 //   if (idx === -1) return;
 
-//   const relative = imageUrl.slice(idx + marker.length); // "ngo/xxx.jpg"
+//   const relative = imageUrl.slice(idx + marker.length); // "hospital/xxx.jpg"
 //   const resolved = path.join(IMAGES_ROOT, relative);
 //   if (!resolved.startsWith(IMAGES_ROOT + path.sep)) return;
 
@@ -265,7 +264,6 @@ const ALLOWED_FOLDERS = [
   "profile",
   "hospital",
   "bloodbank",
-  "ngo",
   "ambulance",
   "hero", // Our Heroes photos — admin-only (see controllers/ourHeroesController.js)
 ];

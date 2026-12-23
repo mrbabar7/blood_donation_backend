@@ -17,6 +17,8 @@
     "test:session": "node --test tests/sessionLogic.test.js tests/sessionService.test.js",
     "test:heroes": "node --test tests/ourHeroes.test.js",
     "test:directory": "node --test tests/directoryValidation.test.js",
+    "test:organizations": "node --test tests/organizationValidation.test.js tests/organizationApplications.db.test.js tests/organizationReview.db.test.js tests/organizationGovernance.db.test.js tests/organizationDashboard.db.test.js tests/organizationTeam.db.test.js tests/organizationBranches.db.test.js tests/organizationInventory.db.test.js tests/bloodBankDiscovery.db.test.js tests/organizationReservations.db.test.js tests/organizationOversight.db.test.js tests/bloodBankJourney.db.test.js tests/organizationAmbulance.db.test.js tests/organizationHospital.db.test.js",
+    "test:conversations": "node --test tests/conversations.db.test.js",
     "test:authprovider": "node --test tests/authProvider.test.js",
     "test:security": "node --test tests/socketSecurity.test.js tests/chatRetention.test.js tests/legacyClientNotice.test.js tests/callAuth.test.js tests/sessionService.test.js",
     "test": "echo \"Error: no test specified\" && exit 1"
@@ -34,6 +36,7 @@
     "cookie-parser": "^1.4.7",
     "cor": "^0.0.0",
     "cors": "^2.8.6",
+    "socket.io-client": "^4.8.3",
     "dotenv": "^17.3.1",
     "expo-server-sdk": "^7.0.0",
     "express": "^5.2.1",

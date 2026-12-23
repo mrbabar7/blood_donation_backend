@@ -2,7 +2,7 @@
 
 ## Changed in this pass (no feature or response-shape changes)
 - `middlewares/rateLimitMiddleware.js`: expired per-IP buckets are now swept every minute. Before, the Map grew by one entry per distinct IP forever (slow memory leak -> eventual crash).
-- `utils/ttlCache.js` + the four public directory endpoints (hospitals, ambulances, blood banks, NGOs): the verified list is identical for every user, so it is loaded once per 60 s and shared; simultaneous requests share one DB query. Distances are still computed per request.
+- `utils/ttlCache.js` + the three public directory endpoints (hospitals, ambulances, blood banks): the verified list is identical for every user, so it is loaded once per 60 s and shared; simultaneous requests share one DB query. Distances are still computed per request.
 - `models/formModel.js`: added `{donorId, createdAt:-1}` and `{seekerId, createdAt:-1}` indexes on requests (history and request lists sorted newest-first per user). Indexes build in the background on first start; on a very large production collection, build them during a quiet period.
 - History (`/history` activity) and the donor request list are capped at the newest 500 / 300 rows; history reads use `.lean()`.
 - `server.js`: keep-alive timeouts above typical load-balancer timeouts (avoids random 502s), graceful shutdown on SIGTERM/SIGINT, unhandled promise rejections are logged instead of risking a crash, and `RUN_BACKGROUND_JOBS=false` turns off the three cron jobs on extra instances.

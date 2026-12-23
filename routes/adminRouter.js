@@ -106,6 +106,63 @@ router.get("/verification-queue", requirePermission(PERMISSIONS.APPROVE_VERIFICA
 router.post("/verification-queue/:type/:id/approve", requirePermission(PERMISSIONS.APPROVE_VERIFICATION), approveVerification);
 router.post("/verification-queue/:type/:id/reject", requirePermission(PERMISSIONS.APPROVE_VERIFICATION), rejectVerification);
 
+// Organization applications: review and verification (feature F2). Every action also
+// requires being the reviewer who claimed the application (services/organizations/review.js).
+const orgReview = require("../controllers/admin/organizationReviewController");
+const canReview = requirePermission(PERMISSIONS.APPROVE_VERIFICATION);
+router.get("/organization-applications/config", canReview, orgReview.config);
+router.get("/organization-applications", canReview, orgReview.list);
+router.get("/organization-applications/:id", canReview, orgReview.get);
+router.get("/organization-applications/:id/documents/:documentId/link", canReview, orgReview.documentLink);
+router.post("/organization-applications/:id/claim", canReview, orgReview.claim);
+router.post("/organization-applications/:id/release", canReview, orgReview.release);
+router.put("/organization-applications/:id/checks/:check", canReview, orgReview.setCheck);
+router.post("/organization-applications/:id/video", canReview, orgReview.scheduleVideo);
+router.post("/organization-applications/:id/video/outcome", canReview, orgReview.recordVideo);
+router.post("/organization-applications/:id/corrections", canReview, orgReview.requestCorrections);
+router.post("/organization-applications/:id/approve", canReview, orgReview.approve);
+router.post("/organization-applications/:id/approve/confirm", canReview, orgReview.confirmApproval);
+router.post("/organization-applications/:id/approve/cancel", canReview, orgReview.cancelApproval);
+router.post("/organization-applications/:id/reject", canReview, orgReview.reject);
+router.post("/organization-applications/:id/suspend", canReview, orgReview.suspend);
+router.post("/organization-applications/:id/reinstate", canReview, orgReview.reinstate);
+
+// Licence renewals and ownership transfers (F2).
+const orgRequests = require("../controllers/admin/organizationRequestsController");
+router.get("/organization-requests", canReview, orgRequests.list);
+router.get("/organization-requests/:id", canReview, orgRequests.get);
+router.get("/organization-requests/:id/files/:fileId/link", canReview, orgRequests.fileLink);
+router.post("/organization-requests/:id/approve", canReview, orgRequests.approve);
+router.post("/organization-requests/:id/approve/cancel", canReview, orgRequests.cancelApproval);
+router.post("/organization-requests/:id/reject", canReview, orgRequests.reject);
+router.post("/organizations/:orgId/ownership-transfer", canReview, orgRequests.startOwnershipTransfer);
+
+// Oversight of verified blood banks: standing, branches, team, stock, reservations, and a
+// report for a period (F9). Read-only.
+const orgOversight = require("../controllers/admin/organizationOversightController");
+router.get("/organization-oversight", canReview, orgOversight.list);
+router.get("/organization-oversight/reservations", canReview, orgOversight.reservations);
+router.get("/organization-oversight/report", canReview, orgOversight.report);
+router.get("/organization-oversight/report.csv", canReview, orgOversight.reportCsv);
+router.get("/organization-oversight/:orgId", canReview, orgOversight.detail);
+// Oversight of verified ambulance services, and the platform check of each ambulance's
+// Rescue 1122 registration (services/organizations/ambulanceOversight.js).
+router.get("/ambulance-oversight", canReview, orgOversight.ambulanceList);
+router.get("/ambulance-oversight/trips", canReview, orgOversight.ambulanceTrips);
+router.get("/ambulance-oversight/vehicles", canReview, orgOversight.vehiclesToCheck);
+router.post("/ambulance-oversight/vehicles/:vehicleId/verify", canReview, orgOversight.verifyVehicle);
+router.get("/ambulance-oversight/:orgId", canReview, orgOversight.ambulanceDetail);
+// Oversight of verified hospitals (services/organizations/hospitalOversight.js).
+router.get("/hospital-oversight", canReview, orgOversight.hospitalList);
+router.get("/hospital-oversight/requests", canReview, orgOversight.hospitalRequests);
+router.get("/hospital-oversight/:orgId", canReview, orgOversight.hospitalDetail);
+// Reports about service conversations (people and organizations). Opening one is audited.
+const convAdmin = require("../controllers/conversationController");
+router.get("/service-chat-reports", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminReports);
+router.get("/service-chat-reports/:id", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminReport);
+router.post("/service-chat-reports/:id/resolve", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminResolve);
+router.get("/chat-images/:messageId", requirePermission(PERMISSIONS.MONITOR_CHATS), require("../controllers/chatContextController").adminImage);
+
 // Directory management (ongoing, all statuses — not just new submissions)
 router.get("/directories/:type", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listAll);
 router.get("/directories/:type/:id", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getEntry);

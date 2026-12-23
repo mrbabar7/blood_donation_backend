@@ -34,28 +34,28 @@ No existing endpoint, model field, or controller was removed or changed — only
 
 ## What Phase 3+ will need added here (not built yet)
 
-- 4 directories with photos & live stock (blood banks, hospitals, ambulances, NGOs): new
+- 3 directories with photos & live stock (blood banks, hospitals, ambulances): new
   models/routes — nothing for these exists yet.
 - In-app chat & calling: new message model + routes; `services/socketService.js` already
   gives you the real-time transport to build this on top of.
 - Live ambulance tracking: new ambulance/location model + routes.
 - Leaderboard, "Our Heroes", reviews: new read-only aggregation routes over existing Donor data.
 - Digital donor QR card: can be generated client-side from existing donor data — no backend needed.
-- Provider self-registration (hospitals/blood banks/ambulances/NGOs): new model + routes.
+- Provider self-registration (hospitals/blood banks/ambulances): new model + routes.
 
 Tell me which of these to build next and I'll add real routes/controllers/models the
 same way — verified against your actual code, not guessed.
 
 ## Phase 3 — no backend changes
 
-Directories (blood banks/hospitals/ambulances/NGOs) and provider self-registration
+Directories (blood banks/hospitals/ambulances) and provider self-registration
 already existed in full (`models/bankModel.js`, `hospitalModel.js`, `ambulanceModel.js`,
-`ngoModel.js`, `controllers/emergency/*`, `routes/formRouter.js`) — the app now simply
+`controllers/emergency/*`, `routes/formRouter.js`) — the app now simply
 consumes them. Nothing was added or changed here this round.
 
 If you want PDF screen 29 (photo gallery + live per-blood-group stock on each listing),
 that needs two additions to `models/bankModel.js` / `hospitalModel.js` /
-`ambulanceModel.js` / `ngoModel.js`: a `photos: [String]` field and, for blood banks
+`ambulanceModel.js`: a `photos: [String]` field and, for blood banks
 specifically, a `stock: { O_pos: String, O_neg: String, ... }` field (or a separate
 `Stock` collection keyed by bank ID) — say the word and I'll add it plus the endpoints.
 
@@ -137,8 +137,8 @@ before running.
 - `controllers/donorController/registerAsDonor.js` — **no change needed**, it already
   spreads `...req.body`, so the new `location {latitude, longitude}` field just works
   once the client sends it.
-- `models/bankModel.js`, `hospitalModel.js`, `ngoModel.js`, `ambulanceModel.js` — added
-  `isVerified: Boolean` (default false) to all four. `bankModel.js` also got a real
+- `models/bankModel.js`, `hospitalModel.js`, `ambulanceModel.js` — added
+  `isVerified: Boolean` (default false) to all three. `bankModel.js` also got a real
   `stock: [{bloodGroup, level}]` field.
 - `routes/formRouter.js` — **no change needed** for stock updates; the existing
   `PUT /update-bloodbank/:id` already does `$set: req.body`, so `{ stock: [...] }` just
@@ -156,7 +156,7 @@ Every org model now has a real `isVerified` field, but nothing in this codebase 
 it to `true` except a direct database edit — there's no admin authentication or panel
 built. Two honest options if you want a real path to this without a full admin build:
 1. A hardcoded allowlist of admin emails checked inside `updateBank`/`updateHospital`/
-   `updateAmbulance`/`updateNGO` before allowing `isVerified` to be set — minimal, but
+   `updateAmbulance` before allowing `isVerified` to be set — minimal, but
    real and immediately usable.
 2. A proper `role: "admin"` field on `User` plus an `isAdmin` middleware — more correct
    long-term, more work now.

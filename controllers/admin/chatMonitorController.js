@@ -189,6 +189,7 @@ exports.resolveFlag = async (req, res) => {
       await User.updateOne({ _id: flag.senderId }, { $set: { isBanned: true, banReason: `Chat abuse: ${String(note || "repeated violations").slice(0, 200)}`, bannedAt: new Date(), isOnline: false } });
       await revokeAllForUser(flag.senderId, "admin_ban");
       emitToUser(flag.senderId, "account_suspended", { reason: "Chat abuse" });
+      await require("../../services/organizations/members").handleMemberLost(flag.senderId, "banned").catch((e) => console.error("org member removal failed:", e.message));
       resolution = "account banned";
     } else return res.status(400).json({ success: false, message: "Unknown action." });
 

@@ -2,7 +2,6 @@ const { Donor, DonationRequest } = require("./../models/formModel");
 const Hospital = require("../models/hospitalModel");
 const BloodBank = require("../models/bankModel");
 const Ambulance = require("../models/ambulanceModel");
-const NGO = require("../models/ngoModel");
 const DonationLog = require("../models/donationLogModel");
 
 // GET /stats — public, real counts for the guest home hero + About Us (PDF screens
@@ -14,18 +13,20 @@ const DonationLog = require("../models/donationLogModel");
 const STATS_CACHE_MS = Number(process.env.STATS_CACHE_MS) || 60 * 1000;
 let statsCache = { at: 0, payload: null };
 
+const { PUBLIC_BLOOD_BANK_FILTER } = require("../services/organizations/listing");
+
 exports.getPlatformStats = async (req, res) => {
   try {
     if (statsCache.payload && Date.now() - statsCache.at < STATS_CACHE_MS) {
       return res.status(200).json(statsCache.payload);
     }
-    const [totalDonors, completedRequests, hospitals, banks, ambulances, ngos, avgMatchAgg] = await Promise.all([
+    const [totalDonors, completedRequests, hospitals, banks, ambulances, avgMatchAgg] = await Promise.all([
       Donor.countDocuments(),
       DonationRequest.countDocuments({ status: "completed" }),
       Hospital.countDocuments(),
-      BloodBank.countDocuments(),
+      // Only blood banks that are public (passed the blood bank review).
+      BloodBank.countDocuments({ ...PUBLIC_BLOOD_BANK_FILTER }),
       Ambulance.countDocuments(),
-      NGO.countDocuments(),
       // Average time from a request being created to being marked completed,
       // in minutes — powers the guest home's "Avg. match time" stat. Only
       // considers completed requests that actually have both timestamps.
@@ -77,7 +78,7 @@ exports.getPlatformStats = async (req, res) => {
       success: true,
       totalDonors,
       livesSupported: completedRequests,
-      partnerFacilities: hospitals + banks + ambulances + ngos,
+      partnerFacilities: hospitals + banks + ambulances,
       avgMatchMinutes,
       citiesCovered,
       month: {

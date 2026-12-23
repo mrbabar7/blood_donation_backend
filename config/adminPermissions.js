@@ -28,7 +28,7 @@ const PERMISSIONS = {
 const PERMISSION_CATALOG = [
   { key: PERMISSIONS.VIEW_DONORS_REQUESTS, label: "View users, donors & requests", group: "People", description: "Read-only access to user lists, donor profiles, blood requests, analytics and logs." },
   { key: PERMISSIONS.MANAGE_DONORS, label: "Manage users & donors", group: "People", description: "Ban/unban users, suspend or flag donors, force sign-outs, edit account notes." },
-  { key: PERMISSIONS.APPROVE_VERIFICATION, label: "Approve verification", group: "Directories", description: "Approve or reject hospitals, blood banks, ambulances and NGOs." },
+  { key: PERMISSIONS.APPROVE_VERIFICATION, label: "Approve verification", group: "Directories", description: "Approve or reject hospitals, blood banks and ambulance services." },
   { key: PERMISSIONS.MANAGE_DIRECTORIES, label: "Manage directories", group: "Directories", description: "Edit, suspend, restore and delete directory listings." },
   { key: PERMISSIONS.MANAGE_REGIONS, label: "Manage regions", group: "Directories", description: "Edit provinces, districts and cities." },
   { key: PERMISSIONS.SUPPORT_INBOX, label: "Live chat support", group: "Support", description: "Answer user support chats, saved replies, assignments." },

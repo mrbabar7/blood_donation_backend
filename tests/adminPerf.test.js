@@ -62,7 +62,7 @@ function setupDashboardFakes(over = {}) {
     },
   });
   inject("models/donationLogModel.js", { countDocuments: async () => 40, aggregate: () => Promise.resolve([{ _id: "2026-11-20", count: 3 }, { _id: "2026-11-21", count: 5 }]) });
-  for (const m of ["hospitalModel", "bankModel", "ambulanceModel", "ngoModel"]) inject(`models/${m}.js`, { countDocuments: async () => 2 });
+  for (const m of ["hospitalModel", "bankModel", "ambulanceModel"]) inject(`models/${m}.js`, { countDocuments: async () => 2 });
 }
 
 test("dashboard: correct numbers, and NOTHING is loaded into memory just to be counted or averaged", async () => {
@@ -71,7 +71,7 @@ test("dashboard: correct numbers, and NOTHING is loaded into memory just to be c
   const { _internals } = require("../controllers/admin/dashboardController.js");
   const out = await _internals.computeDashboard();
   assert.equal(out.kpis.verifiedDonors, 1200);
-  assert.equal(out.kpis.pendingVerification, 8);                 // 4 org types x 2
+  assert.equal(out.kpis.pendingVerification, 6);                 // 3 org types x 2
   assert.equal(out.kpis.avgResponseSeconds, 90);                  // 90 000 ms -> 90 s, computed by the database
   assert.deepEqual(out.requestOutcomes, { completed: 60, pending: 30, rejected: 10 }); // 6 / (2+1) / 1 of 10
   assert.deepEqual(out.donationsChart, [{ date: "2026-11-20", count: 3 }, { date: "2026-11-21", count: 5 }]);

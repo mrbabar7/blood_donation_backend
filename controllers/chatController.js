@@ -71,6 +71,12 @@ const {
 } = require("../utils/chatPagination");
 
 const DELETE_FOR_EVERYONE_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+// Private photos keep their storage reference on the server only.
+const hidePhotoStorage = (m) => {
+  if (m && m.image && m.image.storage) m.image = { url: m.image.url, width: m.image.width, height: m.image.height, private: true };
+  return m;
+};
+
 const serializeMessage = (msg, viewerId) => {
   const m = msg.toObject ? msg.toObject() : msg;
   if (m.deletedForEveryone) {
@@ -85,7 +91,7 @@ const serializeMessage = (msg, viewerId) => {
     };
   }
   delete m.deletedFor;
-  return m;
+  return hidePhotoStorage(m);
 };
 
 // Messages are now read with .lean() (plain objects — no per-document Mongoose
@@ -442,9 +448,11 @@ exports.sendMessage = async (req, res) => {
           });
       }
       try {
-        const url = await saveBase64Image(image.dataUri || image, "chat");
+        // New photos are private: stored as authenticated files and served only to
+        // the two people in this request (services/chatImages.js).
+        const stored = await require("../services/chatImages").savePrivateChatImage(image.dataUri || image, requestId);
         imagePayload = {
-          url,
+          ...stored,
           width: Number(image.width) || undefined,
           height: Number(image.height) || undefined,
         };
@@ -511,7 +519,7 @@ exports.sendMessage = async (req, res) => {
       readAt: recipientInRoom ? sentAt : undefined,
     });
 
-    const messageOut = message.toObject();
+    const messageOut = hidePhotoStorage(message.toObject());
     await attachReplyPreviews([messageOut]);
 
     // The sender as the RECIPIENT sees them — the same naming/photo rules the

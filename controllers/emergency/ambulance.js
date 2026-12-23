@@ -91,6 +91,10 @@ const updateAmbulance = async (req, res) => {
         .status(404)
         .json({ success: false, message: "Record not found or unauthorized" });
     }
+    // A verified ambulance service's listing follows its stations in Other Services.
+    if (existing.organizationId) {
+      return res.status(409).json({ success: false, code: "MANAGED_BY_ORGANIZATION", message: "Edit this service's stations in Other Services." });
+    }
 
     // Same validation as create, but only for the field groups actually sent.
     const check = validateDirectoryInput(req.body, { isUpdate: true });
@@ -119,9 +123,14 @@ const updateAmbulance = async (req, res) => {
 // 5. DELETE AMBULANCE
 const deleteAmbulance = async (req, res) => {
   try {
+    const own = await AmbulanceModel.findOne({ _id: req.params.id, user: req.user.id }).select("organizationId").lean();
+    if (own && own.organizationId) {
+      return res.status(409).json({ success: false, code: "MANAGED_BY_ORGANIZATION", message: "A verified ambulance service can't be deleted here. Contact our team." });
+    }
     const ambulance = await AmbulanceModel.findOneAndDelete({
       _id: req.params.id,
       user: req.user.id,
+      organizationId: null,
     });
 
     if (!ambulance) {

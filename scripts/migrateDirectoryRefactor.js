@@ -12,10 +12,7 @@
 //   2. Ambulances: if the legacy live-tracking field `currentLocation` holds the only valid
 //      coordinates, they are copied into `location` (the static facility location that drives distance
 //      and directions), then `trackingStatus` / `currentLocation` are removed.
-//   3. Partner: NGO-collection records with formType "partner" are ARCHIVED (archived=true + reason),
-//      not deleted and not reclassified. Their `isVerified` and every other field stay as they were.
-//      Archived records are hidden from the public directory, My Listings and the admin pending queue.
-//   4. WhatsApp: the removed `whatsapp` field is $unset on all four collections. The values are first
+//   3. WhatsApp: the removed `whatsapp` field is $unset on all three collections. The values are first
 //      written to backups/directory-whatsapp-<timestamp>.json so the step is reversible.
 //      Pass --keep-whatsapp to skip this step.
 const fs = require("fs");
@@ -43,8 +40,7 @@ async function main() {
   const Hospital = require("../models/hospitalModel");
   const BloodBank = require("../models/bankModel");
   const Ambulance = require("../models/ambulanceModel");
-  const NGO = require("../models/ngoModel");
-  const targets = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance, ngos: NGO };
+  const targets = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance };
 
   await mongoose.connect(process.env.MONGO_URI);
 
@@ -80,18 +76,7 @@ async function main() {
     }
   }
 
-  // 3. Partner archive -----------------------------------------------------------------------------
-  const partnerFilter = { formType: "partner", archived: { $ne: true } };
-  const partners = await NGO.collection.countDocuments(partnerFilter);
-  const partnersVerified = await NGO.collection.countDocuments({ ...partnerFilter, isVerified: true });
-  console.log(`${tag}ngos: ${partners} Partner record(s) to archive (${partnersVerified} of them verified). They are kept, not deleted or reclassified.`);
-  if (apply && partners > 0) {
-    await NGO.collection.updateMany(partnerFilter, {
-      $set: { archived: true, archivedReason: "partner_type_removed", archivedAt: new Date() },
-    });
-  }
-
-  // 4. WhatsApp removal (with backup) -------------------------------------------------------------------
+  // 3. WhatsApp removal (with backup) -------------------------------------------------------------------
   if (keepWhatsapp) {
     console.log("WhatsApp step skipped (--keep-whatsapp).");
   } else {

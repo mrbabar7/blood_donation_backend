@@ -18,6 +18,8 @@ router.get("/conversations", protect, getConversations);
 router.get("/user/:otherUserId/messages", protect, getUserMessages);
 router.delete("/user/:otherUserId", protect, deleteConversation);
 router.get("/:requestId/messages", protect, getMessages);
+router.get("/:requestId/context", protect, require("../controllers/chatContextController").getContext);
+router.get("/:requestId/image/:key", protect, require("../controllers/chatContextController").getImage);
 router.post("/:requestId/messages", protect, sendMessage);
 router.post("/:requestId/mark-read", protect, markThreadRead);
 router.patch(
@@ -31,6 +33,8 @@ router.post(
   stopLiveLocation,
 );
 router.delete("/:requestId/messages/:messageId", protect, deleteMessage);
+// Report a message you received (goes to admin > Chat monitor).
+router.post("/:requestId/messages/:messageId/report", protect, require("../controllers/chatReportController").reportMessage);
 router.post(
   "/:requestId/messages/:messageId/reaction",
   protect,

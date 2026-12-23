@@ -2,7 +2,6 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   ORG_TYPES,
-  NGO_ORG_SUBTYPES,
   validateDirectoryInput,
   validatePhone,
   validateWebsite,
@@ -22,10 +21,8 @@ const base = (over = {}) => ({
   ...over,
 });
 
-test("only the four supported organization types exist, Partner is gone", () => {
-  assert.deepEqual(Object.keys(ORG_TYPES).sort(), ["ambulance", "bloodbank", "hospital", "ngo"]);
-  assert.ok(!JSON.stringify(ORG_TYPES).toLowerCase().includes("partner"));
-  assert.ok(NGO_ORG_SUBTYPES.every((s) => !/partner|sponsor|institution/i.test(s)));
+test("only the three supported organization types exist", () => {
+  assert.deepEqual(Object.keys(ORG_TYPES).sort(), ["ambulance", "bloodbank", "hospital"]);
 });
 
 test("a complete manual address validates and is normalized", () => {
@@ -129,14 +126,6 @@ test("categories: at least one, de-duplicated, bounded", () => {
   assert.deepEqual(validateCategory("Trauma").value, ["Trauma"]);
   assert.deepEqual(validateCategory(["a", "a", "b"]).value, ["a", "b"]);
   assert.ok(validateCategory(Array.from({ length: 21 }, (_, i) => `c${i}`)).error);
-});
-
-test("NGO sub-type: the retired partner-flavoured values are rejected for new writes", () => {
-  const opts = { orgSubtypes: NGO_ORG_SUBTYPES };
-  assert.equal(validateDirectoryInput(base({ orgType: "Trust" }), opts).ok, true);
-  for (const retired of ["Corporate Partner", "Community Partner", "Sponsor", "Institution", "Partner"]) {
-    assert.equal(validateDirectoryInput(base({ orgType: retired }), opts).ok, false, retired);
-  }
 });
 
 test("partial updates validate only the groups that were sent (stock-only PUT passes)", () => {

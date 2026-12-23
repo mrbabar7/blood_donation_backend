@@ -28,6 +28,10 @@ const deleteAccount = async (req, res) => {
     const { Donor } = require("../../models/formModel");
     await Donor.findOneAndDelete({ userId: userId });
 
+    // Organization applications: drafts and their private files are deleted, and a
+    // submitted application is withdrawn, so nothing stays under review for a closed account.
+    await require("../../services/organizations/applications").closeForAccount(userId);
+
     await User.findByIdAndDelete(userId);
     await purgeUserSessions(userId);
 

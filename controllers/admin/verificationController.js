@@ -1,19 +1,20 @@
 const Hospital = require("../../models/hospitalModel");
 const BloodBank = require("../../models/bankModel");
 const Ambulance = require("../../models/ambulanceModel");
-const NGO = require("../../models/ngoModel");
 const { writeAuditLog } = require("./auditLogController");
 
-const MODELS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance, ngos: NGO };
-const LABELS = { hospitals: "Hospital", bloodbanks: "Blood Bank", ambulances: "Ambulance", ngos: "NGO" };
+const MODELS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance };
+// Blood banks are reviewed in Blood bank applications (F2), not in this legacy queue.
+const QUEUE_MODELS = { hospitals: Hospital, ambulances: Ambulance };
+const LABELS = { hospitals: "Hospital", bloodbanks: "Blood Bank", ambulances: "Ambulance" };
 
-// GET /admin/verification-queue — merges all 4 directory collections' unverified
+// GET /admin/verification-queue — merges all 3 directory collections' unverified
 // entries into one queue, oldest-first, so nothing waits longer just because it's
 // in a less-checked collection.
 exports.getVerificationQueue = async (req, res) => {
   try {
     const results = await Promise.all(
-      Object.entries(MODELS).map(async ([type, Model]) => {
+      Object.entries(QUEUE_MODELS).map(async ([type, Model]) => {
         const docs = await Model.find({ isVerified: false, isSuspended: { $ne: true }, archived: { $ne: true } }).sort({ createdAt: 1 }).lean();
         return docs.map((d) => ({ ...d, orgKind: LABELS[type], directoryType: type }));
       })
@@ -44,6 +45,13 @@ exports.approveVerification = async (req, res) => {
     const { type, id } = req.params;
     const Model = MODELS[type];
     if (!Model) return res.status(400).json({ success: false, message: "Unknown directory type." });
+    if (type === "bloodbanks") {
+      return res.status(409).json({
+        success: false,
+        code: "BLOOD_BANK_REVIEW_REQUIRED",
+        message: "Blood banks are verified in Blood bank applications. Listings from the old form must register again under Other Services.",
+      });
+    }
 
     const doc = await Model.findByIdAndUpdate(id, { isVerified: true }, { new: true });
     if (!doc) return res.status(404).json({ success: false, message: "Not found." });

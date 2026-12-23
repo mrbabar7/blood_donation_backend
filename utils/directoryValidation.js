@@ -1,6 +1,5 @@
-// Shared validation + normalization for the four directory (organization) types:
-// Hospital, Ambulance, Blood Bank and NGO. The "Partner" type has been retired
-// (see docs/DIRECTORY_REFACTOR.md) and is intentionally NOT accepted here.
+// Shared validation + normalization for the three directory (organization) types:
+// Hospital, Ambulance and Blood Bank. No other type is accepted here.
 //
 // Pure functions only (no DB, no Express) so they are unit-testable in isolation
 // — see tests/directoryValidation.test.js.
@@ -12,13 +11,7 @@ const ORG_TYPES = Object.freeze({
   hospital: "Hospital",
   ambulance: "ambulance",
   bloodbank: "bloodbank",
-  ngo: "ngo",
 });
-
-// Sub-type (`orgType`) values a NEW or UPDATED NGO may carry. The NGO schema
-// enum still lists the retired partner-flavoured values so legacy documents
-// stay valid when they are re-saved; new writes are restricted to these.
-const NGO_ORG_SUBTYPES = Object.freeze(["Registered NGO", "Trust", "Foundation", "Volunteer Group"]);
 
 const ADDRESS_SOURCES = Object.freeze(["manual", "gps"]);
 
@@ -135,7 +128,7 @@ function validateAddress(body) {
 // (phone, website, category, address). Controllers merge the result into their
 // own whitelisted payload. `isUpdate` makes every group optional, but a group
 // that IS sent is still fully validated.
-function validateDirectoryInput(body, { isUpdate = false, orgSubtypes } = {}) {
+function validateDirectoryInput(body, { isUpdate = false } = {}) {
   const errors = {};
   const clean = {};
   const b = body || {};
@@ -158,10 +151,6 @@ function validateDirectoryInput(body, { isUpdate = false, orgSubtypes } = {}) {
     else clean.category = r.value;
   }
 
-  if (orgSubtypes && (!isUpdate || "orgType" in b)) {
-    if (!orgSubtypes.includes(b.orgType)) errors.orgType = "Unsupported organization sub-type.";
-    else clean.orgType = b.orgType;
-  }
 
   if (!isUpdate || "addressDetails" in b || "address" in b) {
     // Old clients sent a single `address` string. Reading such records is still
@@ -197,7 +186,6 @@ function pick(body, keys) {
 
 module.exports = {
   ORG_TYPES,
-  NGO_ORG_SUBTYPES,
   ADDRESS_SOURCES,
   validateDirectoryInput,
   validateAddress,
