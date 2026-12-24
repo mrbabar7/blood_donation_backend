@@ -198,3 +198,30 @@ test("the held candidate keeps its hold through confirmation and donation", asyn
   const { w, candId } = await startedWorld();
   assert.deepEqual(stored(w, candId).lc.holdReasons, [HOLD.UNIT_BEING_ARRANGED]);
 });
+
+test("the availability alert check runs when a commitment ends, and only after the donor's rest is written (D-61)", async () => {
+  const { createRequestLifecycleService } = require("../services/requestLifecycle/service");
+  const w = makeWorld();
+  const seen = [];
+  const svc = createRequestLifecycleService({
+    repo: w.repo,
+    inApp: { recordOnce: async () => ({ created: false }) },
+    onDonorChange: (donorId) => seen.push({ donorId: String(donorId), lock: w.db.donors[0].commitmentCardId, rest: !!w.db.donors[0].nextAvailableDate }),
+    clock: () => new Date(w.clock.now),
+  });
+  const run = async (...steps) => {
+    const r = await svc.createSimpleRequest({ seekerUserId: w.seeker, body: { donorId: "donor1", bloodGroup: "O+" } });
+    for (const [u, action] of steps) assert.equal((await svc.act({ userId: u === "d" ? w.donorUser : w.seeker, cardId: r.card.id, action, body: {} })).ok, true, action);
+  };
+  await run(["d", "accept"], ["d", "choose"], ["d", "cancel_selection"], ["s", "no_longer_need"]);
+  assert.deepEqual(seen, [{ donorId: "donor1", lock: null, rest: false }]);
+  seen.length = 0;
+  // While the rest is being written the Lock is still held: never requestable in between
+  const order = [];
+  const { setDonorEligibility, releaseLock } = w.repo;
+  w.repo.setDonorEligibility = async (...a) => { order.push("rest"); return setDonorEligibility(...a); };
+  w.repo.releaseLock = async (...a) => { order.push("unlock"); return releaseLock(...a); };
+  await run(["d", "accept"], ["d", "choose"], ["s", "confirm_arrangement"], ["d", "donation_started"], ["s", "mark_complete"]);
+  assert.deepEqual(order, ["rest", "unlock"]);
+  assert.deepEqual(seen, [{ donorId: "donor1", lock: null, rest: true }]);
+});

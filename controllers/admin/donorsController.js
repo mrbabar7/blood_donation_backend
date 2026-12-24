@@ -2,6 +2,7 @@ const { Donor, DonationRequest } = require("../../models/formModel");
 const DonationLog = require("../../models/donationLogModel");
 const { writeAuditLog } = require("./auditLogController");
 const { createNotification } = require("../notificationController");
+const { recheckDonorAlerts } = require("../../services/availabilityAlerts");
 
 // GET /admin/donors?status=verified|pending|flagged&search=&page=&limit=
 // "Verified" here means "has a completed, ID-checked profile" — i.e. registered
@@ -138,6 +139,7 @@ exports.reinstateDonor = async (req, res) => {
   try {
     const donor = await Donor.findByIdAndUpdate(req.params.id, { isSuspended: false, isFlagged: false, flagReason: "" }, { new: true });
     if (!donor) return res.status(404).json({ success: false, message: "Donor not found." });
+    recheckDonorAlerts(donor._id); // a restriction was lifted (D-61)
 
     await writeAuditLog({ actorId: req.admin._id, actorName: req.admin.name, action: `Reinstated donor account: ${donor.fullName}`, category: "donors" });
     createNotification({

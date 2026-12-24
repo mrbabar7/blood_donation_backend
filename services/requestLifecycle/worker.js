@@ -5,12 +5,13 @@
 //
 // Safe to run on several instances, or twice: every change is a compare-and-set on
 // the card's version, so a card another instance already moved is skipped.
-// While the REQUEST_LIFECYCLE_V2 switch is off a tick does nothing at all.
+// While the REQUEST_LIFECYCLE_V2 switch is off a tick does nothing at all, unless
+// requests made with the new engine exist: their deadlines keep running to the end.
 const INTERVAL_MS = 60 * 1000;
 const BATCH = 100;
 const MAX_BATCHES = 10;
 
-function createLifecycleWorker({ repo, service, isEnabled, clock = () => new Date(), log = console }) {
+function createLifecycleWorker({ repo, service, isEnabled, hasRequests = async () => false, clock = () => new Date(), log = console }) {
   let running = false;
 
   /** One pass over due cards. Returns how many triggers ran. */
@@ -19,7 +20,7 @@ function createLifecycleWorker({ repo, service, isEnabled, clock = () => new Dat
     running = true;
     let ran = 0;
     try {
-      if (!(await isEnabled())) return 0;
+      if (!(await isEnabled()) && !(await hasRequests())) return 0;
       const seen = new Set();
       for (let b = 0; b < MAX_BATCHES; b += 1) {
         const due = (await repo.listDueCards(clock(), BATCH)).filter((c) => !seen.has(String(c._id)));
@@ -105,12 +106,13 @@ function initLifecycleV2Worker() {
   const { createMongoRepo } = require("./repo");
   const { createRequestLifecycleService } = require("./service");
   const { isLifecycleV2Enabled } = require("./flag");
+  const { anyLifecycleRequests } = require("./existingRequests");
   const inApp = require("./inApp");
   const { createPush } = require("./push");
   const { createCloudinaryEvidenceStorage } = require("./evidenceStorage");
   const repo = createMongoRepo();
-  const service = createRequestLifecycleService({ repo, inApp, push: createPush(), storage: createCloudinaryEvidenceStorage() });
-  const worker = createLifecycleWorker({ repo, service, isEnabled: isLifecycleV2Enabled });
+  const service = createRequestLifecycleService({ repo, inApp, push: createPush(), storage: createCloudinaryEvidenceStorage(), onDonorChange: require("../availabilityAlerts").recheckDonorAlerts });
+  const worker = createLifecycleWorker({ repo, service, isEnabled: isLifecycleV2Enabled, hasRequests: anyLifecycleRequests });
   worker.start();
   return worker;
 }

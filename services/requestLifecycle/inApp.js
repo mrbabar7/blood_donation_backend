@@ -5,7 +5,7 @@
 function createInApp({ Notification } = {}) {
   const model = () => Notification || require("../../models/notificationModel");
 
-  async function recordOnce({ userId, eventKey, title, message, data = {}, link = "" }) {
+  async function recordOnce({ userId, eventKey, title, message, data = {}, link = "", category = "lifecycle" }) {
     if (!userId || !eventKey) throw new Error("recordOnce needs userId and eventKey");
     const res = await model().updateOne(
       { userId, eventKey },
@@ -15,7 +15,7 @@ function createInApp({ Notification } = {}) {
           eventKey,
           title: title || "",
           message: message || title || "",
-          category: "lifecycle",
+          category,
           data,
           link,
           isRead: false,

@@ -171,8 +171,10 @@ test("held at the cutoff: stays held; still held when the date ends → Appointm
 test("held at the cutoff: the hold clears after the cutoff → Appointment Window Closed (no reactivation)", async () => {
   const { w, card, otherCard } = await heldByAnotherSeeker();
   w.advance(17);
-  // The other commitment ends without donation: the held card would reactivate, but the cutoff passed
-  await must(act(w, "user-seekerB", otherCard.id, "cancel_arrangement", {}));
+  // The other commitment ended at its own T2: the late tap is refused, and the held
+  // card would reactivate, but the cutoff passed
+  assert.equal((await act(w, "user-seekerB", otherCard.id, "cancel_arrangement", {})).code, "REQUEST_CHANGED");
+  assert.equal(stored(w, otherCard.id).lc.final.status, FINAL.CONFIRMATION_TIME_ENDED);
   assert.equal(stored(w, card.id).lc.final.status, FINAL.APPOINTMENT_WINDOW_CLOSED);
 });
 

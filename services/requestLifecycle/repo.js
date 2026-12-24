@@ -177,8 +177,11 @@ function createMongoRepo() {
       return r.modifiedCount === 1;
     },
     // ---- Requests screens and Home (Step 8). Newest first, capped: a user's own cards.
+    // A Streak card is listed inside its campaign, never on its own (N-6).
+    listCampaignsOfSeeker: (seekerUserId, limit) =>
+      BloodRequest.find({ seekerId: seekerUserId, method: "streak", campaign: { $ne: null } }).sort({ createdAt: -1 }).limit(limit).lean(),
     listCardsOfSeeker: (seekerUserId, limit) =>
-      DonationRequest.find({ ...V2, seekerId: seekerUserId }).sort({ createdAt: -1 }).limit(limit).lean(),
+      DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.method": { $ne: "streak" } }).sort({ createdAt: -1 }).limit(limit).lean(),
     listCardsOfDonor: (donorId, limit) => DonationRequest.find({ ...V2, donorId }).sort({ createdAt: -1 }).limit(limit).lean(),
     listOpenCardsOfSeeker: (seekerUserId) => DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.final.status": null }).lean(),
     listOpenCardsOfDonor: (donorId, exceptCardId) =>

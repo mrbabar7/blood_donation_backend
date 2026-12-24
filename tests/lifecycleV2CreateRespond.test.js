@@ -306,7 +306,8 @@ test("every new route sits behind sign-in and the switch; mutations need an Idem
   for (const r of routes) {
     if (r.path === "/engine") continue;
     assert.equal(r.names[0], "protect", r.path);
-    assert.equal(r.names[1], "requireLifecycleV2", r.path);
+    // Only creating a request needs the switch on; the rest also serves existing requests
+    assert.equal(r.names[1], r.path === "/requests" ? "requireLifecycleV2" : "requireLifecycleAccess", r.path);
     if (r.methods.includes("post")) assert.equal(r.names[2], "idempotency", r.path);
   }
   assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/problem-report", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal", "/campaigns/:id", "/campaigns/:id/actions/:action", "/campaigns/:id/units/:unitId/donor", "/suggestions", "/appointments/:id", "/appointments/:id/date", "/appointments/:id/units/:unitId/donor"].sort());

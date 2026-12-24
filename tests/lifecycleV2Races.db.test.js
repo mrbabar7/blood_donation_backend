@@ -183,6 +183,41 @@ test("engine separation (TB-1): legacy queries never see new cards; the opt-in d
   assert.equal(await M.DonationRequest.countDocuments({ engine: "v2", seekerId: s }), 1);
 });
 
+test("legacy History and Active never list or count new-engine cards; the switch does not change that", async (t) => {
+  if (skip(t)) return;
+  const { SEEKER_TABS, DONOR_TABS } = require("../utils/requestPagination");
+  const { getMyRequests } = require("../controllers/seekerController/getMyRequests");
+  const { userHasLifecycleRequests, anyLifecycleRequests } = require("../services/requestLifecycle/existingRequests");
+  const s = await seeker();
+  const d = await donor();
+  await create(s, d.id);
+  const old = { seekerId: s, donorId: d.id, requestedBloodType: "O+", seekerName: "S", seekerPhone: "0300", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "x" } };
+  await M.DonationRequest.collection.insertOne({ ...old, seekerId: new (require("mongoose").Types.ObjectId)(s), donorId: new (require("mongoose").Types.ObjectId)(d.id), status: "completed", seekerHiddenAt: null, createdAt: new Date(now) });
+  for (const tab of [SEEKER_TABS.history, SEEKER_TABS.active]) {
+    const rows = await M.DonationRequest.find({ seekerId: s, ...tab.count }).lean();
+    assert.ok(rows.every((r) => r.status !== "lifecycle_v2"));
+  }
+  assert.equal(await M.DonationRequest.countDocuments({ donorId: d.id, ...DONOR_TABS.history.count }), 1);
+
+  const prev = process.env.REQUEST_LIFECYCLE_V2;
+  for (const sw of ["on", "off"]) {
+    process.env.REQUEST_LIFECYCLE_V2 = sw;
+    const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+    await getMyRequests({ user: { id: s }, query: { tab: "history" } }, res);
+    assert.equal(res.code, 200);
+    assert.deepEqual(res.body.requests.map((r) => r.status), ["completed"], `switch ${sw}`);
+    assert.equal(res.body.counts.history, 1);
+  }
+  if (prev === undefined) delete process.env.REQUEST_LIFECYCLE_V2;
+  else process.env.REQUEST_LIFECYCLE_V2 = prev;
+
+  // Both people of the new-engine request are recognised, a stranger is not
+  assert.equal(await userHasLifecycleRequests(s), true);
+  assert.equal(await userHasLifecycleRequests(d.userId), true);
+  assert.equal(await userHasLifecycleRequests(String(oid())), false);
+  assert.equal(await anyLifecycleRequests(), true);
+});
+
 test("cross-engine Lock (TB-3): a legacy commitment blocks Choose; a new-engine Lock blocks the legacy claim", async (t) => {
   if (skip(t)) return;
   const s = await seeker();
@@ -226,7 +261,12 @@ test("Mark as Complete races Cancel Arrangement: one final status; Lock and Unit
     assert.equal(unit.state, "filled");
     assert.ok(dn.nextAvailableDate);
   } else {
-    assert.equal(c.final.status || c.stage, results[1].ok ? c.final.status : "donation_started");
+    // Can't Proceed after Donation Started is a failure report, not an ending: the
+    // commitment runs on until the seeker answers (Q-FAIL-1)
+    assert.equal(c.final.status, null);
+    assert.equal(c.stage, "donation_started");
+    assert.equal(!!(c.failure && c.failure.reportedAt), results[1].ok);
+    assert.equal(String(dn.commitmentCardId), String(a.card.id));
   }
   if (c.final.status) {
     assert.equal(dn.commitmentCardId, null, "the Lock never outlives the commitment");

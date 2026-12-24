@@ -258,6 +258,7 @@ test("no answer in 12h ends the campaign: open cards end as Campaign Ended; comm
   await must(act(w, w.donorUser, c1._id, "accept"));
   await must(act(w, w.donorUser, c1._id, "choose"));
   await must(act(w, w.seeker, c1._id, "confirm_arrangement"));
+  await must(act(w, w.donorUser, c1._id, "donation_started"));
   w.advance(24);
   await runCampaign(w, id);
   w.advance(12);
@@ -267,10 +268,9 @@ test("no answer in 12h ends the campaign: open cards end as Campaign Ended; comm
   assert.equal(stored(w, c2._id).lc.final.status, FINAL.CAMPAIGN_ENDED);
   assert.equal(stored(w, c3._id).lc.final.status, FINAL.CAMPAIGN_ENDED);
   assert.ok(w.db.pushes.some((p) => p.userId === ds[1].userId && p.data.event === "campaign_ended"));
-  assert.equal(stored(w, c1._id).lc.stage, STAGE.ARRANGEMENT_CONFIRMED);
+  assert.equal(stored(w, c1._id).lc.stage, STAGE.DONATION_STARTED);
   // Freed slots never reopen; the committed card finishes; then Partially Fulfilled
   assert.equal(c.allowed.findAnother, false);
-  await must(act(w, w.donorUser, c1._id, "donation_started"));
   await must(act(w, w.seeker, c1._id, "mark_complete"));
   c = await camp(w, id);
   assert.equal(c.status, "partially_fulfilled");
@@ -413,9 +413,11 @@ test("a held Streak card resumes with at least 12h but never past the CD", async
   await must(act(w, w.donorUser, o.card.id, "cancel_selection"));
   assert.equal(new Date(stored(w, c1._id).lc.deadline.at).getTime(), T0 + 42 * H); // now + 12h
   // Near the CD the resume is capped at the CD
-  await must(act(w, w.donorUser, o.card.id, "choose"));
-  w.advance(50); // T0 + 80h
-  await must(act(w, w.donorUser, o.card.id, "cancel_selection"));
+  for (let i = 0; i < 5; i += 1) {
+    await must(act(w, w.donorUser, o.card.id, "choose"));
+    w.advance(10); // inside the 12h of T2 each time, to T0 + 80h
+    await must(act(w, w.donorUser, o.card.id, "cancel_selection"));
+  }
   const lc = stored(w, c1._id).lc;
   assert.equal(new Date(lc.deadline.at).getTime(), T0 + 87 * H);
   assert.equal(lc.deadline.capped, true);
@@ -424,9 +426,10 @@ test("a held Streak card resumes with at least 12h but never past the CD", async
 test("a card that becomes active again while the decision is pending is frozen at once", async () => {
   const { w, id, cardOf } = await streak({ units: 2, donors: 2, date: "2026-01-06" }); // CD 6 Jan 24:00 PKT = T0 + 39h
   const c1 = cardOf("donor1");
+  w.advance(30);
   await must(act(w, w.donorUser, c1._id, "accept"));
   await must(act(w, w.donorUser, c1._id, "choose"));
-  w.advance(39);
+  w.advance(9);
   await runCampaign(w, id);
   await must(act(w, w.donorUser, c1._id, "cancel_selection"));
   assert.equal(stored(w, c1._id).lc.label, "frozen_campaign");

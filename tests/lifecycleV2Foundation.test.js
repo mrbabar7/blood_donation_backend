@@ -17,7 +17,7 @@ const statuses = require("../services/requestLifecycle/statuses");
 const legacy = require("../services/donationLifecycle/constants");
 const pkt = require("../utils/pkt");
 const { availabilitySwitchOf } = require("../utils/availabilitySwitch");
-const { createLifecycleFlag, requireLifecycleV2 } = require("../services/requestLifecycle/flag");
+const { createLifecycleFlag, createLifecycleAccess, requireLifecycleV2 } = require("../services/requestLifecycle/flag");
 const { createIdempotency } = require("../middlewares/idempotency");
 const { createInApp } = require("../services/requestLifecycle/inApp");
 
@@ -187,6 +187,35 @@ test("new-engine endpoints answer 404 while the switch is off", async () => {
   assert.equal(reached, false);
   assert.equal(res.code, 404);
   assert.equal(res.body.code, "LIFECYCLE_V2_OFF");
+});
+
+test("after the switch goes off, only the people of an existing request still reach it", async () => {
+  const run = async ({ on = false, has, user = { id: "u1" } }) => {
+    const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+    let next = "not called";
+    const hasRequests = typeof has === "function" ? has : async (id) => id === "u1" && has;
+    await createLifecycleAccess({ isEnabled: async () => on, hasRequests })({ user }, res, (err) => (next = err || "passed"));
+    return { res, next };
+  };
+  assert.equal((await run({ on: true, has: false })).next, "passed");
+  assert.equal((await run({ has: true })).next, "passed");
+  const stranger = await run({ has: false });
+  assert.equal(stranger.next, "not called");
+  assert.equal(stranger.res.body.code, "LIFECYCLE_V2_OFF");
+  const boom = new Error("db down");
+  assert.equal((await run({ has: async () => { throw boom; } })).next, boom, "a failed lookup is an error, never 'not available'");
+});
+
+test("legacy guard: a status filter that only excludes statuses is guarded; exact statuses are not", () => {
+  const g = DonationRequest.needsLegacyGuard;
+  assert.equal(g({ seekerId: 1, status: { $nin: ["pending"] } }), true);
+  assert.equal(g({ seekerId: 1, status: { $ne: "pending" } }), true);
+  assert.equal(g({ seekerId: 1, status: { $exists: true } }), true);
+  assert.equal(g({ seekerId: 1, status: /./ }), true);
+  assert.equal(g({ seekerId: 1, status: "pending" }), false);
+  assert.equal(g({ seekerId: 1, status: { $in: ["pending"] } }), false);
+  assert.equal(g({ engine: "v2", status: { $ne: "x" } }), false);
+  assert.equal(g({ status: { $ne: "x" } }, { includeLifecycleV2: true }), false);
 });
 
 test("the /v2 router is mounted; only the engine probe is outside the switch", () => {

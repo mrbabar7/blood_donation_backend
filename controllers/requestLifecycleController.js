@@ -17,6 +17,7 @@ const svc = () => {
       push: createPush(),
       support: createSupportTickets(),
       storage: createCloudinaryEvidenceStorage(),
+      onDonorChange: require("../services/availabilityAlerts").recheckDonorAlerts,
     });
   }
   return service;
