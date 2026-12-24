@@ -22,7 +22,15 @@ async function must(p) {
 const send = (w, validity = { hours: 24 }, seeker = w.seeker, donorId = "donor1") =>
   must(w.svc.createSimpleRequest({ seekerUserId: seeker, body: { donorId, bloodGroup: "O+", validity } }));
 const quiet = { log() {}, error() {} };
-const workerFor = (w, on = true) => createLifecycleWorker({ repo: w.repo, service: w.svc, isEnabled: async () => on, clock: () => new Date(w.clock.now), log: quiet });
+const workerFor = (w, on = true, extra = {}) => createLifecycleWorker({ repo: w.repo, service: w.svc, isEnabled: async () => on, clock: () => new Date(w.clock.now), log: quiet, ...extra });
+
+test("worker: after the switch goes off, requests that already exist keep their deadlines", async () => {
+  const w = makeWorld();
+  const { card } = await send(w);
+  w.advance(24);
+  assert.equal(await workerFor(w, false, { hasRequests: async () => w.db.requests.length > 0 }).tick(), 1);
+  assert.equal(stored(w, card.id).lc.label, LABEL.WAITING_FOR_SEEKER_DECISION);
+});
 
 test("worker: does nothing while the switch is off", async () => {
   const w = makeWorld();
@@ -175,12 +183,14 @@ test("7-day lifetime: +24 hours and Keep are disabled with a reason; held time d
   const main = await send(w2, { hours: 168 }, seekerB);
   const held = await send(w2, { hours: 168 });
   await must(act(w2, w2.donorUser, main.card.id, "accept"));
-  await must(act(w2, w2.donorUser, main.card.id, "choose"));
-  assert.deepEqual(stored(w2, held.card.id).lc.holdReasons, [HOLD.DONOR_BUSY]);
-  w2.advance(72);
-  await must(act(w2, w2.donorUser, main.card.id, "cancel_selection"));
+  for (let i = 0; i < 7; i += 1) {
+    await must(act(w2, w2.donorUser, main.card.id, "choose"));
+    assert.deepEqual(stored(w2, held.card.id).lc.holdReasons, [HOLD.DONOR_BUSY]);
+    w2.advance(11); // inside the 12h of T2 each time, 77h in all
+    await must(act(w2, w2.donorUser, main.card.id, "cancel_selection"));
+  }
   const live = stored(w2, held.card.id).lc;
-  assert.equal(live.lifetimeMs, 0); // the 72h on hold were not counted
+  assert.equal(live.lifetimeMs, 0); // the 77h on hold were not counted
 });
 
 test("worker on several instances: a card is moved once", async () => {

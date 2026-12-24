@@ -410,8 +410,29 @@ function chatState(lc) {
 }
 
 // ------------------------------------------------------------------ user actions
+/**
+ * Due triggers that only open a step or ask a question. They never take an action
+ * away, so a tap made before the worker ran them is still valid.
+ */
+const OPENING_TRIGGERS = new Set(["choose_opens", "checkin_prompt", "checkin_second_prompt"]);
+
+/**
+ * True when a deadline of this card has been reached (at or after its exact time)
+ * and its outcome is not written yet. Nothing can be done on the card until it is:
+ * the deadline decides, not the moment the worker looks at the card.
+ */
+function deadlinePassed(lc, now) {
+  if (isFinal(lc)) return false;
+  const due = dueTrigger(lc, now);
+  if (due) return !OPENING_TRIGGERS.has(due);
+  // Streak windows that end with the campaign: the campaign writes the outcome
+  const d = lc.deadline || {};
+  return isStreak(lc) && !isHeld(lc) && !isCommitted(lc) && !!d.at && t(d.at) <= t(now);
+}
+
 function applyAction(lc, role, action, now, input = {}) {
   if (isFinal(lc)) return fail(409, "REQUEST_CHANGED");
+  if (deadlinePassed(lc, now)) return fail(409, "REQUEST_CHANGED");
   const allowed = allowedActions(lc, role, now).find((a) => a.action === action);
   if (!allowed) return fail(409, "REQUEST_CHANGED");
   if (!allowed.enabled) return fail(409, "ACTION_DISABLED", { reason: allowed.reason });
@@ -944,6 +965,8 @@ module.exports = {
   chatState,
   applyAction,
   dueTrigger,
+  deadlinePassed,
+  OPENING_TRIGGERS,
   applyTrigger,
   addHold,
   clearHold,

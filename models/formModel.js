@@ -556,25 +556,37 @@ requestSchema.index({ status: 1, requestedAt: 1 });
 requestSchema.index({ status: 1, completedAt: -1 });
 
 // ---- New-engine cards are invisible to legacy code (Phase 1, blocker TB-1) ----
-// Every query on DonationRequest that neither names a specific `_id`, nor filters on
-// `status` or `engine`, nor opts in with the query option { includeLifecycleV2: true }
-// gets `status != "lifecycle_v2"` added. Legacy controllers, the legacy worker and
-// the admin pages therefore keep seeing exactly the requests they see today.
+// Every query on DonationRequest gets `status != "lifecycle_v2"` added, unless it names
+// a specific `_id`, filters on `engine`, asks for exact statuses (a value or `$in`), or
+// opts in with the query option { includeLifecycleV2: true }. A status filter that only
+// says what NOT to return (`$nin`, `$ne`, a pattern) is guarded too: it is how the
+// legacy History tab let new-engine cards through as "Unknown". Legacy controllers, the
+// legacy worker and the admin pages therefore keep seeing exactly the requests they see
+// today, whether the new engine is on or off.
 const V2_STATUS = "lifecycle_v2";
 const LEGACY_GUARDED_QUERIES = [
   "find", "findOne", "countDocuments", "count", "distinct",
   "updateOne", "updateMany", "findOneAndUpdate", "replaceOne",
   "deleteOne", "deleteMany", "findOneAndDelete", "findOneAndReplace",
 ];
+/** True when the status filter lists exact statuses, so nothing else can match it. */
+const listsExactStatuses = (cond) => {
+  if (cond === null || typeof cond === "string") return true;
+  if (typeof cond !== "object" || cond instanceof RegExp) return false;
+  return "$eq" in cond || "$in" in cond;
+};
 const needsLegacyGuard = (filter, options) => {
   if (options && options.includeLifecycleV2) return false;
   if (!filter || typeof filter !== "object") return true;
   const named = (k) => k in filter && filter[k] !== undefined;
-  return !named("_id") && !named("status") && !named("engine");
+  if (named("_id") || named("engine")) return false;
+  return !(named("status") && listsExactStatuses(filter.status));
 };
 requestSchema.pre(LEGACY_GUARDED_QUERIES, function legacyGuard() {
   if (needsLegacyGuard(this.getFilter(), this.getOptions())) {
-    this.where({ status: { $ne: V2_STATUS } });
+    const notV2 = { status: { $ne: V2_STATUS } };
+    if (this.getFilter().status === undefined) this.where(notV2);
+    else this.and([notV2]); // keep the status filter already in the query
   }
 });
 requestSchema.pre("aggregate", function legacyAggregateGuard() {

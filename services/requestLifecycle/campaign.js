@@ -14,6 +14,8 @@ const timers = require("./timers");
 const requestability = require("./requestability");
 const seekability = require("./seekability");
 const { STAGE, FINAL } = require("./statuses");
+const { needsYouAction } = require("./lists");
+const { formatPktClock, pktDateKey } = require("../../utils/pkt");
 
 const { T } = timers;
 const MIN_UNITS = 2;
@@ -188,13 +190,109 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
     };
   }
 
+  /**
+   * The seeker's campaigns as list items (N-6): one per campaign, with its unit
+   * progress and the most urgent thing that waits on the seeker inside it. That is,
+   * nearest deadline first: the campaign decision or check-in, a card that needs the
+   * seeker, or an open Unit (UI/UX F).
+   */
+  async function campaignItems(seekerUserId, now, limit) {
+    const out = [];
+    for (const found of await repo.listCampaignsOfSeeker(seekerUserId, limit)) {
+      let request = found;
+      if (campaignDue(request.campaign, now)) {
+        await settleCampaign(request._id, now);
+        request = (await repo.getRequest(request._id)) || request;
+      }
+      out.push(await campaignItem(request, now));
+    }
+    return out;
+  }
+
+  async function campaignItem(request, now) {
+    const ended = isFinalCampaign(request.campaign);
+    // A final campaign shows its result only; its Units are read on its own screen
+    const v = ended ? null : await campaignView(request, now);
+    const c = request.campaign;
+    const total = request.unitsTotal || 0;
+    const done = c.completedUnits || 0;
+    const cards = v ? v.units.filter((u) => u.current).map((u) => ({ unit: u, card: u.current })) : [];
+    const waiting = [];
+    if (v) {
+      if (c.status === "awaiting_decision") waiting.push({ kind: "campaign_decision", at: v.decisionDueAt });
+      if (v.allowed.checkIn) waiting.push({ kind: "campaign_checkin", at: iso(new Date(ms(c.checkIn.promptedAt) + T.CHECKIN_ANSWER)) });
+      for (const { unit, card } of cards) {
+        const action = needsYouAction(card);
+        if (action) waiting.push({ kind: action, at: card.deadline ? card.deadline.at : null, cardId: card.id, unitNumber: unit.number, donorName: card.donor.name || "" });
+      }
+      if (v.allowed.findAnother) {
+        for (const u of v.units) if (u.state === "open") waiting.push({ kind: "open_unit", at: u.offerUntil, unitId: u.id, unitNumber: u.number });
+      }
+    }
+    const when = (x) => (x.at ? ms(x.at) : Infinity);
+    waiting.sort((a, b) => when(a) - when(b));
+    const first = waiting[0] || null;
+    const at = first && first.at ? first.at : v && v.cd;
+    return {
+      id: String(request._id),
+      kind: "campaign",
+      engine: "v2",
+      role: "seeker",
+      method: "streak",
+      requestId: String(request._id),
+      bloodGroup: request.bloodGroup,
+      stage: null,
+      label: null,
+      holdReasons: [],
+      allowedActions: [],
+      final: ended ? { status: c.status, at: iso(c.finalAt || c.endedAt), by: c.endedBy || "system" } : null,
+      deadline: at
+        ? { kind: first && first.at ? first.kind : "cd", at, pktTime: formatPktClock(new Date(at)), pktDate: pktDateKey(new Date(at)), remainingMs: Math.max(0, ms(at) - ms(now)) }
+        : null,
+      campaign: {
+        status: c.status,
+        unitsTotal: v ? v.unitsTotal : total,
+        counts: v ? v.counts : { completed: done, in_progress: 0, open: Math.max(0, total - done) },
+        // One segment per Unit, coloured by its card (H.1)
+        units: v ? v.units.map((u) => ({ number: u.number, state: u.state, stage: u.current ? u.current.stage : null, held: !!(u.current && u.current.holdReasons.length) })) : [],
+        cd: c.unlimited ? null : iso(c.cd),
+        unlimited: !!c.unlimited,
+      },
+      attention: first ? { ...first, count: waiting.length } : null,
+      cardChips: [...new Set(cards.map(({ card }) => (card.holdReasons.length ? "on_hold" : card.stage)))],
+      donorNames: cards.map(({ card }) => (card.donor && card.donor.name) || "").filter(Boolean),
+      seeker: { id: String(request.seekerId), name: request.seekerName || "" },
+      donor: null,
+      location: { province: (request.location && request.location.province) || "", city: (request.location && request.location.city) || "" },
+      createdAt: iso(request.createdAt),
+      version: request.version || 0,
+    };
+  }
+
   async function getOwnCampaign(seekerUserId, requestId) {
     const request = await repo.getRequest(requestId);
     if (!request || request.method !== "streak" || !request.campaign || !sameId(request.seekerId, seekerUserId)) return null;
     return request;
   }
 
+  /**
+   * Writes the campaign outcomes already due (the Campaign Deadline, the 12h
+   * decision, a check-in) without waiting for the worker. True when one was due.
+   */
+  async function settleCampaign(requestId, now) {
+    let ran = false;
+    for (let i = 0; i < 4; i += 1) {
+      const request = await repo.getRequest(requestId);
+      if (!request || !request.campaign || !campaignDue(request.campaign, now)) break;
+      ran = true;
+      await runCampaignTrigger(requestId);
+    }
+    return ran;
+  }
+
   async function getCampaign({ userId, requestId }) {
+    if (!(await getOwnCampaign(userId, requestId))) return err(404, "NOT_FOUND");
+    await settleCampaign(requestId, clock());
     const request = await getOwnCampaign(userId, requestId);
     if (!request) return err(404, "NOT_FOUND");
     return { ok: true, status: 200, campaign: await campaignView(request, clock()) };
@@ -291,8 +389,9 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
   // ---------------------------------------------------------------- Find Another Donor (FD 11.3)
   async function findAnotherDonor({ seekerUserId, requestId, unitId, body = {} }) {
     const now = clock();
+    if (!(await getOwnCampaign(seekerUserId, requestId))) return err(404, "NOT_FOUND");
+    await settleCampaign(requestId, now);
     const request = await getOwnCampaign(seekerUserId, requestId);
-    if (!request) return err(404, "NOT_FOUND");
     const c = request.campaign;
     if (c.status === "awaiting_decision") return err(409, "CAMPAIGN_DECISION_PENDING");
     if (c.status !== "active") return err(409, "CAMPAIGN_NOT_ACTIVE");
@@ -452,9 +551,12 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
   async function campaignAction({ userId, requestId, action, body = {} }) {
     const now = clock();
     if (!ACTIONS.has(action)) return err(404, "UNKNOWN_ACTION");
-    const request = await getOwnCampaign(userId, requestId);
+    let request = await getOwnCampaign(userId, requestId);
     if (!request) return err(404, "NOT_FOUND");
     if (body.version != null && Number(body.version) !== (request.version || 0)) return err(409, "REQUEST_CHANGED", { campaign: await campaignView(request, now) });
+    // The Campaign Deadline or the 12h decision reached before this tap decides first.
+    // Extend, Unlimited, Adjust and End stay valid while the seeker still has to decide.
+    if (await settleCampaign(requestId, now)) request = await getOwnCampaign(userId, requestId);
     const c = request.campaign;
     if (!isOpenCampaign(c)) return err(409, "CAMPAIGN_NOT_ACTIVE", { campaign: await campaignView(request, now) });
     const actor = { userId, role: "seeker" };
@@ -612,6 +714,8 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
   return {
     createStreakRequest,
     getCampaign,
+    settleCampaign,
+    campaignItems,
     campaignAction,
     findAnotherDonor,
     suggestDonors,

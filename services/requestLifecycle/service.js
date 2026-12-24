@@ -170,6 +170,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     stamp,
     view: (...a) => view(...a),
     resolveLocation: (...a) => resolveLocation(...a),
+    settleCard: (...a) => settleCard(...a),
     BLOOD_GROUPS,
   });
   /** Every change to a Streak card is reported to its campaign (offer, freeze, final status). */
@@ -290,7 +291,35 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     if (!card) return err(404, "NOT_FOUND");
     const role = await roleOf(card, userId);
     if (!role) return err(404, "NOT_FOUND");
-    return { ok: true, status: 200, card: await view(card, role, clock()) };
+    const settled = await settleCard(card, clock());
+    return { ok: true, status: 200, card: await view(settled.card, role, clock()) };
+  }
+
+  // ---------------------------------------------------------------- deadlines, on time
+  /**
+   * Writes every deadline outcome already due on this card, and on its campaign,
+   * before the card is read or acted on. The worker does the same once a minute;
+   * this makes the exact deadline decide, not the worker's next pass. Both use the
+   * same triggers and compare-and-set, so an outcome is written once.
+   * Returns the live card and whether a deadline changed what can be done on it.
+   */
+  async function settleCard(card, now) {
+    let live = card;
+    let expired = false;
+    if (sm.isFinal(live.lc)) return { card: live, expired };
+    if (live.lc.method === "streak" && (await campaign.settleCampaign(live.lc.parentRequestId, now))) {
+      const after = (await repo.getCard(card._id)) || live;
+      if ((after.lc.version || 0) !== (live.lc.version || 0)) expired = true;
+      live = after;
+    }
+    for (let i = 0; i < 4; i += 1) {
+      const trigger = sm.dueTrigger(live.lc, now);
+      if (!trigger) break;
+      if (!sm.OPENING_TRIGGERS.has(trigger)) expired = true;
+      await runDueTrigger(card._id); // a lost race means another run already wrote it
+      live = (await repo.getCard(card._id)) || live;
+    }
+    return { card: live, expired };
   }
 
   // ---------------------------------------------------------------- other cards
@@ -416,7 +445,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
   async function act({ userId, cardId, action, body = {} }) {
     const now = clock();
     if (!SERVED_ACTIONS.has(action)) return err(404, "UNKNOWN_ACTION");
-    const card = await repo.getCard(cardId);
+    let card = await repo.getCard(cardId);
     if (!card) return err(404, "NOT_FOUND");
     const role = await roleOf(card, userId);
     if (!role) return err(404, "NOT_FOUND");
@@ -424,6 +453,10 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
 
     // Stale taps: a version the client saw that is no longer current is refused (Q-SYS-1)
     if (body.version != null && Number(body.version) !== (card.lc.version || 0)) return changed();
+    // A deadline or cutoff reached before this tap decides first (FD 4.3, FD 6)
+    const settled = await settleCard(card, now);
+    if (settled.expired) return changed();
+    card = settled.card;
     const reason = str(body.reason).slice(0, REASON_MAX) || null;
     if (action === "accept") {
       // Existing donor restrictions apply to accepting in both engines
@@ -536,18 +569,37 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
   }
 
   // ---------------------------------------------------------------- lists and Home (Step 8)
+  // One item per request (N-6): a seeker's Streak campaign is one item, built by the
+  // campaign; every other item is a card. All lists, chips and counts use these items.
   const LIST_CAP = 300;
   async function viewsFor(userId, role) {
     const now = clock();
     let cards = [];
+    let campaigns = [];
     if (role === "donor") {
       const donor = await repo.getDonorByUserId(userId);
       if (!donor) return [];
       cards = await repo.listCardsOfDonor(donor._id, LIST_CAP);
     } else {
       cards = await repo.listCardsOfSeeker(userId, LIST_CAP);
+      campaigns = await campaign.campaignItems(userId, now, LIST_CAP);
     }
-    return Promise.all(cards.map((c) => view(c, role, now)));
+    // Deadlines already reached are written first, so no list offers an action that
+    // the server would refuse
+    const parents = new Set(cards.filter((c) => c.lc.method === "streak" && !sm.isFinal(c.lc)).map((c) => String(c.lc.parentRequestId)));
+    const moved = new Set();
+    for (const id of parents) if (await campaign.settleCampaign(id, now)) moved.add(id);
+    const live = [];
+    for (const c of cards) {
+      if (sm.isFinal(c.lc)) live.push(c);
+      else if (moved.has(String(c.lc.parentRequestId))) live.push((await settleCard((await repo.getCard(c._id)) || c, now)).card);
+      else live.push(sm.dueTrigger(c.lc, now) ? (await settleCard(c, now)).card : c);
+    }
+    const items = await Promise.all(live.map(async (c) => ({ ...(await view(c, role, now)), kind: "card" })));
+    if (role === "donor" && items.some((v) => !v.final && v.stage === "needs_attention")) {
+      for (const v of items) if (!v.final && v.holdReasons.includes("donor_busy")) v.releasePrompt = true;
+    }
+    return [...items, ...campaigns];
   }
 
   /**

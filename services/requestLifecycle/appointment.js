@@ -21,11 +21,16 @@ const iso = (d) => (d ? new Date(d).toISOString() : null);
 const ms = (d) => (d == null ? null : new Date(d).getTime());
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
-function createAppointmentHandlers({ repo, clock, notify, record, changeCard, stamp, view, resolveLocation, BLOOD_GROUPS }) {
+function createAppointmentHandlers({ repo, clock, notify, record, changeCard, stamp, view, resolveLocation, settleCard, BLOOD_GROUPS }) {
   async function getOwnAppointment(seekerUserId, requestId) {
     const request = await repo.getRequest(requestId);
     if (!request || request.method !== "appointment" || !request.appointment || !sameId(request.seekerId, seekerUserId)) return null;
     return request;
+  }
+
+  /** Writes the cutoff and the other deadlines already reached on the request's cards. */
+  async function settleRequest(request, now) {
+    for (const c of await repo.listCardsOfRequest(request._id)) if (sm.dueTrigger(c.lc, now)) await settleCard(c, now);
   }
 
   /** Times of a date the seeker may still pick now, or the refusal. */
@@ -207,6 +212,7 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
   async function getAppointment({ userId, requestId }) {
     const request = await getOwnAppointment(userId, requestId);
     if (!request) return err(404, "NOT_FOUND");
+    await settleRequest(request, clock());
     return { ok: true, status: 200, appointment: await appointmentView(request, clock()) };
   }
 
@@ -220,10 +226,14 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
     if (!times.ok) return times;
     // The same date is not a change: nothing is written and nobody is notified
     if (times.appt.date === request.appointment.date) return { ok: true, status: 200, unchanged: true, appointment: await appointmentView(request, now) };
+    // The current date's cutoff decides first: a date is not moved after it has passed
+    await settleRequest(request, now);
     const cards = await repo.listCardsOfRequest(request._id);
     if (cards.some((c) => !!c.lc.acceptedAt)) return err(409, "APPOINTMENT_ACCEPTED", { appointment: await appointmentView(request, now) });
     const open = cards.filter((c) => !sm.isFinal(c.lc));
-    if (!open.length) return err(409, "REQUEST_CHANGED");
+    if (!open.length) return err(409, "REQUEST_CHANGED", { appointment: await appointmentView(request, now) });
+    // The same rule the app is shown (allowed.changeDate): not within 6h of the cutoff
+    if (!timers.apptOpenFor(now, request.appointment.cutoff)) return err(409, "APPOINTMENT_TOO_SOON", { appointment: await appointmentView(request, now) });
     const saved = await repo.casRequest(request._id, request.version || 0, { appointment: times.appt });
     if (!saved) return err(409, "REQUEST_CHANGED", { appointment: await appointmentView(await repo.getRequest(request._id), now) });
     for (const c of open) await changeCard(c._id, (lc) => sm.rescheduleAppointment(lc, now, times.appt), "v2_appointment_date_changed", now);
