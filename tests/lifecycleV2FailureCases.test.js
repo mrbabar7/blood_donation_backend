@@ -231,6 +231,36 @@ test("Closed - Unverified: presumed rest from Donation Started; only a silent pa
   assert.equal(new Date(w.db.donors[0].nextAvailableDate).getTime(), w.clock.now);
 });
 
+test("Silent (Q-ADM-4): whoever gave their account in the app is not Silent, also when no Admin contact was answered", () => {
+  const { silentParties } = require("../services/requestLifecycle/cases");
+  const noAnswer = (...parties) => ({ contacts: parties.map((party) => ({ party, method: "call", result: "no_response" })) });
+  const failure = (reportedBy, response = null) => ({ reportedBy, reportedAt: new Date(0), response });
+  const both = noAnswer("seeker", "donor");
+  assert.deepEqual(silentParties(both, {}), ["seeker", "donor"]);
+  assert.deepEqual(silentParties(both, { failure: failure("seeker") }), ["donor"], "a failure report is an account");
+  assert.deepEqual(silentParties(both, { failure: failure("donor") }), ["seeker"]);
+  assert.deepEqual(silentParties(both, { failure: failure("seeker", { role: "donor", kind: "happened" }) }), [], "so is the answer to one");
+  assert.deepEqual(silentParties(both, { statements: [{ role: "seeker", kind: "happened" }] }), ["donor"]);
+  assert.deepEqual(silentParties({ contacts: [] }, {}), [], "nobody was contacted yet");
+  assert.deepEqual(silentParties({ contacts: [...both.contacts, { party: "donor", result: "reached" }] }, {}), ["seeker"]);
+});
+
+test("a seeker who reported the failed donation cannot be restricted as Silent; the donor who never answered can", async () => {
+  const w = makeWorld();
+  const r = await must(w.svc.createSimpleRequest({ seekerUserId: w.seeker, body: { donorId: "donor1", bloodGroup: "O+" } }));
+  const id = r.card.id;
+  for (const [u, a] of [[w.donorUser, "accept"], [w.donorUser, "choose"], [w.seeker, "confirm_arrangement"], [w.donorUser, "donation_started"], [w.seeker, "donation_didnt_happen"]]) await must(act(w, u, id, a));
+  w.advance(24); // no answer from the donor: Needs Attention
+  await must(w.svc.getCard({ userId: w.seeker, cardId: id }));
+  const caseId = w.db.cases[0]._id;
+  await must(w.svc.assign(A, caseId));
+  for (const party of ["seeker", "donor"]) await must(w.svc.logContact(A, caseId, { party, method: "call", result: "no_response" }));
+  assert.deepEqual((await must(w.svc.caseDetail(A, caseId))).silent, ["donor"]);
+  assert.equal((await w.svc.decide(A, caseId, { outcome: FINAL.CLOSED_UNVERIFIED, basis: "unverified", restrict: ["seeker"] })).code, "PARTY_NOT_SILENT");
+  await must(w.svc.decide(A, caseId, { outcome: FINAL.CLOSED_UNVERIFIED, basis: "unverified", restrict: ["donor"] }));
+  assert.deepEqual(w.db.restrictions.map((x) => x.role), ["donor"]);
+});
+
 test("a restricted seeker may hold one active Simple request", async () => {
   const { w, id, caseId } = await needsAttention();
   await must(act(w, w.donorUser, id, "i_have_donated"));

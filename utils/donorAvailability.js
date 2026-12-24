@@ -47,7 +47,8 @@ function effectiveAvailability(donor, now = new Date()) {
   const next = toDate(donor && donor.nextAvailableDate);
   const resting = !!next && next.getTime() > now.getTime();
   const needsReconcile =
-    !!next && !resting && donor.availabilityReconciled !== true && !donor.isSuspended && !donor.isAvailable;
+    !!next && !resting && donor.availabilityReconciled !== true && !donor.isSuspended && !donor.isAvailable &&
+    donor.availabilitySwitch !== false; // switched off by the donor: the end of a rest changes nothing
   return {
     isResting: resting,
     isAvailable: resting ? false : needsReconcile ? true : !!donor.isAvailable,

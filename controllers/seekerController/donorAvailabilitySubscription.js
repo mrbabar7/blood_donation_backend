@@ -2,8 +2,8 @@ const mongoose = require("mongoose");
 const { Donor } = require("../../models/formModel");
 const AvailabilitySubscription = require("../../models/availabilitySubscriptionModel");
 const { isBlockedBetween } = require("../../utils/blocks");
-const { isResting } = require("../../utils/donorAvailability");
 const { reconcileDonorAvailability } = require("../../services/donorAvailabilityService");
+const { availabilityFor } = require("../../services/availabilityAlerts");
 
 const MAX_ACTIVE_SUBSCRIPTIONS = 50;
 
@@ -29,18 +29,20 @@ exports.subscribeToAvailability = async (req, res) => {
 
     // If the rest window already ended, make the state truthful first.
     await reconcileDonorAvailability(donor);
-    if (!isResting(donor)) {
-      return res.status(409).json({
-        success: false,
-        code: donor.isAvailable ? "ALREADY_AVAILABLE" : "NOT_RESTING",
-        message: donor.isAvailable ? "This donor is already available - you can send a request now." : "This donor isn't in a recovery period.",
-      });
+    // Offered while a new request cannot reach this donor (resting, or another
+    // restriction, D-61). The answer never says which one, or anything about others.
+    const live = await availabilityFor({ seekerUserId: seekerId, donorId });
+    if (live.requestable) {
+      return res.status(409).json({ success: false, code: "ALREADY_AVAILABLE", message: "This donor is already available - you can send a request now." });
+    }
+    if (!live.alertOffered) {
+      return res.status(409).json({ success: false, code: "NOT_OFFERED", message: "You can't set an alert for this donor right now." });
     }
 
-    // Re-arm a row left over from an earlier rest cycle (already notified).
+    // Re-arm a used-up row: delivered earlier, or cancelled.
     const rearmed = await AvailabilitySubscription.updateOne(
       { seekerId, donorId, notifiedAt: { $ne: null } },
-      { $set: { notifiedAt: null, subscribedAt: new Date() } },
+      { $set: { notifiedAt: null, cancelledAt: null, subscribedAt: new Date() } },
     );
     if (rearmed.modifiedCount === 1) {
       return res.status(200).json({ success: true, subscribed: true, alreadySubscribed: false });
@@ -79,8 +81,11 @@ exports.unsubscribeFromAvailability = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(donorId)) {
       return res.status(404).json({ success: false, message: "Donor not found" });
     }
-    await AvailabilitySubscription.deleteOne({ seekerId, donorId });
-    res.status(200).json({ success: true, subscribed: false });
+    // Kept as cancelled, so the seeker sees when they cancelled it. A delivered alert
+    // stays delivered.
+    const now = new Date();
+    await AvailabilitySubscription.updateOne({ seekerId, donorId, notifiedAt: null }, { $set: { notifiedAt: now, cancelledAt: now } });
+    res.status(200).json({ success: true, subscribed: false, cancelledAt: now });
   } catch (error) {
     console.error("Unsubscribe Availability Error:", error);
     res.status(500).json({ success: false, message: "Could not update your subscription." });

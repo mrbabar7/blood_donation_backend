@@ -54,16 +54,21 @@ function checkBasis(outcome, basis, positions, tiers) {
   return { ok: true };
 }
 
-/** A party is silent when every contact attempt to them went unanswered and they gave no statement. */
+/**
+ * A party is silent when every contact attempt went unanswered and they never gave
+ * their account of the donation. A failure report and the answer to one are an
+ * account, like a statement in Needs Attention (sm.positions): someone who told the
+ * app what happened is not Silent, so no non-cooperation restriction applies.
+ */
 function silentParties(caseDoc, lc) {
-  const stated = new Set((lc.statements || []).map((s) => s.role));
+  const account = sm.positions(lc);
   return PARTIES.filter((p) => {
     const tries = (caseDoc.contacts || []).filter((c) => c.party === p);
-    return tries.length > 0 && tries.every((c) => c.result === "no_response") && !stated.has(p);
+    return tries.length > 0 && tries.every((c) => c.result === "no_response") && account[p] == null;
   });
 }
 
-function createCaseHandlers({ repo, storage, clock, notify, record, applyEffects, stamp, roleOf }) {
+function createCaseHandlers({ repo, storage, onDonorChange = () => {}, clock, notify, record, applyEffects, stamp, roleOf }) {
   // ------------------------------------------------------------ helpers
   const appealDeadline = (c) => (c.outcome && c.outcome.decidedAt ? new Date(new Date(c.outcome.decidedAt).getTime() + T.APPEAL_WINDOW) : null);
   const hasPendingAppeal = (c) => (c.appeals || []).some((a) => a.status === "pending");
@@ -433,7 +438,10 @@ function createCaseHandlers({ repo, storage, clock, notify, record, applyEffects
 
   async function lift(admin, r, reason, now) {
     const ok = await repo.updateRestriction(r._id, { liftedAt: null }, { liftedAt: now, liftedBy: admin.id, liftReason: reason });
-    if (ok && r.role === "donor") await repo.clearDonorRestriction(r.donorId, now);
+    if (ok && r.role === "donor") {
+      await repo.clearDonorRestriction(r.donorId, now);
+      onDonorChange(r.donorId);
+    }
     return ok;
   }
 

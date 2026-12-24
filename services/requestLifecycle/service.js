@@ -35,7 +35,10 @@ function parseValidity(v) {
   return VALIDITY_HOURS.includes(hours) ? { hours, unlimited: false } : null;
 }
 
-function createRequestLifecycleService({ repo, inApp, push = null, support = null, storage = null, clock = () => new Date() }) {
+// Effects after which a donor may be able to take new requests again
+const DONOR_FREED = new Set(["lock_end", "lift_presumed_rest", "revert_verified_donation"]);
+
+function createRequestLifecycleService({ repo, inApp, push = null, support = null, storage = null, onDonorChange = () => {}, clock = () => new Date() }) {
   // ---------------------------------------------------------------- helpers
   async function resolveLocation(seekerUserId, body) {
     if (body.addressId) {
@@ -147,7 +150,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     return v;
   }
 
-  const cases = createCaseHandlers({ repo, storage, clock, notify, record, applyEffects: (...a) => applyEffects(...a), stamp, roleOf });
+  const cases = createCaseHandlers({ repo, storage, onDonorChange, clock, notify, record, applyEffects: (...a) => applyEffects(...a), stamp, roleOf });
   const campaign = createCampaignHandlers({
     repo,
     clock,
@@ -438,6 +441,8 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
           break;
       }
     }
+    // The donor may be requestable again: their availability alerts are checked (D-61)
+    if (effects.some((e) => DONOR_FREED.has(e.kind))) onDonorChange(donorId);
     return hints;
   }
 

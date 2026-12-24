@@ -111,7 +111,7 @@ function initLifecycleV2Worker() {
   const { createPush } = require("./push");
   const { createCloudinaryEvidenceStorage } = require("./evidenceStorage");
   const repo = createMongoRepo();
-  const service = createRequestLifecycleService({ repo, inApp, push: createPush(), storage: createCloudinaryEvidenceStorage() });
+  const service = createRequestLifecycleService({ repo, inApp, push: createPush(), storage: createCloudinaryEvidenceStorage(), onDonorChange: require("../availabilityAlerts").recheckDonorAlerts });
   const worker = createLifecycleWorker({ repo, service, isEnabled: isLifecycleV2Enabled, hasRequests: anyLifecycleRequests });
   worker.start();
   return worker;

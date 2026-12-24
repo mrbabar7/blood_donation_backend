@@ -425,7 +425,7 @@ test("Remind Seeker: from 24h, then every 12h", () => {
 test("T-27 Mark as Complete: Completed, 90-day eligibility, other cards end", () => {
   const { lc, effects } = act(started(), "seeker", "mark_complete", at(6));
   assert.equal(lc.final.status, FINAL.COMPLETED_SEEKER_CONFIRMED);
-  assert.deepEqual(kinds(effects), ["lock_end", "eligibility_90d", "end_donor_held_cards", "end_unit_candidates", "unit_filled", "notify"]);
+  assert.deepEqual(kinds(effects), ["eligibility_90d", "lock_end", "end_donor_held_cards", "end_unit_candidates", "unit_filled", "notify"]);
   assert.equal(effects[2].status, FINAL.DONOR_DONATED_ELSEWHERE);
   assert.equal(effects[3].status, FINAL.UNIT_FILLED);
   assert.equal(sm.chatState(lc), "read_only");

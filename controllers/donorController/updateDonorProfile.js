@@ -1,4 +1,5 @@
 const { Donor } = require("../../models/formModel");
+const { recheckDonorAlerts } = require("../../services/availabilityAlerts");
 const { localize } = require("../../utils/localizedMessages");
 
 exports.updateDonorProfile = async (req, res) => {
@@ -57,6 +58,8 @@ exports.updateDonorProfile = async (req, res) => {
     });
 
     await donor.save();
+    // Switched on: seekers waiting on this donor are told, if they can request now (D-61)
+    if (switchValue === true) recheckDonorAlerts(donor._id);
 
     // Switched off with cards still open: they continue, and the app reminds the
     // donor about them (RL-78). Counts new-engine cards only.

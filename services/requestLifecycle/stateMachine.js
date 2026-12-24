@@ -176,8 +176,9 @@ function adminOutcome(lc, outcome, now, { verifiedDonationDate = null } = {}) {
     const from = verifiedDonationDate ? new Date(verifiedDonationDate) : started;
     out.eligibleAgainAt = new Date(t(from) + T.NOT_ELIGIBLE);
     return ok(out, [
-      { kind: "lock_end" },
+      // Not Eligible first, then the Lock ends: at no moment do they look requestable
       { kind: "eligibility_90d", from },
+      { kind: "lock_end" },
       { kind: "end_donor_held_cards", status: FINAL.DONOR_DONATED_ELSEWHERE },
       { kind: "end_unit_candidates", status: FINAL.UNIT_FILLED },
       { kind: "unit_filled" },
@@ -189,7 +190,7 @@ function adminOutcome(lc, outcome, now, { verifiedDonationDate = null } = {}) {
   }
   // Closed - Unverified: the Unit reopens; the donor is presumed Not Eligible for 90 days from Donation Started
   out.eligibleAgainAt = new Date(t(started) + T.NOT_ELIGIBLE);
-  return ok(out, [...reopenEffects(), { kind: "presumed_not_eligible", from: started }, { kind: "notify", event: "admin_outcome_unverified", to: "both" }]);
+  return ok(out, [{ kind: "presumed_not_eligible", from: started }, ...reopenEffects(), { kind: "notify", event: "admin_outcome_unverified", to: "both" }]);
 }
 
 /**
@@ -557,8 +558,8 @@ function applyAction(lc, role, action, now, input = {}) {
     case "mark_complete": // T-27; after a donor's failure report or in Needs Attention it is a statement only (Q-FAIL-3)
       if (lc.failure || lc.stage === STAGE.NEEDS_ATTENTION) return failureOrStatement(lc, role, "happened", action, now, input);
       return ok(finish(lc, FINAL.COMPLETED_SEEKER_CONFIRMED, now, "seeker"), [
+        { kind: "eligibility_90d", from: nowD }, // before the Lock ends, see adminOutcome
         { kind: "lock_end" },
-        { kind: "eligibility_90d", from: nowD },
         { kind: "end_donor_held_cards", status: FINAL.DONOR_DONATED_ELSEWHERE },
         { kind: "end_unit_candidates", status: FINAL.UNIT_FILLED },
         { kind: "unit_filled" },

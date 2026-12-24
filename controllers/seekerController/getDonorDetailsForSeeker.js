@@ -6,6 +6,7 @@ const AvailabilitySubscription = require("../../models/availabilitySubscriptionM
 const { getRecoveryDays } = require("../../config/recoveryPolicy");
 const { buildAvailability, reachedMilestones } = require("../../utils/donorAvailability");
 const { reconcileDonorAvailability } = require("../../services/donorAvailabilityService");
+const { alertStateOf, availabilityFor } = require("../../services/availabilityAlerts");
 const { haversineKm, validCoord } = require("../../utils/geo");
 const { distanceBand } = require("../../utils/nearbyDonors");
 
@@ -64,7 +65,7 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
         .limit(RECENT_REVIEWS)
         .select("rating completedAt seekerLocation.city")
         .lean(),
-      AvailabilitySubscription.exists({ seekerId, donorId, notifiedAt: null }),
+      AvailabilitySubscription.findOne({ seekerId, donorId }).select("subscribedAt notifiedAt cancelledAt").lean(),
       donor.livesSaved > 0
         ? Donor.countDocuments({ district: donor.district, isSuspended: { $ne: true }, livesSaved: { $gt: donor.livesSaved } })
         : Promise.resolve(null),
@@ -103,7 +104,11 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
     }
 
     const availability = buildAvailability(donor, { now, fallbackIntervalDays: getRecoveryDays() });
-    availability.isSubscribed = !!subscription;
+    // The seeker's own alert (D-61) and the live answer to "can I request this donor
+    // now?". Never the reason: it could reveal another seeker's arrangement.
+    availability.alert = alertStateOf(subscription);
+    availability.isSubscribed = availability.alert.state === "on";
+    Object.assign(availability, await availabilityFor({ seekerUserId: seekerId, donorId }));
 
     // Explicit allow-list (the previous version spread the whole donor
     // document, which also exposed admin flags, exact GPS and the donor code).
