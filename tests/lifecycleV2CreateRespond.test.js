@@ -302,8 +302,11 @@ test("every route needs sign-in; mutations check the app version and need an Ide
     if (r.path === "/engine") continue;
     assert.equal(r.names[0], "protect", r.path);
     assert.equal(r.names.includes("requireSupportedAppVersion"), !r.methods.includes("get"), r.path);
-    if (r.methods.includes("post")) assert.equal(r.names[2], "idempotency", r.path);
+    // (an unnamed step is the hourly limit on requests sent to donors)
+    if (r.methods.includes("post")) assert.equal(r.names.filter((n) => n !== "<anonymous>")[2], "idempotency", r.path);
   }
+  const limited = routes.filter((r) => r.names.length > 2 && r.names[1] === "<anonymous>").map((r) => r.path);
+  assert.deepEqual(limited.sort(), ["/appointments/:id/units/:unitId/donor", "/campaigns/:id/units/:unitId/donor", "/requests", "/requests/:id/donors"]);
   assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/hide", "/cards/:id/problem-report", "/cards/:id/rating", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal", "/campaigns/:id", "/campaigns/:id/actions/:action", "/campaigns/:id/units/:unitId/donor", "/suggestions", "/appointments/:id", "/appointments/:id/date", "/appointments/:id/units/:unitId/donor"].sort());
 });
 

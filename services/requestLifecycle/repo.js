@@ -34,9 +34,12 @@ function createMongoRepo() {
     },
     /** Removes the name of a closed account from the other parties' notifications. */
     forgetPartyName: async ({ seekerUserId, donorId }) => {
-      const mine = [{ seekerId: seekerUserId }, ...(donorId ? [{ donorId }] : [])];
-      const ids = (await DonationRequest.find({ ...V2, $or: mine }).select("_id").lean()).map((c) => String(c._id));
-      if (ids.length) await Notification.updateMany({ "data.cardId": { $in: ids }, userId: { $ne: seekerUserId } }, { $unset: { "data.party": 1 } });
+      // On a card, the seeker's notifications name the donor and the donor's name the seeker
+      for (const [who, role] of [[seekerUserId && { seekerId: seekerUserId }, "donor"], [donorId && { donorId }, "seeker"]]) {
+        if (!who) continue;
+        const ids = (await DonationRequest.find({ ...V2, ...who }).select("_id").lean()).map((c) => String(c._id));
+        if (ids.length) await Notification.updateMany({ "data.cardId": { $in: ids }, "data.role": role }, { $unset: { "data.party": 1 } });
+      }
     },
     isBlockedBetween,
     getAddress: (addressId, userId) => Address.findOne({ _id: addressId, user: userId }).lean(),

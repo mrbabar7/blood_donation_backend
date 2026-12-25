@@ -1,6 +1,7 @@
 const { Donor } = require("../../models/formModel");
 const userModel = require("../../models/userMode");
 const { langFor, sendTemplate } = require("../../email-sender/mailer");
+const { localize } = require("../../utils/localizedMessages");
 
 const deleteProfile = async (req, res) => {
   try {
@@ -11,6 +12,19 @@ const deleteProfile = async (req, res) => {
       return res
         .status(404)
         .json({ success: false, message: "User not found" });
+    }
+
+    // Refused while the donor is committed to a request; otherwise their open cards end
+    // and those seekers are told, as when the whole account is deleted (RL-51).
+    const { closeAccountForUser } = require("../requestLifecycleController");
+    const closure = await closeAccountForUser(userId, { donorOnly: true });
+    if (!closure.ok) {
+      return res.status(409).json({
+        success: false,
+        code: "ACCOUNT_COMMITTED",
+        cardId: closure.cardId || null,
+        message: localize(req, "donorProfileDeleteCommitted"),
+      });
     }
 
     await Donor.findOneAndDelete({ userId });

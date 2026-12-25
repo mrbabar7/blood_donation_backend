@@ -78,6 +78,11 @@ exports.fulfillDataRequest = async (req, res) => {
     if (!request) return res.status(404).json({ success: false, message: "Request not found." });
 
     if (request.type === "deletion") {
+      // The user's open requests end first; a commitment has to finish before (RL-51)
+      const closure = await require("../requestLifecycleController").closeAccountForUser(request.userId);
+      if (!closure.ok) {
+        return res.status(409).json({ success: false, code: "ACCOUNT_COMMITTED", message: "This user is part of an active blood-request commitment. Fulfil the deletion once that request has ended." });
+      }
       await Donor.deleteOne({ userId: request.userId });
       await User.findByIdAndDelete(request.userId);
     }

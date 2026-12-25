@@ -7,13 +7,11 @@ const deleteAccount = async (req, res) => {
   try {
     const userId = req.user._id;
     const user = await User.findById(userId);
-    console.log("deletion process", user);
     if (!user) return res.status(404).json({ message: "User not found!" });
 
-    // New Request Lifecycle (RL-51, Q-LOCK-6): refused while the user is part of a
+    // Request Lifecycle (RL-51, Q-LOCK-6): refused while the user is part of a
     // commitment (Choose the Seeker to the final outcome); otherwise the user's open
-    // new-engine cards end as Account Closed and the other party is notified.
-    // Legacy requests are not touched. Without new-engine cards this changes nothing.
+    // cards end as Account Closed and the other party is notified.
     const { closeAccountForUser } = require("../requestLifecycleController");
     const closure = await closeAccountForUser(userId);
     if (!closure.ok) {

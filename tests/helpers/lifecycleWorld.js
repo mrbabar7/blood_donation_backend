@@ -17,8 +17,9 @@ function makeWorld() {
   const repo = {
     getUserLanguage: async (userId) => (db.urdu.has(String(userId)) ? "ur" : "en"),
     forgetPartyName: async ({ seekerUserId, donorId }) => {
-      const mine = db.cards.filter((c) => c.seekerId === String(seekerUserId) || (donorId && c.donorId === String(donorId))).map((c) => c._id);
-      for (const n of db.notes) if (mine.includes(n.data.cardId) && n.userId !== String(seekerUserId)) delete n.data.party;
+      const of = (test) => db.cards.filter(test).map((c) => c._id);
+      const named = { donor: seekerUserId ? of((c) => c.seekerId === String(seekerUserId)) : [], seeker: donorId ? of((c) => c.donorId === String(donorId)) : [] };
+      for (const n of db.notes) if ((named[n.data.role] || []).includes(n.data.cardId)) delete n.data.party;
     },
     getDonor: async (donorId) => copy(db.donors.find((d) => d._id === String(donorId))) || null,
     getDonorByUserId: async (userId) => copy(db.donors.find((d) => d.userId === String(userId))) || null,

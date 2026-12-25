@@ -1,4 +1,4 @@
-const { Donor } = require("../models/formModel");
+const { Donor, DonationRequest } = require("../models/formModel");
 const AvailabilitySubscription = require("../models/availabilitySubscriptionModel");
 const { createNotification } = require("../controllers/notificationController");
 const { recheckDonorAlerts } = require("./availabilityAlerts");
@@ -46,7 +46,14 @@ async function reconcileDonorAvailability(donor, now = new Date()) {
     // Tell the donor themself they can donate again ("Eligibility reminders"
     // preference in Profile > Notification preferences).
     const donorUserId = donor.userId && donor.userId._id ? donor.userId._id : donor.userId;
-    if (donorUserId) {
+    // After a donation in the app the request's own "eligible again" reminder tells them
+    // (Q-NOT-21); this one is for a rest that came from elsewhere, so nobody gets both.
+    const toldByRequest = await DonationRequest.exists({
+      engine: "v2",
+      donorId: donor._id,
+      "lc.eligibleAgainAt": { $gte: new Date(new Date(donor.nextAvailableDate).getTime() - 86400000) },
+    });
+    if (donorUserId && !toldByRequest) {
       createNotification({
         userId: donorUserId,
         title: "You can donate again",
