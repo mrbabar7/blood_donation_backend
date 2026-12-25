@@ -7,7 +7,7 @@
 // and the actions Accept, Can't Help Now and Cancel Request.
 const sm = require("./stateMachine");
 const requestability = require("./requestability");
-const { cardView, SERVED_ACTIONS } = require("./view");
+const { cardView, COMPLETED, SERVED_ACTIONS } = require("./view");
 const { earlierCardView } = require("./earlierRequests");
 const timersLib = require("./timers");
 
@@ -323,6 +323,19 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     }
     await repo.appendEvent({ requestId: cardId, type: "hidden_from_list", actorUserId: userId, actorRole: role, at: now, data: {}, eventKey: `hide:${cardId}:${role}` });
     return { ok: true, status: 200, hidden: true };
+  }
+
+  /** The seeker's star rating of the donor after a completed donation: optional, once per card. */
+  async function rateDonor({ userId, cardId, stars }) {
+    const now = clock();
+    if (!Number.isInteger(stars) || stars < 1 || stars > 5) return err(400, "INVALID_RATING");
+    const card = await repo.getCard(cardId);
+    if (!card || !sameId(card.seekerId, userId)) return err(404, "NOT_FOUND");
+    if (!COMPLETED.includes(card.lc.final && card.lc.final.status)) return err(409, "NOT_COMPLETED");
+    if (!(await repo.rateCard(card._id, stars))) return err(409, "ALREADY_RATED");
+    await repo.addDonorRating(card.donorId, stars);
+    await repo.appendEvent({ requestId: card._id, type: "v2_donor_rated", actorUserId: userId, actorRole: "seeker", at: now, data: { stars }, eventKey: `rate:${card._id}` });
+    return { ok: true, status: 200, card: await view(await repo.getCard(cardId), "seeker", now) };
   }
 
   // ---------------------------------------------------------------- deadlines, on time
@@ -790,6 +803,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     editRequest,
     getCard,
     hideFromMyList,
+    rateDonor,
     act,
     releaseAll,
     addDonor,

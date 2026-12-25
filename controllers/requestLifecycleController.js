@@ -27,6 +27,9 @@ const MESSAGES = {
   REQUEST_CHANGED: "This request has changed.",
   NOT_FOUND: "Request not found.",
   REQUEST_STILL_ACTIVE: "An active request can't be hidden. It must end first.",
+  INVALID_RATING: "Choose 1 to 5 stars.",
+  NOT_COMPLETED: "You can rate the donor once the donation is completed.",
+  ALREADY_RATED: "You already rated this donation.",
   ALREADY_REQUESTED: "You already have an active request with this donor.",
   REJECTION_BLOCK: "This donor can't receive a request from you right now.",
   DONOR_COMMITTED: "This donor is committed to another donation.",
@@ -109,6 +112,11 @@ exports.getCard = handle(async (req) => {
 exports.hideFromMyList = handle(async (req) => {
   if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
   return svc().hideFromMyList({ userId: userIdOf(req), cardId: req.params.id });
+});
+
+exports.rateDonor = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().rateDonor({ userId: userIdOf(req), cardId: req.params.id, stars: Number((req.body || {}).stars) });
 });
 
 exports.act = handle(async (req) => {

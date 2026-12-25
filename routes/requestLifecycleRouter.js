@@ -27,6 +27,7 @@ router.post("/donor/release-all", protect, requireSupportedAppVersion, idempoten
 router.get("/cards", protect, controller.listCards);
 router.get("/home", protect, controller.home);
 router.post("/cards/:id/hide", protect, requireSupportedAppVersion, idempotency, controller.hideFromMyList);
+router.post("/cards/:id/rating", protect, requireSupportedAppVersion, idempotency, controller.rateDonor);
 
 // Report a Problem.
 router.post("/cards/:id/problem-report", protect, requireSupportedAppVersion, idempotency, controller.reportProblem);

@@ -169,6 +169,17 @@ function createMongoRepo() {
     /** "Hide from My List" (D-3): one person's own list only. Never deletes anything. */
     hideCard: (id, role, at) =>
       DonationRequest.updateOne({ _id: id }, { $set: { [role === "seeker" ? "seekerHiddenAt" : "donorDismissedAt"]: at } }),
+    /** One rating per card: true only for the call that stored it. */
+    rateCard: async (id, stars) => {
+      const r = await DonationRequest.updateOne({ _id: id, isRated: { $ne: true } }, { $set: { isRated: true, rating: stars } });
+      return r.modifiedCount === 1;
+    },
+    /** Adds the stars to the donor's average in one update, so two ratings never overwrite each other. */
+    addDonorRating: (donorId, stars) => {
+      const total = { $ifNull: ["$totalRatings", 0] };
+      const sum = { $add: [{ $multiply: [{ $ifNull: ["$rating", 0] }, total] }, stars] };
+      return Donor.updateOne({ _id: donorId }, [{ $set: { rating: { $round: [{ $divide: [sum, { $add: [total, 1] }] }, 2] }, totalRatings: { $add: [total, 1] } } }], { updatePipeline: true });
+    },
     hideCampaign: (id, at) => BloodRequest.updateOne({ _id: id }, { $set: { seekerHiddenAt: at } }),
     // Requests made before this lifecycle: History only.
     getEarlier: (id) => DonationRequest.findOne({ _id: id, ...EARLIER }).lean(),
@@ -176,7 +187,7 @@ function createMongoRepo() {
       DonationRequest.find({ ...EARLIER, seekerId: seekerUserId, seekerHiddenAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
     listEarlierOfDonor: (donorId, limit) =>
       DonationRequest.find({ ...EARLIER, donorId, donorDismissedAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
-    listDonors: (ids) => Donor.find({ _id: { $in: ids } }).select("fullName bloodType mobileNumber userId").lean(),
+    listDonors: (ids) => Donor.find({ _id: { $in: ids } }).select("fullName bloodType district province mobileNumber userId nextAvailableDate").lean(),
     listOpenCardsOfSeeker: (seekerUserId) => DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.final.status": null }).lean(),
     listOpenCardsOfDonor: (donorId, exceptCardId) =>
       DonationRequest.find({ ...V2, donorId, "lc.final.status": null, _id: { $ne: exceptCardId } }).lean(),

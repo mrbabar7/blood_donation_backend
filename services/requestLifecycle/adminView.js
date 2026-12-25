@@ -124,6 +124,7 @@ const ACTION_TEXT = {
   v2_appointment_date_changed: "Appointment date changed",
   v2_created: "Request sent",
   v2_request_edited: "Request edited (notes or location)",
+  v2_donor_rated: "Seeker rated the donor",
   hidden_from_list: "Hidden from this person's own list",
   v2_problem_report: "Problem reported to Support",
 };
