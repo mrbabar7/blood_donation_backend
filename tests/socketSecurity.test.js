@@ -140,7 +140,7 @@ function makeRequest(seeker, donorUser, status = "accepted") {
   donors.set(donorId, { _id: donorId, userId: donorUser._id });
   const rid = oid();
   const lc = { stage: status === "pending" ? "pending" : "accepted", acceptedAt: status === "pending" ? null : new Date(), holdReasons: [], final: { status: status === "completed" ? "completed_seeker_confirmed" : null } };
-  requests.set(rid, { _id: rid, seekerId: seeker._id, donorId, engine: "v2", status: "lifecycle_v2", lc });
+  requests.set(rid, { _id: rid, seekerId: seeker._id, donorId, engine: "v2", lc });
   return rid;
 }
 

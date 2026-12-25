@@ -43,7 +43,6 @@ const DonationRequest = {
   find: (filter) =>
     q(() =>
       [...requests.values()]
-        .filter((r) => (filter.status?.$in || []).includes(r.status))
         .map((r) => populatedRequest(r._id)),
     ),
 };
@@ -127,9 +126,17 @@ const res = () => {
   return r;
 };
 const reqAs = (userId, params = {}, body = {}, query = {}) => ({ user: { _id: userId }, params, body, query });
-// An open card for "open"; any other status is a request made before the Request Lifecycle.
-const addRequest = (n, status) => {
-  const card = status === "open" ? { engine: "v2", status: "lifecycle_v2", lc: { stage: "arrangement_confirmed", acceptedAt: new Date(), holdReasons: [], final: { status: null } } } : { status };
+// "open" is a confirmed card, "pending" one the donor has not answered, "completed" a finished one.
+const addRequest = (n, state) => {
+  const card = {
+    engine: "v2",
+    lc: {
+      stage: state === "pending" ? "pending" : "arrangement_confirmed",
+      acceptedAt: state === "pending" ? null : new Date(),
+      holdReasons: [],
+      final: { status: state === "completed" ? "completed_both" : null },
+    },
+  };
   const r = { _id: hex(100 + n), seekerId: SEEKER, donorId: DONOR_DOC, ...card, updatedAt: new Date(Date.now() - n * 1000) };
   requests.set(r._id, r);
   return r._id;
@@ -177,31 +184,14 @@ test("pending requests stay closed (unchanged rule)", async () => {
   requests.delete(rid);
 });
 
-test("merged view: new messages target the active request, not a finished one", async () => {
-  const active = addRequest(5, "open"); // older update
-  const done = addRequest(3, "completed"); // newer update
-  const r = res();
-  await chat.getUserMessages(reqAs(SEEKER, { otherUserId: DONOR_USER }, {}, { limit: "10" }), r);
-  assert.equal(r.statusCode, 200, JSON.stringify(r.body));
-  assert.equal(String(r.body.activeRequestId), active);
-  assert.equal(r.body.readOnly, false);
-  requests.delete(active);
-  const r2 = res();
-  await chat.getUserMessages(reqAs(SEEKER, { otherUserId: DONOR_USER }, {}, { limit: "10" }), r2);
-  assert.equal(String(r2.body.activeRequestId), done);
-  assert.equal(r2.body.readOnly, true);
-  requests.delete(done);
-});
-
-test("D3: 'delete chat for everyone' only hides it for the requester", async () => {
-  const rid = addRequest(4, "accepted");
+test("deleting a chat only hides it for the person who asked", async () => {
+  const rid = addRequest(4, "open");
   calls.messageDelete = 0;
   calls.chatDeletionUpserts.length = 0;
   calls.emits.length = 0;
   const r = res();
-  await chat.deleteConversation(reqAs(SEEKER, { otherUserId: DONOR_USER }, { forEveryone: true }), r);
+  await chat.deleteConversation(reqAs(SEEKER, { otherUserId: DONOR_USER }), r);
   assert.equal(r.statusCode, 200);
-  assert.equal(r.body.hiddenForMeOnly, true);
   assert.equal(calls.messageDelete, 0);
   assert.deepEqual(calls.chatDeletionUpserts, [{ userId: SEEKER, otherUserId: DONOR_USER }]);
   assert.equal(calls.emits.filter((e) => e[1] === "chat_deleted").length, 0, "the other side is not told to wipe");
@@ -209,7 +199,7 @@ test("D3: 'delete chat for everyone' only hides it for the requester", async () 
 });
 
 test("D4: deleting an image for everyone keeps the message and the stored image", async () => {
-  const rid = addRequest(6, "accepted");
+  const rid = addRequest(6, "open");
   const mid = hex(77);
   const m = new FakeMessage({
     _id: mid,

@@ -3,23 +3,21 @@
 // devices. This replaces a platform-wide broadcast that let any signed-in user watch
 // everyone's online status (security report: "presence broadcast").
 // Service conversations with organizations show no personal online status at all.
-const { CHAT_READABLE } = require("./requestLifecycle/earlierRequests");
+const { CARDS } = require("./requestLifecycle/queries");
 
-// Every card of the Request Lifecycle has one value here.
-const STATUSES = [...CHAT_READABLE, "lifecycle_v2"];
 const MAX = 300;
 
 async function presenceAudience(userId) {
   const { DonationRequest, Donor } = require("../models/formModel");
   const uid = String(userId);
   const [asSeeker, donorDoc] = await Promise.all([
-    DonationRequest.find({ seekerId: uid, status: { $in: STATUSES } }).select("donorId").limit(MAX).lean(),
+    DonationRequest.find({ ...CARDS, seekerId: uid }).select("donorId").limit(MAX).lean(),
     Donor.findOne({ userId: uid }).select("_id").lean(),
   ]);
   const donorIds = asSeeker.map((r) => r.donorId).filter(Boolean);
   const [donors, asDonor] = await Promise.all([
     donorIds.length ? Donor.find({ _id: { $in: donorIds } }).select("userId").lean() : [],
-    donorDoc ? DonationRequest.find({ donorId: donorDoc._id, status: { $in: STATUSES } }).select("seekerId").limit(MAX).lean() : [],
+    donorDoc ? DonationRequest.find({ ...CARDS, donorId: donorDoc._id }).select("seekerId").limit(MAX).lean() : [],
   ]);
   const out = new Set();
   for (const d of donors) if (d.userId) out.add(String(d.userId));

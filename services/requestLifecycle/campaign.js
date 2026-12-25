@@ -320,7 +320,6 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
         seekerName: request.seekerName,
         seekerPhone: request.seekerPhone,
         seekerLocation: { province: request.location.province, city: request.location.city, addressLine: request.location.addressLine },
-        requestedAt: now,
         lc,
       });
     } catch (e) {

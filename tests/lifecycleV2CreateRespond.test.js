@@ -54,7 +54,6 @@ test("create: Simple request with its own Unit and a Pending card to the donor",
   assert.equal(w.db.units.length, 1);
   assert.equal(w.db.cards.length, 1);
   const stored = w.db.cards[0];
-  assert.equal(stored.status, "lifecycle_v2");
   assert.equal(stored.engine, "v2");
   assert.equal(stored.lc.unitId, w.db.units[0]._id);
   assert.deepEqual(w.db.units[0].attemptCardIds, [stored._id]);
@@ -100,17 +99,13 @@ test("create: input refusals", async () => {
   assert.equal((await create(makeWorld(), { donorId: "ghost" })).code, "DONOR_NOT_FOUND");
 });
 
-test("create: duplicate refused while a card is open (D-3), never for an earlier request; a race gives 409", async () => {
+test("create: duplicate refused while a card is open (D-3); a race gives 409", async () => {
   const w = makeWorld();
   assert.equal((await create(w)).ok, true);
   const dup = await create(w);
   assert.equal(dup.status, 409);
   assert.equal(dup.code, "ALREADY_REQUESTED");
   assert.equal(w.db.cards.length, 1);
-
-  const w2 = makeWorld();
-  w2.db.earlier.push({ seekerId: w2.seeker, donorId: "donor1", _id: "old", status: "pending" });
-  assert.equal((await create(w2)).ok, true);
 
   const w3 = makeWorld();
   w3.repo.failNextCreateWithDuplicate = true;
@@ -299,7 +294,6 @@ test("every route needs sign-in; mutations check the app version and need an Ide
   const router = require("../routes/requestLifecycleRouter");
   const routes = router.stack.filter((l) => l.route).map((l) => ({ path: l.route.path, methods: Object.keys(l.route.methods), names: l.route.stack.map((s) => s.name) }));
   for (const r of routes) {
-    if (r.path === "/engine") continue;
     assert.equal(r.names[0], "protect", r.path);
     assert.equal(r.names.includes("requireSupportedAppVersion"), !r.methods.includes("get"), r.path);
     // (an unnamed step is the hourly limit on requests sent to donors)
@@ -307,7 +301,7 @@ test("every route needs sign-in; mutations check the app version and need an Ide
   }
   const limited = routes.filter((r) => r.names.length > 2 && r.names[1] === "<anonymous>").map((r) => r.path);
   assert.deepEqual(limited.sort(), ["/appointments/:id/units/:unitId/donor", "/campaigns/:id/units/:unitId/donor", "/requests", "/requests/:id/donors"]);
-  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/hide", "/cards/:id/problem-report", "/cards/:id/rating", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal", "/campaigns/:id", "/campaigns/:id/actions/:action", "/campaigns/:id/units/:unitId/donor", "/suggestions", "/appointments/:id", "/appointments/:id/date", "/appointments/:id/units/:unitId/donor"].sort());
+  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/hide", "/cards/:id/problem-report", "/cards/:id/rating", "/donor/release-all", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal", "/campaigns/:id", "/campaigns/:id/actions/:action", "/campaigns/:id/units/:unitId/donor", "/suggestions", "/appointments/:id", "/appointments/:id/date", "/appointments/:id/units/:unitId/donor"].sort());
 });
 
 test("a card built by the service validates against the DonationRequest model", () => {
@@ -324,7 +318,6 @@ test("a card built by the service validates against the DonationRequest model", 
     seekerPhone: "0300",
     seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "12 Mall Road" },
     engine: "v2",
-    status: "lifecycle_v2",
     v2OpenPair: "a:b",
     lc,
   });

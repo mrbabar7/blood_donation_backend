@@ -13,10 +13,6 @@ const router = express.Router();
 // Every one of these notifies a donor, so one person can send at most 30 an hour in all.
 const sendsToDonor = rateLimit({ name: "lc:send", max: 30, windowMs: 60 * 60 * 1000, keyFn: (req) => String(req.user._id || req.user.id) });
 
-// Installed app builds ask this before they show the Request Lifecycle. It is the only
-// request flow, so the answer is always the same.
-router.get("/engine", protect, (req, res) => res.status(200).json({ success: true, engine: "v2", manageV2: true }));
-
 // Create, edit, read and respond.
 router.post("/requests", protect, sendsToDonor, requireSupportedAppVersion, idempotency, controller.createRequest);
 router.patch("/requests/:id", protect, requireSupportedAppVersion, controller.editRequest);

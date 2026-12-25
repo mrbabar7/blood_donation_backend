@@ -1,7 +1,7 @@
 // Socket.IO handshake authentication (security fix P-1, December 2026).
 //
 // Before this existed the real-time server accepted ANY connection and trusted
-// whatever user id the client sent in `join_room` / `register_user`. Anyone who
+// whatever user id the client sent. Anyone who
 // knew a user id could receive that user's private messages, notifications and
 // call invites.
 //

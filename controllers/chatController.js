@@ -1,12 +1,12 @@
 const mongoose = require("mongoose");
 
 // Final lifecycle statuses keep the conversation readable but closed for new
-// messages (Request Lifecycle baseline §5.3). Old app builds show `message`;
-// new builds switch to a read-only view on `code`.
+// messages (Request Lifecycle baseline §5.3). The app switches to a read-only view
+// on `code`.
 const CHAT_READ_ONLY = "CHAT_READ_ONLY";
 // One rule for every request (TB-2): the card's stage decides.
 const { chatAccess } = require("../services/requestLifecycle/chatAccess");
-const { CHAT_READABLE } = require("../services/requestLifecycle/earlierRequests");
+const { CARDS } = require("../services/requestLifecycle/queries");
 const isWritable = (row) => chatAccess(row).write;
 const readOnlyResponse = (res) =>
   res.status(403).json({
@@ -77,7 +77,7 @@ const hidePhotoStorage = (m) => {
   return m;
 };
 
-const serializeMessage = (msg, viewerId) => {
+const serializeMessage = (msg) => {
   const m = msg.toObject ? msg.toObject() : msg;
   if (m.deletedForEveryone) {
     return {
@@ -93,21 +93,6 @@ const serializeMessage = (msg, viewerId) => {
   delete m.deletedFor;
   return hidePhotoStorage(m);
 };
-
-// Messages are now read with .lean() (plain objects — no per-document Mongoose
-// hydration, which is real CPU on a 500-1000 message thread). A hydrated doc
-// fills schema defaults for fields missing on OLD documents; lean doesn't, so
-// re-apply the same defaults to keep the API response shape identical.
-const withMessageDefaults = (m) => {
-  if (m.reactions === undefined) m.reactions = [];
-  if (m.deletedFor === undefined) m.deletedFor = [];
-  if (m.isRead === undefined) m.isRead = false;
-  if (m.deletedForEveryone === undefined) m.deletedForEveryone = false;
-  return m;
-};
-
-const visibleToViewer = (msg, viewerId) =>
-  !(msg.deletedFor || []).some((id) => id.toString() === viewerId.toString());
 
 const ALLOWED_REACTIONS = [
   "\u2764\uFE0F",
@@ -225,7 +210,7 @@ const getDeletionCutoff = async (userId, otherUserId) => {
   return rec?.deletedAt || null;
 };
 
-// ---- Paginated history (opt-in via ?limit=) ---------------------------------
+// ---- History, one page at a time ---------------------------------
 // Newest-first window of a thread, filtered in the database (so every page is
 // full): the viewer's "delete chat for me" cutoff, messages they deleted just
 // for themselves, and — for older pages — everything at/after `before`.
@@ -246,8 +231,7 @@ const fetchMessagePage = async ({ requestIds, userId, cutoff, before, limit }) =
     .lean();
   const { items, hasMore, nextCursor } = buildMessagePage(rows, limit);
   const payload = items
-    .map(withMessageDefaults)
-    .map((m) => serializeMessage(m, userId));
+    .map(serializeMessage);
   await attachReplyPreviews(payload);
   return { items: payload, hasMore, nextCursor };
 };
@@ -287,108 +271,52 @@ exports.getMessages = async (req, res) => {
         .status(403)
         .json({ success: false, message: "This conversation is unavailable." });
     }
-    let readOnly = !isWritable(ctx.request);
 
-    // Paginated mode (?limit=N[&before=cursor][&merged=1]). Without `limit`
-    // everything below behaves exactly as before.
-    const pageLimit = parseLimit(req.query.limit, MESSAGE_PAGE);
-    if (pageLimit !== null) {
-      const parsed = parseBefore(req.query.before);
-      if (parsed.error) {
-        return res.status(400).json({ success: false, message: parsed.error });
-      }
-      const { before } = parsed;
-
-      // merged=1: serve the whole thread with this person (every accepted /
-      // completed request you share) in the same call — what the chat screen
-      // used to assemble from getMessages + getUserMessages sequentially.
-      let requestIds = [requestId];
-      let activeRequestId = requestId;
-      if (String(req.query.merged) === "1") {
-        const rows = await getRequestRows(userId.toString());
-        const shared = rows.filter(
-          (row) => row.otherUserId.toString() === String(ctx.otherUserId),
-        );
-        if (shared.length > 0) {
-          requestIds = shared.map((r) => r.requestId);
-          const active = pickActiveRow(shared);
-          activeRequestId = active.row.requestId;
-          readOnly = active.readOnly;
-        }
-      }
-
-      const [cutoff, presence] = await Promise.all([
-        getDeletionCutoff(userId, ctx.otherUserId),
-        before ? Promise.resolve({}) : getPeerPresence(ctx.otherUserId),
-      ]);
-      const page = await fetchMessagePage({
-        requestIds,
-        userId,
-        cutoff,
-        before,
-        limit: pageLimit,
-      });
-
-      // Same side effect getUserMessages always had when the thread was
-      // opened: everything addressed to this user becomes read (and the
-      // senders are told live). Only for the first page, never for older ones.
-      if (!before && String(req.query.merged) === "1") {
-        await markMessagesRead({
-          readerId: userId.toString(),
-          requestIds,
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        messages: page.items,
-        pagination: {
-          limit: pageLimit,
-          hasMore: page.hasMore,
-          nextCursor: page.nextCursor,
-        },
-        otherUserId: ctx.otherUserId,
-        otherName: ctx.otherName,
-        otherProfilePicture: ctx.otherProfilePicture,
-        requestIds,
-        activeRequestId,
-        readOnly,
-        chatDeletedAt: ctx.request.chatDeletedAt,
-        chatDeletedReason: ctx.request.chatDeletedReason,
-        ...presence,
-      });
+    const pageLimit = parseLimit(req.query.limit, MESSAGE_PAGE) || MESSAGE_PAGE.fallback;
+    const parsed = parseBefore(req.query.before);
+    if (parsed.error) {
+      return res.status(400).json({ success: false, message: parsed.error });
     }
+    const { before } = parsed;
 
-    // Independent lookups run together instead of one after another.
-    const [rawMessages, cutoff, presence] = await Promise.all([
-      Message.find({ requestId }).sort({ createdAt: 1 }).limit(500).lean(),
+    // One conversation per person: the messages of every request the two people share.
+    // The opened request is readable (checked above), so it is always among them.
+    const rows = await getRequestRows(userId.toString());
+    const shared = rows.filter(
+      (row) => row.otherUserId.toString() === String(ctx.otherUserId),
+    );
+    const requestIds = shared.map((r) => r.requestId);
+    const active = pickActiveRow(shared);
+
+    const [cutoff, presence] = await Promise.all([
       getDeletionCutoff(userId, ctx.otherUserId),
-      getPeerPresence(ctx.otherUserId),
+      before ? Promise.resolve({}) : getPeerPresence(ctx.otherUserId),
     ]);
-    let messages = rawMessages.map(withMessageDefaults);
-    if (cutoff) {
-      messages = messages.filter((m) => m.createdAt > cutoff);
-    }
+    const page = await fetchMessagePage({
+      requestIds,
+      userId,
+      cutoff,
+      before,
+      limit: pageLimit,
+    });
 
-    // Hide anything this user deleted just for themselves, and strip the
-    // content of anything deleted for everyone.
-    const payload = messages
-      .filter((m) => visibleToViewer(m, userId))
-      .map((m) => serializeMessage(m, userId));
+    // Opening the thread marks it read and tells the senders; older pages don't.
+    if (!before) await markMessagesRead({ readerId: userId.toString(), requestIds });
 
-    await attachReplyPreviews(payload);
-
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
-      messages: payload,
+      messages: page.items,
+      pagination: {
+        limit: pageLimit,
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
+      },
       otherUserId: ctx.otherUserId,
       otherName: ctx.otherName,
       otherProfilePicture: ctx.otherProfilePicture,
-      // Lets the chat screen tell "nobody's said anything yet" apart from
-      // "this history was deleted" — see services/chatCleanupService.js.
-      readOnly,
-      chatDeletedAt: ctx.request.chatDeletedAt,
-      chatDeletedReason: ctx.request.chatDeletedReason,
+      requestIds,
+      activeRequestId: active.row.requestId,
+      readOnly: active.readOnly,
       ...presence,
     });
   } catch (error) {
@@ -565,7 +493,7 @@ exports.sendMessage = async (req, res) => {
         const recipient = await userModel
           .findById(ctx.otherUserId)
           .select(
-            "fcmToken pushToken expoPushToken notificationPrefs quietHours",
+            "fcmToken pushToken expoPushToken notificationPrefs",
           );
         if (recipient && chatPushAllowed(recipient)) {
           const senderName = req.user.name || "New message";
@@ -596,18 +524,12 @@ exports.sendMessage = async (req, res) => {
   }
 };
 
-// Cards share one status value; chatAccess() decides per row.
-const CHAT_ROW_STATUSES = [...CHAT_READABLE, "lifecycle_v2"];
-
 const getRequestRows = async (userId) => {
   // Seeker-side requests and the donor-profile lookup don't depend on each
   // other, so fetch them together; .lean() skips document hydration (only
   // plain field reads happen below).
   const [asSeeker, donorDoc] = await Promise.all([
-    DonationRequest.find({
-      seekerId: userId,
-      status: { $in: CHAT_ROW_STATUSES },
-    })
+    DonationRequest.find({ ...CARDS, seekerId: userId })
       .populate({
         path: "donorId",
         populate: { path: "userId", select: "name profilePicture" },
@@ -616,10 +538,7 @@ const getRequestRows = async (userId) => {
     Donor.findOne({ userId }).select("_id").lean(),
   ]);
   const asDonor = donorDoc
-    ? await DonationRequest.find({
-        donorId: donorDoc._id,
-        status: { $in: CHAT_ROW_STATUSES },
-      })
+    ? await DonationRequest.find({ ...CARDS, donorId: donorDoc._id })
           .populate("seekerId", "name profilePicture")
         .lean()
     : [];
@@ -630,8 +549,6 @@ const getRequestRows = async (userId) => {
       otherUserId: r.donorId?.userId?._id,
       otherName: r.donorId?.fullName || r.donorId?.userId?.name || "Donor",
       otherProfilePicture: r.donorId?.userId?.profilePicture || "",
-      status: r.status,
-      engine: r.engine,
       lc: r.lc,
       updatedAt: r.updatedAt,
     })),
@@ -640,8 +557,6 @@ const getRequestRows = async (userId) => {
       otherUserId: r.seekerId?._id,
       otherName: r.seekerName || r.seekerId?.name || "Seeker",
       otherProfilePicture: r.seekerId?.profilePicture || "",
-      status: r.status,
-      engine: r.engine,
       lc: r.lc,
       updatedAt: r.updatedAt,
     })),
@@ -685,7 +600,6 @@ const buildConversationRow = async (userId, otherUserId, group, cutoff) => {
     otherUserId,
     otherName: activeRow.otherName,
     otherProfilePicture: activeRow.otherProfilePicture || "",
-    status: activeRow.status,
     readOnly,
     lastMessage: lastMessage?.deletedForEveryone
       ? "🚫 This message was deleted"
@@ -860,122 +774,6 @@ exports.getConversations = async (req, res) => {
   }
 };
 
-// GET /chat/user/:otherUserId/messages — full message history with one
-// person, merged across every accepted/completed request you've shared with
-// them. Backs the "Chats" tab bar so opening it shows the complete
-// conversation instead of just whichever single request you tapped.
-exports.getUserMessages = async (req, res) => {
-  try {
-    const userId = (req.user.id || req.user._id).toString();
-    const { otherUserId } = req.params;
-
-    const rows = await getRequestRows(userId);
-    const shared = rows.filter(
-      (row) => row.otherUserId.toString() === otherUserId,
-    );
-
-    if (shared.length === 0) {
-      return res
-        .status(403)
-        .json({
-          success: false,
-          message: "You are not part of this conversation.",
-        });
-    }
-
-    const requestIds = shared.map((r) => r.requestId);
-    // New messages sent from this merged view go through the most recently
-    // updated shared request that is still writable; if none is, the whole
-    // thread is read-only.
-    const active = pickActiveRow(shared);
-    const activeRequestId = active.row.requestId;
-    const readOnly = active.readOnly;
-    const otherName = active.row.otherName;
-    const otherProfilePicture = active.row.otherProfilePicture || "";
-
-    // Paginated mode (?limit=N[&before=cursor]); without `limit` the legacy
-    // full-history response below is unchanged.
-    const pageLimit = parseLimit(req.query.limit, MESSAGE_PAGE);
-    if (pageLimit !== null) {
-      const parsed = parseBefore(req.query.before);
-      if (parsed.error) {
-        return res.status(400).json({ success: false, message: parsed.error });
-      }
-      const { before } = parsed;
-      const [cutoff, presence] = await Promise.all([
-        getDeletionCutoff(userId, otherUserId),
-        before ? Promise.resolve({}) : getPeerPresence(otherUserId),
-      ]);
-      const page = await fetchMessagePage({
-        requestIds,
-        userId,
-        cutoff,
-        before,
-        limit: pageLimit,
-      });
-      // Opening the thread marks it read (as before) — but paging back through
-      // history must not re-run that for every older page.
-      if (!before) await markMessagesRead({ readerId: userId, requestIds });
-      return res.status(200).json({
-        success: true,
-        messages: page.items,
-        pagination: {
-          limit: pageLimit,
-          hasMore: page.hasMore,
-          nextCursor: page.nextCursor,
-        },
-        otherUserId,
-        otherName,
-        otherProfilePicture,
-        requestIds,
-        activeRequestId,
-        readOnly,
-        ...presence,
-      });
-    }
-
-    const [rawMessages, cutoff, presence] = await Promise.all([
-      Message.find({ requestId: { $in: requestIds } })
-        .sort({ createdAt: 1 })
-        .limit(1000)
-        .lean(),
-      getDeletionCutoff(userId, otherUserId),
-      getPeerPresence(otherUserId),
-    ]);
-    let messages = rawMessages.map(withMessageDefaults);
-    if (cutoff) {
-      messages = messages.filter((m) => m.createdAt > cutoff);
-    }
-
-    // Same effect as before (everything addressed to this user in these
-    // threads becomes read), plus the senders are told live so their ticks
-    // turn blue.
-    await markMessagesRead({ readerId: userId, requestIds });
-
-    const payload = messages
-      .filter((m) => visibleToViewer(m, userId))
-      .map((m) => serializeMessage(m, userId));
-
-    await attachReplyPreviews(payload);
-
-    res
-      .status(200)
-      .json({
-        success: true,
-        messages: payload,
-        otherUserId,
-        otherName,
-        otherProfilePicture,
-        requestIds,
-        activeRequestId,
-        readOnly,
-        ...presence,
-      });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
 exports.updateLiveLocation = async (req, res) => {
   try {
     const userId = req.user.id || req.user._id;
@@ -1083,7 +881,6 @@ exports.deleteConversation = async (req, res) => {
   try {
     const userId = (req.user.id || req.user._id).toString();
     const { otherUserId } = req.params;
-    const forEveryone = !!req.body?.forEveryone;
 
     const rows = await getRequestRows(userId);
     const shared = rows.filter(
@@ -1098,32 +895,14 @@ exports.deleteConversation = async (req, res) => {
         });
     }
 
-    const requestIds = shared.map((r) => r.requestId);
-
-    // "Delete for everyone" used to hard-delete every message (and image) the
-    // two people ever exchanged, for both of them. That permanently destroyed
-    // history the other participant (and support / moderation) relies on, so
-    // it is disabled: both options now hide the conversation for the
-    // requester only (the existing per-user cutoff). The other participant's
-    // history is untouched. Data retention is a separate, policy-driven job.
+    // Hides the conversation for this person only (a per-user cutoff). The other
+    // participant's copy is untouched.
     await ChatDeletion.findOneAndUpdate(
       { userId, otherUserId },
       { deletedAt: new Date() },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     );
-    if (forEveryone) {
-      console.log(
-        JSON.stringify({
-          evt: "chat_delete_for_everyone_downgraded",
-          at: new Date().toISOString(),
-          userId,
-          otherUserId,
-          requestCount: requestIds.length,
-        }),
-      );
-    }
-
-    res.status(200).json({ success: true, forEveryone: false, hiddenForMeOnly: true });
+    res.status(200).json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -1187,9 +966,8 @@ exports.deleteMessage = async (req, res) => {
       });
     }
 
-    // Image messages used to be hard-deleted (document + stored file). They
-    // now become a tombstone like any other message, and the original image
-    // is KEPT in storage and in the document: serializeMessage() never sends
+    // An image message becomes a tombstone like any other message, and the
+    // original image is KEPT in storage and in the document: serializeMessage() never sends
     // the content of a deletedForEveryone message to either participant, so
     // it is hidden from both, but history is not destroyed.
     if (message.image?.url) {

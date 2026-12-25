@@ -1,5 +1,5 @@
 // The one worker of the new Request Lifecycle (FD 6; Step 6). Each tick reads the
-// cards whose `lc.nextDeadlineAt` has passed (partial index, so only due new-engine
+// cards whose `lc.nextDeadlineAt` has passed (partial index, so only due
 // cards are scanned) and runs the single trigger due on each: T1 lapse, decision
 // windows, post-Accept window, A2, T2, T3, D-9 and the Unlimited check-ins.
 //
@@ -109,10 +109,6 @@ function initLifecycleWorker() {
   const service = createRequestLifecycleService({ repo, inApp, push: createPush(), storage: createCloudinaryEvidenceStorage(), onDonorChange: require("../availabilityAlerts").recheckDonorAlerts });
   const worker = createLifecycleWorker({ repo, service });
   worker.start();
-  const { connection } = require("mongoose");
-  const keep = () => require("./earlierRequests").keepForever().catch((err) => console.error("[lifecycle v2] earlier requests:", err && err.message));
-  if (connection.readyState === 1) keep();
-  else connection.once("open", keep);
   return worker;
 }
 

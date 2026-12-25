@@ -12,7 +12,7 @@ const PlatformSettings = require("../../models/platformSettingsModel");
 // admins open the dashboard together they share a single set of queries). TTL via ADMIN_DASHBOARD_CACHE_MS.
 const { cached } = require("../../utils/ttlCache");
 const { STAGES } = require("../../services/requestLifecycle/statuses");
-const { completedFilter, COMPLETED_AT, COMPLETED_FINALS, STATUS_KEY } = require("../../services/requestLifecycle/earlierRequests");
+const { CARDS, COMPLETED_CARDS, COMPLETED_FINALS, STATUS_KEY } = require("../../services/requestLifecycle/queries");
 const DASHBOARD_TTL_MS = Number(process.env.ADMIN_DASHBOARD_CACHE_MS) || 20000;
 
 async function computeDashboard() {
@@ -51,17 +51,17 @@ async function computeDashboard() {
     ]),
     // Request outcomes this month: a tiny grouped result instead of every request document.
     DonationRequest.aggregate([
-      { $match: { createdAt: { $gte: startOfMonth } } },
+      { $match: { ...CARDS, createdAt: { $gte: startOfMonth } } },
       { $group: { _id: STATUS_KEY, n: { $sum: 1 } } },
     ]),
     DonationRequest.aggregate([
-      { $match: completedFilter() },
-      { $project: { requestedBloodType: 1, seekerName: 1, completedAt: COMPLETED_AT } },
+      { $match: COMPLETED_CARDS },
+      { $project: { requestedBloodType: 1, seekerName: 1, completedAt: "$lc.final.at" } },
       { $sort: { completedAt: -1 } },
       { $limit: 5 },
     ]),
     Donor.find().sort({ createdAt: -1 }).limit(5).select("fullName createdAt").lean(),
-    DonationRequest.find().sort({ createdAt: -1 }).limit(5).select("seekerLocation requestedBloodType createdAt").lean(),
+    DonationRequest.find(CARDS).sort({ createdAt: -1 }).limit(5).select("seekerLocation requestedBloodType createdAt").lean(),
   ]);
 
   const avgResponseSeconds = responseAgg[0] && Number.isFinite(responseAgg[0].avgMs) ? Math.round(responseAgg[0].avgMs / 1000) : null;

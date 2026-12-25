@@ -413,7 +413,7 @@ test("presence is shared only with donor and seeker chat partners", async (t) =>
   const donorUser = await h.makeUser();
   const stranger = await h.makeUser();
   const donor = await Donor.collection.insertOne({ userId: donorUser._id, fullName: "D" });
-  await DonationRequest.collection.insertOne({ seekerId: seeker._id, donorId: donor.insertedId, status: "accepted" });
+  await DonationRequest.collection.insertOne({ seekerId: seeker._id, donorId: donor.insertedId, engine: "v2", lc: { stage: "accepted", acceptedAt: new Date(), final: { status: null } } });
   const { presenceAudience } = require("../services/presenceAudience");
   const forSeeker = await presenceAudience(seeker._id);
   assert.ok(forSeeker.includes(String(donorUser._id)));
@@ -421,47 +421,6 @@ test("presence is shared only with donor and seeker chat partners", async (t) =>
   const forDonor = await presenceAudience(donorUser._id);
   assert.ok(forDonor.includes(String(seeker._id)));
   assert.deepEqual(await presenceAudience(stranger._id), [String(stranger._id)]);
-});
-
-test("the chat of a request made earlier shows its status and steps to the two people only, read-only", async (t) => {
-  if (h.skip(t)) return;
-  const { DonationRequest, Donor } = require("../models/formModel");
-  const seeker = await h.makeUser();
-  const donorUser = await h.makeUser();
-  const stranger = await h.makeUser();
-  const donor = await Donor.collection.insertOne({ userId: donorUser._id, fullName: "D" });
-  const at = new Date("2026-12-22T08:00:00Z");
-  const req = await DonationRequest.collection.insertOne({
-    seekerId: seeker._id, donorId: donor.insertedId, status: "donation_started", requestedBloodType: "B+",
-    seekerName: "S", seekerPhone: "03001234567", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "12 Mall Road" },
-    requestedAt: at, lockedAt: new Date(at.getTime() + 3600000), donationStartedAt: new Date(at.getTime() + 7200000),
-  });
-  const id = String(req.insertedId);
-  let r = await h.call(seeker, "GET", `/chat/${id}/context`);
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual([r.body.context.status, r.body.context.statusName], ["earlier_closed", "Closed"]);
-  assert.equal(r.body.context.side, "seeker");
-  assert.equal(r.body.context.bloodGroup, "B+");
-  assert.equal(r.body.context.canWrite, false);
-  assert.deepEqual(r.body.context.history.map((x) => x.status), ["pending", "locked", "donation_started"]);
-  assert.ok(!JSON.stringify(r.body).includes("03001234567"), "no contact details");
-  assert.ok(!JSON.stringify(r.body).includes("Mall Road"), "no address");
-  r = await h.call(donorUser, "GET", `/chat/${id}/context`);
-  assert.equal(r.body.context.side, "donor");
-  r = await h.call(stranger, "GET", `/chat/${id}/context`);
-  assert.equal(r.status, 403);
-  await DonationRequest.collection.updateOne({ _id: req.insertedId }, { $set: { status: "completed", completedAt: new Date(at.getTime() + 9000000) } });
-  r = await h.call(seeker, "GET", `/chat/${id}/context`);
-  assert.equal(r.body.context.status, "completed_seeker_confirmed");
-  assert.equal(r.body.context.history.at(-1).status, "completed");
-  // Blocking hides it.
-  await h.M.Block.create({ blockerId: donorUser._id, blockedId: seeker._id });
-  r = await h.call(seeker, "GET", `/chat/${id}/context`);
-  assert.equal(r.status, 403);
-  // A request that was never accepted has no chat.
-  const pending = await DonationRequest.collection.insertOne({ seekerId: stranger._id, donorId: donor.insertedId, status: "pending" });
-  r = await h.call(stranger, "GET", `/chat/${pending.insertedId}/context`);
-  assert.equal(r.status, 403);
 });
 
 test("donor and seeker chat: new photos are private to the two people in the request", async (t) => {
@@ -472,7 +431,7 @@ test("donor and seeker chat: new photos are private to the two people in the req
   const stranger = await h.makeUser();
   const donor = await Donor.collection.insertOne({ userId: donorUser._id, fullName: "D" });
   const req = await DonationRequest.collection.insertOne({
-    seekerId: seeker._id, donorId: donor.insertedId, engine: "v2", status: "lifecycle_v2", requestedBloodType: "O-",
+    seekerId: seeker._id, donorId: donor.insertedId, engine: "v2", requestedBloodType: "O-",
     lc: { method: "simple", stage: "accepted", acceptedAt: new Date(), holdReasons: [], final: { status: null } },
     seekerName: "S", seekerPhone: "0300", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "x" },
   });

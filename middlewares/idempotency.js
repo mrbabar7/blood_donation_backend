@@ -1,4 +1,4 @@
-// Idempotency-Key for mutating new-engine calls (Q-SYS-2, D-55 C).
+// Idempotency-Key for mutating request calls (Q-SYS-2, D-55 C).
 // The first call with a key runs and its answer is stored; a repeat of the same
 // key by the same user returns the stored answer and changes nothing. A repeat
 // while the first call is still running gets 409 IN_PROGRESS. A key reused for a

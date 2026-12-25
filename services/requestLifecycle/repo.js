@@ -3,9 +3,7 @@
 // in-memory repository of the same shape (tests/lifecycleV2*.test.js).
 //
 // Every card write is a compare-and-set on `lc.version` (no multi-document
-// transactions needed). Every query on DonationRequest names its `engine`,
-// because requests made before this lifecycle live in the same collection
-// (earlierRequests.js) and must never be read or changed as cards.
+// transactions needed). Every query on DonationRequest names its `engine`.
 const { DonationRequest, Donor } = require("../../models/formModel");
 const BloodRequest = require("../../models/bloodRequestModel");
 const RequestUnit = require("../../models/requestUnitModel");
@@ -18,10 +16,10 @@ const UserRestriction = require("../../models/userRestrictionModel");
 const User = require("../../models/userMode");
 const Notification = require("../../models/notificationModel");
 const { isBlockedBetween } = require("../../utils/blocks");
-const { ENGINE_V2, STATUS_FIELD_VALUE, FINAL } = require("./statuses");
+const { FINAL } = require("./statuses");
+const { CARDS } = require("./queries");
 
-const V2 = { engine: ENGINE_V2 };
-const EARLIER = { engine: { $ne: ENGINE_V2 } };
+const V2 = CARDS;
 
 function createMongoRepo() {
   return {
@@ -108,7 +106,7 @@ function createMongoRepo() {
         .lean();
       return [...local, ...more];
     },
-    /** Open new-engine cards per donor by stage (Pending and Accepted, held ones included; D-25). */
+    /** Open cards per donor by stage (Pending and Accepted, held ones included; D-25). */
     countOpenCardsOfDonors: async (donorIds) => {
       const rows = await DonationRequest.aggregate([
         { $match: { ...V2, donorId: { $in: donorIds }, "lc.final.status": null, "lc.stage": { $in: ["pending", "accepted"] } } },
@@ -130,7 +128,6 @@ function createMongoRepo() {
         await DonationRequest.create({
           ...doc,
           ...V2,
-          status: STATUS_FIELD_VALUE,
           v2OpenPair: `${doc.seekerId}:${doc.donorId}`,
         })
       ).toObject(),
@@ -196,12 +193,6 @@ function createMongoRepo() {
       return Donor.updateOne({ _id: donorId }, [{ $set: { rating: { $round: [{ $divide: [sum, { $add: [total, 1] }] }, 2] }, totalRatings: { $add: [total, 1] } } }], { updatePipeline: true });
     },
     hideCampaign: (id, at) => BloodRequest.updateOne({ _id: id }, { $set: { seekerHiddenAt: at } }),
-    // Requests made before this lifecycle: History only.
-    getEarlier: (id) => DonationRequest.findOne({ _id: id, ...EARLIER }).lean(),
-    listEarlierOfSeeker: (seekerUserId, limit) =>
-      DonationRequest.find({ ...EARLIER, seekerId: seekerUserId, seekerHiddenAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
-    listEarlierOfDonor: (donorId, limit) =>
-      DonationRequest.find({ ...EARLIER, donorId, donorDismissedAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
     listDonors: (ids) => Donor.find({ _id: { $in: ids } }).select("fullName bloodType district province mobileNumber userId nextAvailableDate").lean(),
     listOpenCardsOfSeeker: (seekerUserId) => DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.final.status": null }).lean(),
     listOpenCardsOfDonor: (donorId, exceptCardId) =>

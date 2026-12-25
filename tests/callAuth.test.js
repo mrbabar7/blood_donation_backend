@@ -11,14 +11,14 @@ const DONOR_USER = "u-d1";
 
 const lc = (stage, final = null) => ({ stage, acceptedAt: stage === "pending" ? null : new Date(), holdReasons: [], final: { status: final } });
 
-function harness({ status = "lifecycle_v2", card = lc("accepted"), donor = { userId: DONOR_USER }, blocked = false } = {}) {
+function harness({ card = lc("accepted"), donor = { userId: DONOR_USER }, blocked = false } = {}) {
   const reads = { request: 0 };
   const DonationRequest = {
     findById: (id) => ({
       select: () => ({
         lean: async () => {
           reads.request += 1;
-          return String(id) === RID ? { seekerId: SEEKER, donorId: DONOR_DOC, status, ...(status === "lifecycle_v2" ? { engine: "v2", lc: card } : {}) } : null;
+          return String(id) === RID ? { seekerId: SEEKER, donorId: DONOR_DOC, engine: "v2", lc: card } : null;
         },
       }),
     }),
@@ -69,8 +69,8 @@ test("canInvite: participants, and only while the request is open after Accept",
     assert.equal((await auth.canInvite({ requestId: RID, callerId: SEEKER, calleeId: DONOR_USER })).ok, true, stage);
     assert.equal((await auth.canInvite({ requestId: RID, callerId: DONOR_USER, calleeId: SEEKER })).ok, true, stage);
   }
-  // not accepted yet, ended, and requests made before the Request Lifecycle
-  for (const over of [{ card: lc("pending") }, { card: lc("accepted", "withdrawn") }, { status: "accepted" }, { status: "donation_agreed" }, { status: "completed" }]) {
+  // not accepted yet, and ended
+  for (const over of [{ card: lc("pending") }, { card: lc("accepted", "withdrawn") }]) {
     const { auth } = harness(over);
     const r = await auth.canInvite({ requestId: RID, callerId: SEEKER, calleeId: DONOR_USER });
     assert.deepEqual([r.ok, r.reason], [false, "request_not_open"], JSON.stringify(over));
@@ -122,15 +122,15 @@ test("canInvite: a blocked pair cannot call", async () => {
   assert.deepEqual([r.ok, r.reason], [false, "blocked"]);
 });
 
-test("canJoinChat: only participants, readable statuses, not blocked", async () => {
-  for (const status of ["accepted", "donation_agreed", "completed", "released", "donor_unable", "reported", "auto_released"]) {
-    const { auth } = harness({ status });
-    assert.equal(await auth.canJoinChat({ requestId: RID, userId: SEEKER }), true, status);
-    assert.equal(await auth.canJoinChat({ requestId: RID, userId: DONOR_USER }), true, status);
+test("canJoinChat: only participants, readable cards, not blocked", async () => {
+  for (const card of [lc("accepted"), lc("arrangement_confirmed"), lc("accepted", "completed_both"), lc("accepted", "withdrawn")]) {
+    const { auth } = harness({ card });
+    assert.equal(await auth.canJoinChat({ requestId: RID, userId: SEEKER }), true, JSON.stringify(card));
+    assert.equal(await auth.canJoinChat({ requestId: RID, userId: DONOR_USER }), true, JSON.stringify(card));
   }
-  for (const status of ["pending", "rejected", "expired"]) {
-    const { auth } = harness({ status });
-    assert.equal(await auth.canJoinChat({ requestId: RID, userId: SEEKER }), false, status);
+  for (const card of [lc("pending"), lc("pending", "declined")]) {
+    const { auth } = harness({ card });
+    assert.equal(await auth.canJoinChat({ requestId: RID, userId: SEEKER }), false, JSON.stringify(card));
   }
   const { auth } = harness();
   assert.equal(await auth.canJoinChat({ requestId: RID, userId: "stranger" }), false);

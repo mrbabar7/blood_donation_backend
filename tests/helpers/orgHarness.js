@@ -123,8 +123,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     app.use("/conversations", require("../../routes/conversationRouter"));
     // Reporting a donor or seeker chat message (the rest of /chat needs the socket server).
     app.post("/chat/:requestId/messages/:messageId/report", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatReportController").reportMessage);
-    app.get("/chat/:requestId/context", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatContextController").getContext);
-    app.get("/chat/:requestId/image/:key", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatContextController").getImage);
+    app.get("/chat/:requestId/image/:key", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatImageController").getImage);
     app.post("/chat/:requestId/messages", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatController").sendMessage);
     app.get("/chat/:requestId/messages", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatController").getMessages);
     await new Promise((resolve) => { server = app.listen(0, resolve); });

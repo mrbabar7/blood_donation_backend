@@ -148,8 +148,6 @@ app.use("/addresses", addressRouter);
 app.use("/user", userRouter);
 app.use("/donors", donorRoutes);
 app.use("/seeker", seekerRouter);
-// The previous history screen; app builds that still open it are asked to update.
-app.use("/history", require("./middlewares/authMiddleware").protect, require("./middlewares/requestActionVersionGate").retiredRequestEndpoint);
 // Request Lifecycle: the blood requests of every seeker and donor.
 app.use("/v2", requestLifecycleRouter);
 app.use("/notifications", donorRoutes);

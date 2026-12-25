@@ -225,157 +225,29 @@ const requestSchema = new mongoose.Schema(
       city: { type: String, required: true },
       addressLine: { type: String, required: true },
     },
-    // The status of a request made BEFORE the Request Lifecycle; history only, never
-    // changed (services/requestLifecycle/earlierRequests.js shows it). Every card has
-    // "lifecycle_v2" here and its real state in `lc`. What the old values meant:
-    //   pending           notified, waiting for the donor (expires 12 h after requestedAt)
-    //   accepted          donor accepted; seeker can message / lock / release
-    //   locked            seeker locked the donor for donation ("Locked by Seeker")
-    //   on_hold           locked, but the donor is busy with another seeker's donation
-    //   donation_started  donor pressed "Donation Started"; waiting for the seeker to agree
-    //                     (the brief's "waiting_for_seeker_agreement")
-    //   seeker_not_yet    seeker answered "Not Yet"; donor can message / remind, never re-start
-    //   donation_agreed   seeker agreed; "I have donated blood" / "Mark Complete" available
-    //   completed         seeker confirmed the donation
-    //   rejected          donor declined
-    //   expired           nobody answered within 12 h (server worker)
-    //   released          seeker released the donor (normal release)
-    //   auto_released     donor donated to another seeker; released permanently
-    //   donor_unable      donor chose "I can't donate at this time" (not an allegation)
-    //   reported          seeker reported the donor for an unreasonable delay (allegation)
-    //   cancelled_by_seeker  legacy value of the removed emergency broadcast; never written now
-    status: {
-      type: String,
-      enum: [
-        "pending",
-        "accepted",
-        "locked",
-        "on_hold",
-        "donation_started",
-        "seeker_not_yet",
-        "donation_agreed",
-        "completed",
-        "rejected",
-        "expired",
-        "released",
-        "auto_released",
-        "donor_unable",
-        "reported",
-        "cancelled_by_seeker",
-        // Every card of the Request Lifecycle; its real state is in `lc`.
-        "lifecycle_v2",
-      ],
-      default: "pending",
-    },
-    // ---- 12-hour request expiry (server clock only; never taken from the client) ----
-    // requestedAt is stamped by the backend when the seeker notifies the donor;
-    // expiresAt is EXACTLY requestedAt + 12 h. Re-notification stamps both again.
-    // NOTE: deliberately separate from `expireAt` below, which is the legacy TTL-index
-    // field (MongoDB deletes the document when it passes) and must stay null for live
-    // requests.
-    requestedAt: { type: Date, default: null },
-    expiresAt: { type: Date, default: null },
-    expiredAt: { type: Date, default: null },
-
-    // ---- Lock / release / hold ----
-    lockedAt: { type: Date, default: null },
-    lockedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-    releasedAt: { type: Date, default: null },
-    releasedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-    // Why the request left the active flow. Persisted so the bulk "Re-notify Released
-    // Donors" action can tell a NORMAL release (eligible) from everything else.
-    releaseReason: {
-      type: String,
-      enum: [null, "seeker_released", "auto_other_donation", "donor_unable", "seeker_reported"],
-      default: null,
-    },
-    // On Hold: the request of ANOTHER seeker that currently owns the donor.
-    onHoldAt: { type: Date, default: null },
-    onHoldByRequestId: { type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest", default: null },
-
-    // ---- Donation started / seeker agreement ----
-    donationStartedAt: { type: Date, default: null },
-    seekerAgreedAt: { type: Date, default: null },
-    // ---- "Not Yet" / reminder (nudge) ----
-    // donationStartedAt doubles as the brief's lastDonationStartedAt: it is no longer wiped
-    // by "Not Yet", and a second start is impossible once the status is seeker_not_yet, so no
-    // separate donationStartAttempts counter is needed.
-    seekerNotYetAt: { type: Date, default: null },
-    seekerNotYetCount: { type: Number, default: 0 },
-    // Server-authoritative 10-minute cooldown for "Send Reminder to Seeker".
-    lastNudgeAt: { type: Date, default: null },
-    nudgeCount: { type: Number, default: 0 },
-    // The donor dismissed this (expired) card from their own list. Per-request == per-donor
-    // (a DonationRequest belongs to one donor), so the seeker's data is never affected.
-    donorDismissedAt: { type: Date, default: null },
     // "Hide from My List" (owner decision D-3, 20 Dec 2026). Request history is never
     // deleted by users: hiding only removes the card from that user's own list.
-    // donorDismissedAt is the donor's copy of the same flag; seekerHiddenAt is the
-    // seeker's. Neither affects the other participant, Admin views or the audit trail
-    // (models/requestEventModel.js).
+    // seekerHiddenAt is the seeker's flag and donorDismissedAt the donor's. Neither
+    // affects the other participant, Admin views or the audit trail (models/requestEventModel.js).
     seekerHiddenAt: { type: Date, default: null },
+    donorDismissedAt: { type: Date, default: null },
     // Contact details (seeker phone and full address) are shared with the donor only
-    // from Arrangement Confirmed (Request Lifecycle FD §15, Q-DISC-2). The redesigned
-    // engine stamps this when the arrangement is confirmed; no legacy status sets it.
+    // from Arrangement Confirmed (Request Lifecycle FD §15, Q-DISC-2). The
+    // Request Lifecycle stamps this when the arrangement is confirmed.
     // See services/requestPrivacy.js.
     contactRevealedAt: { type: Date, default: null },
 
-    // ---- Failure paths ----
-    // Set for BOTH failure paths (donor_unable / reported); drives bulk re-notification.
-    failedAt: { type: Date, default: null },
-    donorUnableAt: { type: Date, default: null },
-    donorUnableReason: { type: String, default: "", maxlength: 500 },
-    // Allegation (distinct from donor_unable): never eligible for bulk re-notification.
-    reportedAt: { type: Date, default: null },
-    reportedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
-    reportReason: { type: String, default: "", maxlength: 500 },
-
-    // ---- Re-notification bookkeeping ----
-    renotifyCount: { type: Number, default: 0 },
-    lastRenotifiedAt: { type: Date, default: null },
-
-    // ---- "Mark Complete" reminders (every 6 h after the donor marks the donation) ----
-    // nextReminderAt is claimed atomically by the worker before sending, so several
-    // server instances can never send the same reminder twice.
-    nextReminderAt: { type: Date, default: null },
-    lastReminderAt: { type: Date, default: null },
-    reminderCount: { type: Number, default: 0 },
-    // Audit trail kept from the removed broadcast cancellation (legacy documents only).
-    cancelledAt: { type: Date, default: null },
     isRated: { type: Boolean, default: false }, // Tracks if seeker gave rating for this donation
     rating: { type: Number, default: 0 }, // Rating score given for this request
-    completedAt: { type: Date, default: null },
-    expireAt: { type: Date, default: null },
 
-    // ---- Donor-confirms-donation -> seeker-confirms-received flow ----
-    // Set the moment the donor taps "I have donated blood" on a donation_agreed
-    // request (donorController/markDonated.js). `status` stays donation_agreed until
-    // the seeker confirms via completeDonation.js. This timestamp starts the 6-hour
-    // "Mark Complete" reminders, the seeker's temporary new-request block, and the
-    // 3-day confirmation countdown.
-    donorMarkedDonatedAt: { type: Date, default: null },
-    // Set once the "confirm within 3 days or the chat gets deleted" reminder
-    // has actually been sent, so the cron never sends it twice.
-    chatDeleteWarningSentAt: { type: Date, default: null },
-    // Set the moment this request's chat is actually purged — either
-    // immediately on a successful completeDonation, or by the 3-day cron.
-    // Lets both the API and the app tell "this chat was deleted, here's why"
-    // apart from "this chat was simply never started".
-    chatDeletedAt: { type: Date, default: null },
-    chatDeletedReason: {
-      type: String,
-      enum: [null, "completed", "unconfirmed_timeout"],
-      default: null,
-    },
-
-    // ---- New Request Lifecycle (engine "v2", Phase 1) ----
-    // Absent on every legacy request. Set to "v2" only by services/requestLifecycle.
-    engine: { type: String, enum: ["v2"], default: undefined },
-    // "<seekerUserId>:<donorId>" while a new-engine card is not final; removed when it
+    // Marks a card of the Request Lifecycle; its state is in `lc`. Written only by
+    // services/requestLifecycle, and named by every query on this collection.
+    engine: { type: String, enum: ["v2"], default: "v2" },
+    // "<seekerUserId>:<donorId>" while a card is not final; removed when it
     // ends. A unique index on it makes D-3 (the same donor is never in two active
     // requests from the same seeker) hold even when two sends race.
     v2OpenPair: { type: String, default: undefined },
-    // The card's state in the new engine (FD sections 4-9). Legacy requests have none.
+    // The card's state (FD sections 4-9).
     lc: {
       type: new mongoose.Schema(
         {
@@ -494,9 +366,7 @@ const requestSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-// Requests are never deleted automatically (owner decision D-3), so there is no TTL
-// index. Databases created earlier may still have one on `expireAt`; the worker clears
-// that date at startup (services/requestLifecycle/earlierRequests.js keepForever).
+// Requests are never deleted automatically (owner decision D-3), so there is no TTL index.
 
 // --- Speed/scale indexes (additive only — no query behavior changes) ---
 // These mirror exactly what seekerSearchDonor.js, etc.
@@ -521,22 +391,15 @@ donorSchema.index({ isOnline: -1, isAvailable: -1, _id: 1 });
 // Request-flow wave selection (voluntary, available, not blacklisted).
 donorSchema.index({ bloodType: 1, donorType: 1, isAvailable: 1, isBlacklisted: 1 });
 requestSchema.index({ seekerId: 1, donorId: 1 });
-requestSchema.index({ donorId: 1, status: 1 });
-requestSchema.index({ seekerId: 1, status: 1 });
 // Seeker list queries skip rows the seeker hid from their own list.
 requestSchema.index({ seekerId: 1, seekerHiddenAt: 1, createdAt: -1 });
 // Donor / seeker history + request lists sort newest-first per user; without these
 // MongoDB had to sort every one of a user's requests in memory on each load.
 requestSchema.index({ donorId: 1, createdAt: -1 });
 requestSchema.index({ seekerId: 1, createdAt: -1 });
-// Admin dashboard: "latest requests" feed / monthly outcomes (createdAt), the Blood requests tabs and live
-// counters (status + time), "fulfilled today" and the recent-completed feed (status + completedAt).
+// Admin dashboard: "latest requests" feed / monthly outcomes.
 requestSchema.index({ createdAt: -1 });
-requestSchema.index({ status: 1, createdAt: -1 });
-requestSchema.index({ status: 1, requestedAt: 1 });
-requestSchema.index({ status: 1, completedAt: -1 });
-
-// Card indexes (partial: requests made before the Request Lifecycle are not in them).
+// Card indexes.
 requestSchema.index(
   { "lc.nextDeadlineAt": 1 },
   { partialFilterExpression: { engine: "v2", "lc.nextDeadlineAt": { $type: "date" } } },

@@ -1,7 +1,5 @@
 const Announcement = require("../../models/announcementModel");
 const { writeAuditLog } = require("./auditLogController");
-const PlatformSettings = require("../../models/platformSettingsModel");
-const legacyNotice = require("../../services/legacyClientNotice");
 
 // GET /announcements, alias GET /announcements/active — PUBLIC (mobile app
 // calls this on launch / tab mount / foreground).
@@ -40,15 +38,6 @@ exports.getActiveAnnouncements = async (req, res) => {
     // which version each user dismissed and shows it again when the version differs.
     const out = announcements.map((a) => ({ ...a.toObject(), version: a.updatedAt ? a.updatedAt.getTime() : 0 }));
 
-    // App builds that cannot authenticate live Chat / Calls get a built-in
-    // "update required" popup first (services/legacyClientNotice.js).
-    if (legacyNotice.isEnabled() && legacyNotice.isLegacyClient(req.headers)) {
-      let settings = {};
-      try {
-        settings = (await PlatformSettings.findOne().select("appStoreUrl playStoreUrl").lean()) || {};
-      } catch (_) {}
-      out.unshift(legacyNotice.buildNotice({ userAgent: req.headers["user-agent"], settings }));
-    }
     res.status(200).json({ success: true, announcements: out });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

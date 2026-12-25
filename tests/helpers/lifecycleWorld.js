@@ -12,7 +12,7 @@ const id = (p) => `${p}${(++seq).toString().padStart(4, "0")}`;
 const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
 function makeWorld() {
-  const db = { urdu: new Set(), donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], earlier: [], donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [] };
+  const db = { urdu: new Set(), donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [] };
   const clock = { now: T0 };
   const repo = {
     getUserLanguage: async (userId) => (db.urdu.has(String(userId)) ? "ur" : "en"),
@@ -81,7 +81,7 @@ function makeWorld() {
         e.code = 11000;
         throw e;
       }
-      const c = { _id: id("card"), engine: "v2", status: "lifecycle_v2", createdAt: new Date(clock.now), contactRevealedAt: null, ...copy(doc), donorId: String(doc.donorId) };
+      const c = { _id: id("card"), engine: "v2", createdAt: new Date(clock.now), contactRevealedAt: null, ...copy(doc), donorId: String(doc.donorId) };
       db.cards.push(c);
       return copy(c);
     },
@@ -125,12 +125,9 @@ function makeWorld() {
     listCampaignsOfSeeker: async (uid, limit) => copy(db.requests.filter((r) => String(r.seekerId) === String(uid) && r.campaign && !r.seekerHiddenAt).slice(-limit).reverse()),
     listCardsOfSeeker: async (uid, limit) => copy(db.cards.filter((c) => c.seekerId === String(uid) && c.lc.method !== "streak" && !c.seekerHiddenAt).slice(-limit).reverse()),
     listCardsOfDonor: async (did, limit) => copy(db.cards.filter((c) => c.donorId === String(did) && !c.donorDismissedAt).slice(-limit).reverse()),
-    getEarlier: async (rid) => copy(db.earlier.find((r) => r._id === String(rid))) || null,
-    listEarlierOfSeeker: async (uid, limit) => copy(db.earlier.filter((r) => r.seekerId === String(uid) && !r.seekerHiddenAt).slice(0, limit)),
-    listEarlierOfDonor: async (did, limit) => copy(db.earlier.filter((r) => r.donorId === String(did) && !r.donorDismissedAt).slice(0, limit)),
     listDonors: async (ids) => copy(db.donors.filter((d) => ids.includes(d._id))),
     hideCard: async (cid, role, at) => {
-      const c = [...db.cards, ...db.earlier].find((x) => x._id === String(cid));
+      const c = db.cards.find((x) => x._id === String(cid));
       c[role === "seeker" ? "seekerHiddenAt" : "donorDismissedAt"] = at;
     },
     rateCard: async (cid, stars) => {

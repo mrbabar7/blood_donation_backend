@@ -54,7 +54,7 @@ router.post(
   userController.verifyPhoneChange,
 );
 
-// Notification preferences + quiet hours, and blocked users (Profile screens)
+// Notification preferences and blocked users (Profile screens)
 router.get("/preferences", protect, preferences.getPreferences);
 router.put("/preferences", protect, preferences.updatePreferences);
 router.get("/blocked", protect, preferences.listBlocked);

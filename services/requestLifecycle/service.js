@@ -8,7 +8,6 @@
 const sm = require("./stateMachine");
 const requestability = require("./requestability");
 const { cardView, COMPLETED, SERVED_ACTIONS } = require("./view");
-const { earlierCardView } = require("./earlierRequests");
 const timersLib = require("./timers");
 
 const { T } = timersLib;
@@ -227,7 +226,6 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
         seekerName: loc.seekerName,
         seekerPhone: loc.seekerPhone,
         seekerLocation: { province: loc.province, city: loc.city, addressLine: loc.addressLine },
-        requestedAt: now,
         lc,
       });
     } catch (e) {
@@ -287,12 +285,10 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
 
   // ---------------------------------------------------------------- read
   async function getCard({ userId, cardId }) {
-    const card = (await repo.getCard(cardId)) || (await repo.getEarlier(cardId));
+    const card = await repo.getCard(cardId);
     if (!card) return err(404, "NOT_FOUND");
     const role = await roleOf(card, userId);
     if (!role) return err(404, "NOT_FOUND");
-    // Made before this lifecycle: shown as it ended, nothing to act on
-    if (!card.lc) return { ok: true, status: 200, card: earlierCardView(card, role, { donor: await repo.getDonor(card.donorId) }) };
     const settled = await settleCard(card, clock());
     return { ok: true, status: 200, card: await view(settled.card, role, clock()) };
   }
@@ -304,11 +300,11 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
    */
   async function hideFromMyList({ userId, cardId }) {
     const now = clock();
-    const card = (await repo.getCard(cardId)) || (await repo.getEarlier(cardId));
+    const card = await repo.getCard(cardId);
     let role = card ? await roleOf(card, userId) : null;
     if (card && !role) return err(404, "NOT_FOUND");
     if (card) {
-      if (card.lc && !sm.isFinal(card.lc)) return err(409, "REQUEST_STILL_ACTIVE");
+      if (!sm.isFinal(card.lc)) return err(409, "REQUEST_STILL_ACTIVE");
       await repo.hideCard(card._id, role, now);
     } else {
       const request = await repo.getRequest(cardId);
@@ -616,14 +612,13 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
   async function viewsFor(userId, role) {
     const now = clock();
     let cards = [];
-    let earlier = [];
     let campaigns = [];
     if (role === "donor") {
       const donor = await repo.getDonorByUserId(userId);
       if (!donor) return [];
-      [cards, earlier] = await Promise.all([repo.listCardsOfDonor(donor._id, LIST_CAP), repo.listEarlierOfDonor(donor._id, LIST_CAP)]);
+      cards = await repo.listCardsOfDonor(donor._id, LIST_CAP);
     } else {
-      [cards, earlier] = await Promise.all([repo.listCardsOfSeeker(userId, LIST_CAP), repo.listEarlierOfSeeker(userId, LIST_CAP)]);
+      cards = await repo.listCardsOfSeeker(userId, LIST_CAP);
       campaigns = await campaign.campaignItems(userId, now, LIST_CAP);
     }
     // Deadlines already reached are written first, so no list offers an action that
@@ -641,8 +636,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     if (role === "donor" && items.some((v) => !v.final && v.stage === "needs_attention")) {
       for (const v of items) if (!v.final && v.holdReasons.includes("donor_busy")) v.releasePrompt = true;
     }
-    const people = new Map(earlier.length ? (await repo.listDonors([...new Set(earlier.map((r) => String(r.donorId)))])).map((d) => [String(d._id), d]) : []);
-    return [...items, ...campaigns, ...earlier.map((r) => earlierCardView(r, role, { donor: people.get(String(r.donorId)) || null }))];
+    return [...items, ...campaigns];
   }
 
   /**
@@ -785,7 +779,6 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
         seekerName: request.seekerName,
         seekerPhone: request.seekerPhone,
         seekerLocation: { province: request.location.province, city: request.location.city, addressLine: request.location.addressLine },
-        requestedAt: now,
         lc,
       });
     } catch (e) {

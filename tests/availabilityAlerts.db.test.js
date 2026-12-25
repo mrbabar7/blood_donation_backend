@@ -144,7 +144,7 @@ test("a seeker who already has an open request with the donor is not told; the o
   await call(subscribeToAvailability, busy, d._id);
   await call(subscribeToAvailability, free, d._id);
   await endRest(d);
-  await M.DonationRequest.create({ engine: "v2", status: "lifecycle_v2", lc: { method: "simple", parentRequestId: oid(), unitId: oid() }, seekerId: busy, donorId: d._id, requestedBloodType: "O+", seekerName: "S", seekerPhone: "1", seekerLocation: { province: "P", city: "L", addressLine: "x" } });
+  await M.DonationRequest.create({ engine: "v2", lc: { method: "simple", parentRequestId: oid(), unitId: oid() }, seekerId: busy, donorId: d._id, requestedBloodType: "O+", seekerName: "S", seekerPhone: "1", seekerLocation: { province: "P", city: "L", addressLine: "x" } });
   assert.equal(await alerts.run(d._id), 1);
   assert.equal((await inbox(busy)).length, 0);
   assert.equal((await inbox(free)).length, 1);

@@ -9,9 +9,6 @@ const mongoose = require("mongoose");
 // message from either side naturally makes the conversation reappear in
 // the deleter's list, same as WhatsApp's "delete chat" (as opposed to
 // "clear chat" / block).
-//
-// "Delete for everyone" doesn't use this model at all — it hard-deletes the
-// underlying Message documents directly (see deleteConversation below).
 const chatDeletionSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },

@@ -1,6 +1,7 @@
 const { DonationRequest } = require("../../models/formModel");
 const { Donor } = require("../../models/formModel");
 const DonationLog = require("../../models/donationLogModel");
+const { CARDS } = require("../../services/requestLifecycle/queries");
 
 // GET /admin/analytics — real aggregations only. No "supply vs demand heatmap"
 // (that needs real geo-coordinates per request, which most requests don't have
@@ -26,6 +27,7 @@ exports.getAnalytics = async (req, res) => {
     ]);
 
     const demandByCity = await DonationRequest.aggregate([
+      { $match: CARDS },
       { $group: { _id: "$seekerLocation.city", count: { $sum: 1 } } },
       { $sort: { count: -1 } },
       { $limit: 8 },
@@ -33,6 +35,7 @@ exports.getAnalytics = async (req, res) => {
     const totalRequests = demandByCity.reduce((s, c) => s + c.count, 0) || 1;
 
     const bloodGroupBreakdown = await DonationRequest.aggregate([
+      { $match: CARDS },
       { $group: { _id: "$requestedBloodType", count: { $sum: 1 } } },
       { $sort: { count: -1 } },
     ]);

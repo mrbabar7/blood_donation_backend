@@ -1,4 +1,4 @@
-// Phase 1, Step 7: chat and call access for both engines (TB-2), the notification
+// Chat and call access (TB-2), the notification
 // matrix (one In-App per event and recipient, Push to the matrix recipients) and
 // the reminders REM-A1, A2, REM-T2, REM-T3, D-9 and Eligible again, sent once by
 // the worker. In-memory repository and a fake clock.
@@ -10,7 +10,6 @@ const { chatAccess } = require("../services/requestLifecycle/chatAccess");
 const { plan, EVENTS, CAMPAIGN_EVENTS, cardText, campaignText, deadlineText } = require("../services/requestLifecycle/notifications");
 const { createLifecycleWorker } = require("../services/requestLifecycle/worker");
 const { createCallAuth } = require("../services/callAuthService");
-const { CHAT_READABLE } = require("../services/requestLifecycle/earlierRequests");
 const { makeWorld, H } = require("./helpers/lifecycleWorld");
 
 const act = (w, userId, cardId, action, body) => w.svc.act({ userId, cardId, action, body });
@@ -31,15 +30,10 @@ async function sent(w, validity = { hours: 72 }) {
 }
 
 // ------------------------------------------------------------------ chat access
-test("chatAccess: a request made earlier can be read, never written", () => {
-  for (const status of CHAT_READABLE) assert.deepEqual(chatAccess({ status }), { read: true, write: false }, status);
-  for (const status of ["pending", "rejected", "expired", "cancelled_by_seeker"]) assert.deepEqual(chatAccess({ status }), { read: false, write: false }, status);
-  assert.deepEqual(chatAccess(null), { read: false, write: false });
-});
-
 test("chatAccess v2: none while Pending, open from Accept to Donation Started, read-only once final (FD 5.3)", async () => {
   const w = makeWorld();
   const { card } = await sent(w);
+  assert.deepEqual(chatAccess(null), { read: false, write: false });
   assert.deepEqual(access(w, card.id), { read: false, write: false });
   await must(act(w, w.donorUser, card.id, "accept"));
   assert.deepEqual(access(w, card.id), { read: true, write: true });
@@ -68,7 +62,7 @@ test("chatAccess v2: no chat on a card held Donor Busy; a card that never reache
   assert.deepEqual(access(w2, c.card.id), { read: false, write: false });
 });
 
-test("calls follow the chat: invite only while writable, join while readable (both engines)", async () => {
+test("calls follow the chat: invite only while writable, join while readable", async () => {
   const id = "a".repeat(24);
   let row;
   const DonationRequest = { findById: () => ({ select: () => ({ lean: async () => row }) }) };
@@ -78,18 +72,13 @@ test("calls follow the chat: invite only while writable, join while readable (bo
   const invite = () => auth.canInvite({ requestId: id, callerId: "u-seeker", calleeId: "u-donor" });
   const join = () => auth.canJoinChat({ requestId: id, userId: "u-donor" });
 
-  row = { ...base, engine: "v2", status: "lifecycle_v2", lc: { stage: "pending", final: { status: null }, holdReasons: [] } };
+  row = { ...base, engine: "v2", lc: { stage: "pending", final: { status: null }, holdReasons: [] } };
   assert.equal((await invite()).reason, "request_not_open");
   assert.equal(await join(), false);
-  row = { ...base, engine: "v2", status: "lifecycle_v2", lc: { stage: "accepted", acceptedAt: new Date(), final: { status: null }, holdReasons: [] } };
+  row = { ...base, engine: "v2", lc: { stage: "accepted", acceptedAt: new Date(), final: { status: null }, holdReasons: [] } };
   assert.equal((await invite()).ok, true);
   assert.equal(await join(), true);
-  row = { ...base, engine: "v2", status: "lifecycle_v2", lc: { stage: "accepted", acceptedAt: new Date(), final: { status: "completed" }, holdReasons: [] } };
-  assert.equal((await invite()).reason, "request_not_open");
-  assert.equal(await join(), true);
-
-  // made before this lifecycle: the conversation can be read, no new calls
-  row = { ...base, status: "accepted" };
+  row = { ...base, engine: "v2", lc: { stage: "accepted", acceptedAt: new Date(), final: { status: "completed" }, holdReasons: [] } };
   assert.equal((await invite()).reason, "request_not_open");
   assert.equal(await join(), true);
 });

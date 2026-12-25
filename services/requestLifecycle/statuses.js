@@ -22,9 +22,7 @@ const FINAL = Object.freeze(Object.fromEntries(FINALS.map((k) => [k.toUpperCase(
 const HOLD = Object.freeze(Object.fromEntries(HOLD_REASONS.map((k) => [k.toUpperCase(), k])));
 const LABEL = Object.freeze(Object.fromEntries(LABELS.map((k) => [k.toUpperCase(), k])));
 
-// Stored in the plain `status` field of every card. The card's real state is in `lc`;
-// only requests made before this lifecycle have another value there.
-const STATUS_FIELD_VALUE = "lifecycle_v2";
+// Marks every card (models/formModel.js).
 const ENGINE_V2 = "v2";
 
 const fixtureSha256 = () => crypto.createHash("sha256").update(fs.readFileSync(FIXTURE_PATH)).digest("hex");
@@ -39,7 +37,6 @@ module.exports = {
   FINAL,
   HOLD,
   LABEL,
-  STATUS_FIELD_VALUE,
   ENGINE_V2,
   STATUS_FIXTURE_SHA256,
   fixtureSha256,

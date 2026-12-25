@@ -59,13 +59,6 @@ const userSchema = new mongoose.Schema(
       incomingCalls: { type: Boolean, default: true },
       eligibilityReminders: { type: Boolean, default: true },
     },
-    // Quiet hours: non-critical PUSHES are held back between startHour and
-    // endHour. Hours are 0-23, read in Pakistan time (see notificationPrefs.js).
-    quietHours: {
-      enabled: { type: Boolean, default: true },
-      startHour: { type: Number, default: 23, min: 0, max: 23 },
-      endHour: { type: Number, default: 6, min: 0, max: 23 },
-    },
   },
   { timestamps: true },
 );

@@ -359,7 +359,6 @@ test("a card built with failure, statements and an appealed final validates agai
     seekerPhone: "0300",
     seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "12 Mall Road" },
     engine: "v2",
-    status: "lifecycle_v2",
     lc: {
       method: "simple",
       parentRequestId: oid(),

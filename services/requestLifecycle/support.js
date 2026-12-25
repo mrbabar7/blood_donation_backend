@@ -1,4 +1,4 @@
-// "Report a Problem" on a new-engine card (RL-95, Q-BTN-5 to 7): files a ticket in
+// "Report a Problem" on a card (RL-95, Q-BTN-5 to 7): files a ticket in
 // the existing Support Inbox, linked to the card. It never changes the card. The
 // user's one support conversation is reused (one per user), opened and flagged.
 function createSupportTickets({ models, emitToAdmins } = {}) {

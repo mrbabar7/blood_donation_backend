@@ -8,7 +8,7 @@ const { buildAvailability, reachedMilestones } = require("../../utils/donorAvail
 const { reconcileDonorAvailability } = require("../../services/donorAvailabilityService");
 const { alertStateOf, availabilityFor } = require("../../services/availabilityAlerts");
 const { attachLifecycleState } = require("../../services/requestLifecycle/discovery");
-const { completedFilter, COMPLETED_AT } = require("../../services/requestLifecycle/earlierRequests");
+const { COMPLETED_CARDS } = require("../../services/requestLifecycle/queries");
 const { haversineKm, validCoord } = require("../../utils/geo");
 const { distanceBand } = require("../../utils/nearbyDonors");
 
@@ -54,7 +54,7 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
       ? await DonationRequest.findById(lifecycle.openCardId).select("contactRevealedAt").lean()
       : null;
 
-    const rated = { donorId, ...completedFilter(), isRated: true, rating: { $gte: 1 } };
+    const rated = { donorId, ...COMPLETED_CARDS, isRated: true, rating: { $gte: 1 } };
     const [donationCount, recentLogs, ratingRows, recentRatings, subscription, higherInCity] = await Promise.all([
       DonationLog.countDocuments({ donorId }),
       DonationLog.find({ donorId }).sort({ date: -1 }).limit(TIMELINE_LIMIT).select("date requestId").lean(),
@@ -64,7 +64,7 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
       ]),
       DonationRequest.aggregate([
         { $match: rated },
-        { $project: { rating: 1, "seekerLocation.city": 1, completedAt: COMPLETED_AT } },
+        { $project: { rating: 1, "seekerLocation.city": 1, completedAt: "$lc.final.at" } },
         { $sort: { completedAt: -1 } },
         { $limit: RECENT_REVIEWS },
       ]),

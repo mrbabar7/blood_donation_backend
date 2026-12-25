@@ -1,5 +1,5 @@
-// Real MongoDB: old requests and cards in one collection. Counts, lists, Seekability and
-// the Admin numbers must see the right rows. Skipped when no MongoDB binary is available.
+// Real MongoDB: counts, lists, Seekability and the Admin numbers. A row left over from the
+// replaced request system (no engine) must never be seen. Skipped when no MongoDB binary is available.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
@@ -18,7 +18,7 @@ test.before(async () => {
     return;
   }
   mongoose = require("mongoose");
-  await mongoose.connect(mongod.getUri(), { dbName: "earlier" });
+  await mongoose.connect(mongod.getUri(), { dbName: "history" });
   M = { ...require("../models/formModel"), Address: require("../models/addressModel"), DonationLog: require("../models/donationLogModel") };
   await Promise.all([M.Donor.syncIndexes(), M.DonationRequest.syncIndexes()]);
   const { createRequestLifecycleService } = require("../services/requestLifecycle/service");
@@ -45,8 +45,12 @@ const donor = async () => {
   const d = await M.Donor.create({ userId: oid(), fullName: "Donor", age: 30, gender: "male", bloodType: "O+", mobileNumber: "03112222222", province: "Punjab", district: "Lahore", isAvailable: true });
   return { id: String(d._id), userId: String(d.userId) };
 };
-const old = async (s, d, status, extra = {}) =>
-  M.DonationRequest.create({ seekerId: s, donorId: d.id, status, requestedBloodType: "O+", seekerName: "S", seekerPhone: "0300", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "x" }, ...extra });
+// A leftover row as the replaced system stored it, written without the model.
+const leftover = async (s, d, status, extra = {}) => {
+  const now = new Date();
+  const { insertedId } = await M.DonationRequest.collection.insertOne({ seekerId: new mongoose.Types.ObjectId(s), donorId: new mongoose.Types.ObjectId(d.id), status, requestedBloodType: "O+", createdAt: now, updatedAt: now, ...extra });
+  return String(insertedId);
+};
 const send = async (s, d) => {
   const r = await svc.createSimpleRequest({ seekerUserId: s, body: { donorId: d.id, bloodGroup: "O+" } });
   assert.equal(r.ok, true, r.code);
@@ -61,12 +65,12 @@ const complete = async (s, d) => {
   return c;
 };
 
-test("open cards count for Seekability and suggestions; old open requests don't", async (t) => {
+test("open cards count for Seekability and suggestions; a leftover row doesn't", async (t) => {
   if (skip(t)) return;
   const d = await donor();
   await send(await seeker(), d);
   await send(await seeker(), d);
-  await old(await seeker(), d, "pending");
+  await leftover(await seeker(), d, "pending");
   const { attachLifecycleState } = require("../services/requestLifecycle/discovery");
   const [seen] = await attachLifecycleState(String(oid()), [await M.Donor.findById(d.id).lean()]);
   assert.equal(seen.lifecycle.pending, 2);
@@ -75,54 +79,49 @@ test("open cards count for Seekability and suggestions; old open requests don't"
   assert.equal(suggestions.donors.find((x) => x._id === d.id).lifecycle.seekability, 80);
 });
 
-test("an old open request never blocks a new one; both are in the right tab; a hidden one stays hidden", async (t) => {
+test("a leftover row is in no list, opens nowhere and never blocks a new request", async (t) => {
   if (skip(t)) return;
   const s = await seeker();
   const d = await donor();
-  await M.Donor.updateOne({ _id: d.id }, { $set: { activeDonationRequestId: oid() } });
-  const o = await old(s, d, "locked");
-  await old(s, d, "expired", { seekerHiddenAt: new Date() });
-  await complete(s, d);
-  const h = await svc.listCards({ userId: s, query: { role: "seeker", tab: "history" } });
-  assert.deepEqual(h.items.map((v) => v.final.status).sort(), ["completed_seeker_confirmed", "earlier_closed"]);
-  assert.equal(h.items.find((v) => v.earlier).donor.name, "Donor");
-  const asDonor = await svc.listCards({ userId: d.userId, query: { role: "donor", tab: "history" } });
-  assert.equal(asDonor.total, 3);
-  assert.equal((await svc.hideFromMyList({ userId: s, cardId: String(o._id) })).ok, true);
-  assert.equal((await svc.listCards({ userId: s, query: { role: "seeker", tab: "history" } })).total, 1);
-  assert.equal((await M.DonationRequest.findById(o._id).lean()).status, "locked");
+  const row = await leftover(s, d, "locked");
+  await leftover(s, d, "completed");
+  const { id } = await complete(s, d);
+  for (const [userId, role] of [[s, "seeker"], [d.userId, "donor"]]) {
+    const h = await svc.listCards({ userId, query: { role, tab: "history" } });
+    assert.deepEqual(h.items.map((v) => v.id), [id], role);
+    assert.deepEqual(h.tabs, { active: 0, history: 1 });
+    assert.equal((await svc.home({ userId, role })).completedCount, 1);
+    assert.equal((await svc.getCard({ userId, cardId: row })).code, "NOT_FOUND");
+  }
+  assert.equal((await svc.hideFromMyList({ userId: s, cardId: row })).code, "NOT_FOUND");
+  assert.equal((await svc.hideFromMyList({ userId: s, cardId: id })).ok, true);
+  assert.equal((await svc.listCards({ userId: s, query: { role: "seeker", tab: "history" } })).total, 0);
 });
 
-test("public stats and the Admin dashboard count completed donations of both kinds", async (t) => {
+test("public stats and the Admin dashboard count cards only", async (t) => {
   if (skip(t)) return;
   await M.DonationRequest.deleteMany({});
   const s = await seeker();
   const d = await donor();
-  await old(s, d, "completed", { completedAt: new Date() });
-  await old(s, d, "pending");
+  await leftover(s, d, "completed", { completedAt: new Date() });
+  await leftover(s, d, "pending");
   await complete(s, d);
   await send(s, await donor());
   const stats = (await call(require("../controllers/statsController").getPlatformStats, {})).body;
-  assert.equal(stats.livesSupported, 2);
+  assert.equal(stats.livesSupported, 1);
   const dash = await require("../controllers/admin/dashboardController")._internals.computeDashboard();
   assert.equal(dash.kpis.activeRequests, 1, "only the open card");
-  assert.deepEqual(dash.requestOutcomes, { completed: 50, pending: 25, rejected: 0 });
-  assert.equal(dash.activity.filter((a) => /request fulfilled/.test(a.text)).length, 2);
+  assert.deepEqual(dash.requestOutcomes, { completed: 50, pending: 50, rejected: 0 });
+  assert.equal(dash.activity.filter((a) => /request fulfilled/.test(a.text)).length, 1);
   assert.ok(Number.isFinite(dash.kpis.avgResponseSeconds));
   const requests = require("../controllers/admin/lifecycleRequestsController");
   assert.equal((await call(requests.listV2Requests, { query: { filter: "all" } })).body.pagination.total, 2);
-  const earlier = (await call(requests.listV2Requests, { query: { filter: "earlier" } })).body;
-  assert.equal(earlier.pagination.total, 2);
-  const detail = await call(requests.getV2RequestDetail, { params: { id: earlier.requests[0].id } });
-  assert.equal(detail.code, 200);
-  assert.equal(detail.body.request.engine, "earlier");
 });
 
-test("the donor profile shows this seeker's open request and counts old and new ratings", async (t) => {
+test("the donor profile shows this seeker's open request, and the phone from Arrangement Confirmed", async (t) => {
   if (skip(t)) return;
   const s = await seeker();
   const d = await donor();
-  await old(await seeker(), d, "completed", { completedAt: new Date(), isRated: true, rating: 5 });
   const c = await send(s, d);
   const { getDonorDetailsForSeeker } = require("../controllers/seekerController/getDonorDetailsForSeeker");
   const get = async () => {
@@ -150,19 +149,6 @@ test("merging donors is refused while the removed account has an open card", asy
   assert.equal(r.code, 409);
   assert.ok(await M.Donor.exists({ _id: remove.id }));
   assert.equal(String((await M.DonationRequest.findById(c.id).lean()).donorId), remove.id);
-});
-
-test("startup clears only the old deletion date", async (t) => {
-  if (skip(t)) return;
-  const r = await old(await seeker(), await donor(), "rejected");
-  await M.DonationRequest.collection.updateOne({ _id: r._id }, { $set: { expireAt: new Date(Date.now() + 86400000) } });
-  const before = await M.DonationRequest.findById(r._id).lean();
-  const { keepForever } = require("../services/requestLifecycle/earlierRequests");
-  assert.equal(await keepForever(), 1);
-  assert.equal(await keepForever(), 0);
-  const after = await M.DonationRequest.findById(r._id).lean();
-  assert.equal(after.expireAt, null);
-  assert.equal(after.status, before.status);
 });
 
 test("a completed card can be rated once; ratings sent together both count", async (t) => {

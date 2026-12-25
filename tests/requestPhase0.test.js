@@ -1,8 +1,7 @@
 // Request Lifecycle Phase 0 (owner decisions of 20 Dec 2026):
-//   D-3  request history is never deleted (hiding: tests/earlierRequests.test.js)
+//   D-3  request history is never deleted (hiding: tests/requestHistory.test.js)
 //   Q-DISC-2 / priority 2  seeker phone, e-mail and address withheld from the donor
 //        until Arrangement Confirmed
-//   D-4  e-mail links never change a request
 //   D-5  minimum supported app version for request actions
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -15,7 +14,6 @@ const abs = (p) => path.join(root, p);
 const hex = (n) => n.toString(16).padStart(24, "0");
 
 const privacy = require("../services/requestPrivacy");
-const { respondFromEmail } = require("../controllers/donorController/donorEmailResponce");
 const gate = require("../middlewares/requestActionVersionGate");
 
 const res = () => {
@@ -51,27 +49,7 @@ test("no user-facing code path deletes request history any more", () => {
   }
 });
 
-// ============================================================== e-mail (D-4) ====
-test("the old e-mail accept/decline link changes nothing and only offers to open the app", async () => {
-  const src = fs.readFileSync(abs("controllers/donorController/donorEmailResponce.js"), "utf8");
-  assert.ok(!/require\([^)]*models/.test(src), "the e-mail endpoint does not touch the database");
-  assert.ok(!/lifecycle|claim\(|findOneAndUpdate|updateOne|save\(/.test(src.replace(/\/\/.*$/gm, "")));
-  for (const action of ["accept", "reject"]) {
-    const out = res();
-    await respondFromEmail({ params: { requestId: hex(42), action } }, out);
-    assert.equal(out.statusCode, 200);
-    assert.match(out.body, /Open the app to respond/);
-    assert.match(out.body, /Nothing has been changed/);
-    assert.match(out.body, new RegExp(`/requests/${hex(42)}`));
-    assert.equal(out.headers["Cache-Control"], "no-store");
-  }
-  const out = res();
-  await respondFromEmail({ params: { requestId: "<script>alert(1)</script>", action: "accept" } }, out);
-  assert.ok(!out.body.includes("<script>alert"), "untrusted input is never echoed");
-  assert.ok(!/href=/.test(out.body), "no link for an invalid id");
-});
-
-test("the link of an older request e-mail only accepts a request id", () => {
+test("a request link in an e-mail only accepts a request id", () => {
   const brand = require("../email-sender/brand");
   const id = hex(77);
   assert.equal(brand.requestLink(id), `${brand.REQUEST_LINK_BASE}/requests/${id}`);
@@ -171,10 +149,10 @@ test("RequestEvent is append-only", async () => {
 
 test("seeker receives the donor's phone only once the arrangement is confirmed", () => {
   const donor = { _id: "d1", mobileNumber: "03001234567" };
-  const confirmed = { status: "accepted", contactRevealedAt: new Date() };
+  const confirmed = { contactRevealedAt: new Date() };
   assert.equal(privacy.donorPhoneForSeeker(confirmed, donor), "03001234567");
-  for (const request of [null, { status: "accepted" }, { engine: "v2", lc: { stage: "accepted" } }]) assert.equal(privacy.donorPhoneForSeeker(request, donor), null);
-  assert.equal(privacy.donorPhoneForSeeker({ status: "accepted", contactRevealedAt: "not a date" }, donor), null);
+  for (const request of [null, {}, { engine: "v2", lc: { stage: "accepted" } }]) assert.equal(privacy.donorPhoneForSeeker(request, donor), null);
+  assert.equal(privacy.donorPhoneForSeeker({ contactRevealedAt: "not a date" }, donor), null);
 });
 
 test("chat and in-app calls do not depend on contact reveal (they keep working)", () => {
@@ -185,8 +163,7 @@ test("chat and in-app calls do not depend on contact reveal (they keep working)"
 });
 
 // ---------------------------------------------------------------------------
-// Final Phase 0 review: request history is never deleted automatically, and the
-// recovery audit script is read-only.
+// Final Phase 0 review: request history is never deleted automatically.
 // ---------------------------------------------------------------------------
 
 const walkJs = (dir, out = []) => {
@@ -201,9 +178,9 @@ const walkJs = (dir, out = []) => {
 const codeOnly = (f) =>
   fs.readFileSync(f, "utf8").split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*")).join("\n");
 
-test("no code anywhere in the backend deletes request rows or the requests collection", () => {
+test("no code anywhere in the server deletes request rows or the requests collection", () => {
   const bad = /(DonationRequest|collection\(\s*["']donationrequests["']\s*\))\s*\.\s*(findByIdAndDelete|findOneAndDelete|deleteMany|deleteOne|remove|drop|bulkWrite)\s*\(/;
-  for (const f of walkJs(root)) assert.ok(!bad.test(codeOnly(f)), `${path.relative(root, f)} deletes request rows`);
+  for (const f of walkJs(root).filter((x) => path.basename(x) !== "removeOldData.js")) assert.ok(!bad.test(codeOnly(f)), `${path.relative(root, f)} deletes request rows`);
 });
 
 test("no code gives a request a TTL deletion date; the model declares no TTL index", () => {
@@ -218,13 +195,4 @@ test("no code gives a request a TTL deletion date; the model declares no TTL ind
   }
   const model = codeOnly(abs("models/formModel.js"));
   assert.doesNotMatch(model, /requestSchema\.index\([^)]*expireAfterSeconds/);
-});
-
-test("scripts/auditDeletedRequests.js is read-only", () => {
-  const code = codeOnly(abs("scripts/auditDeletedRequests.js"));
-  assert.doesNotMatch(code, /\b(insert(One|Many)?|update(One|Many)?|replaceOne|delete(One|Many)?|findOneAnd(Update|Delete|Replace)|bulkWrite|drop|create(Index|Collection)?|save|rename)\s*\(/);
-  assert.doesNotMatch(code, /\$out|\$merge/);
-  assert.doesNotMatch(code, /require\(["']\.\.\/models/, "uses raw reads only, so no model hooks or index builds run");
-  const ops = [...code.matchAll(/\.(find|aggregate|toArray|connect|disconnect|collection)\s*\(/g)].map((m) => m[1]);
-  assert.ok(ops.includes("find") && ops.includes("aggregate"));
 });

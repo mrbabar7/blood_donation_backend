@@ -157,7 +157,7 @@ const convAdmin = require("../controllers/conversationController");
 router.get("/service-chat-reports", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminReports);
 router.get("/service-chat-reports/:id", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminReport);
 router.post("/service-chat-reports/:id/resolve", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminResolve);
-router.get("/chat-images/:messageId", requirePermission(PERMISSIONS.MONITOR_CHATS), require("../controllers/chatContextController").adminImage);
+router.get("/chat-images/:messageId", requirePermission(PERMISSIONS.MONITOR_CHATS), require("../controllers/chatImageController").adminImage);
 
 // Directory management (ongoing, all statuses — not just new submissions)
 router.get("/directories/:type", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listAll);

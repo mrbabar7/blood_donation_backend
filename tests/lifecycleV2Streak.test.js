@@ -500,7 +500,7 @@ test("a Streak card and a campaign validate against the models; capped, cd and f
   let lc = sm.newStreakCard({ parentRequestId: oid(), unitId: oid(), cd, now: new Date(T0) });
   lc = sm.applyAction(lc, "donor", "accept", new Date(T0 + 2 * H)).lc;
   lc = sm.freezeForDecision(lc, new Date(T0 + 24 * H), new Date(T0 + 36 * H)).lc;
-  const doc = new DonationRequest({ seekerId: oid(), donorId: oid(), requestedBloodType: "O+", seekerName: "Ali", seekerPhone: "0300", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "1" }, engine: "v2", status: "lifecycle_v2", v2OpenPair: "a:b", lc });
+  const doc = new DonationRequest({ seekerId: oid(), donorId: oid(), requestedBloodType: "O+", seekerName: "Ali", seekerPhone: "0300", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "1" }, engine: "v2", v2OpenPair: "a:b", lc });
   assert.equal(doc.validateSync(), undefined);
   assert.equal(doc.lc.cd.getTime(), cd.getTime());
   assert.equal(doc.lc.frozenFrom.kind, "post_accept");

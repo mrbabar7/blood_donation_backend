@@ -1,4 +1,4 @@
-// What a participant sees of a new-engine card. The app renders exactly this:
+// What a participant sees of a card. The app renders exactly this:
 // buttons come from `allowedActions` (D-22), the countdown from `deadline`, the chat
 // line from `chatState`. Contact details follow services/requestPrivacy.js: the
 // seeker's phone and full address, and the donor's phone, only from Arrangement
