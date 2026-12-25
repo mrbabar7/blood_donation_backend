@@ -1,4 +1,4 @@
-// Replay store for mutating new-engine calls (Q-SYS-2). A repeated call with the
+// Replay store for mutating request calls (Q-SYS-2). A repeated call with the
 // same Idempotency-Key from the same user gets the first answer again and changes
 // nothing. Records expire after 48 hours (they hold no request history).
 const mongoose = require("mongoose");

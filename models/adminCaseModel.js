@@ -1,4 +1,4 @@
-// An Admin case for a new-engine card in Needs Attention (FD 13; Implementation
+// An Admin case for a card in Needs Attention (FD 13; Implementation
 // Readiness Phase 3). One case per card. The card keeps the parties' statements;
 // the case keeps the Admin's work: assignment, contact attempts, the outcome with
 // its basis, appeals, and the evidence retention clock.

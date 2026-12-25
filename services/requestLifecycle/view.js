@@ -1,4 +1,4 @@
-// What a participant sees of a new-engine card. The app renders exactly this:
+// What a participant sees of a card. The app renders exactly this:
 // buttons come from `allowedActions` (D-22), the countdown from `deadline`, the chat
 // line from `chatState`. Contact details follow services/requestPrivacy.js: the
 // seeker's phone and full address, and the donor's phone, only from Arrangement
@@ -7,6 +7,8 @@ const sm = require("./stateMachine");
 const { FINAL } = require("./statuses");
 const { T } = require("./timers");
 const { formatPktClock, pktDateKey } = require("../../utils/pkt");
+const { haversineKm, validCoord } = require("../../utils/geo");
+const { distanceBand } = require("../../utils/nearbyDonors");
 
 // Actions the API serves so far. Later Phase 1 steps add to this list; an action
 // not on it is never offered, so the app never shows a button the server refuses.
@@ -45,6 +47,22 @@ const COMPLETED = [FINAL.COMPLETED_SEEKER_CONFIRMED, FINAL.COMPLETED_ADMIN_VERIF
 /** The donor's public area, the one shown in donor search. */
 const areaOf = (donor) => [donor.district, donor.province].filter(Boolean).join(", ");
 
+/** The part of a location that is copied to the request and its cards. */
+const placeOf = (l) => ({ province: l.province, city: l.city, addressLine: l.addressLine, ...(l.coords && l.coords.latitude != null ? { coords: { latitude: l.coords.latitude, longitude: l.coords.longitude } } : {}) });
+
+/**
+ * How far the donor is from the request's location, on both sides of a live card (UI/UX
+ * G.5): km with one decimal, or a band when the donor hides the exact distance. Null when
+ * either place is unknown. The coordinates themselves never leave the server.
+ */
+function distanceOf(loc, donor) {
+  const a = loc.coords || {};
+  const b = (donor && donor.location) || {};
+  if (!validCoord(a.latitude, a.longitude) || !validCoord(b.latitude, b.longitude)) return null;
+  const km = Math.round(haversineKm(a.latitude, a.longitude, b.latitude, b.longitude) * 10) / 10;
+  return donor.showExactDistance === false ? { km: null, band: distanceBand(km) } : { km, band: null };
+}
+
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 
 function deadlineView(lc, now) {
@@ -58,6 +76,14 @@ function deadlineView(lc, now) {
     pktDate: pktDateKey(at),
     remainingMs: Math.max(0, at.getTime() - new Date(now).getTime()),
   };
+}
+
+/** The final status, who ended it, and the optional reason given with Can't Help Now (D-21 (4)). */
+function finalView(lc) {
+  const f = lc.final;
+  if (!f || !f.status) return null;
+  const declined = f.byKind === "donor" && [FINAL.REJECTED, FINAL.WITHDRAWN].includes(f.status);
+  return { status: f.status, at: iso(f.at), by: f.byKind, reason: declined ? f.cause || null : null };
 }
 
 function cardView(card, role, now = new Date(), { donor = null } = {}) {
@@ -78,7 +104,7 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     // The seeker of a card held as Donor Busy sees "Committed Elsewhere" (FD 5.2, K.2).
     label: lc.label || (role === "seeker" && (lc.holdReasons || []).includes("donor_busy") ? "committed_elsewhere" : null),
     holdReasons: lc.holdReasons || [],
-    final: lc.final && lc.final.status ? { status: lc.final.status, at: iso(lc.final.at), by: lc.final.byKind } : null,
+    final: finalView(lc),
     deadline: deadlineView(lc, now),
     // While held the countdown is paused: "Paused · [time] kept" (UI/UX C).
     paused:
@@ -119,9 +145,9 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     // Footer: Help on every card; Report a Problem from Accepted onward (RL-95).
     canReportProblem: !!lc.acceptedAt,
     // K.3 final cards: until when this donor can't be asked again, and when a donor who
-    // donated can receive requests again.
+    // donated, or may have (Closed – Unverified), can receive requests again.
     requestAgainAt: seekerSees && final === FINAL.REJECTED && lc.final.at ? iso(new Date(new Date(lc.final.at).getTime() + T.REJECTION_BLOCK)) : null,
-    availableAgainAt: !seekerSees && COMPLETED.includes(final) && donor ? iso(donor.nextAvailableDate) : null,
+    availableAgainAt: !seekerSees && [...COMPLETED, FINAL.CLOSED_UNVERIFIED].includes(final) && donor ? iso(donor.nextAvailableDate) : null,
     // The seeker may rate the donor once, after a completed donation.
     rating: seekerSees && COMPLETED.includes(final) ? { stars: card.isRated ? card.rating : null } : null,
     seeker: {
@@ -134,6 +160,7 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
       city: loc.city || "",
       addressLine: seekerSees || revealed ? loc.addressLine || "" : "",
     },
+    distance: final ? null : distanceOf(loc, donor),
     donor: donor
       ? {
           id: String(donor._id),
@@ -146,4 +173,4 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
   };
 }
 
-module.exports = { areaOf, COMPLETED, cardView, deadlineView, SERVED_ACTIONS };
+module.exports = { areaOf, placeOf, COMPLETED, cardView, finalView, deadlineView, SERVED_ACTIONS };

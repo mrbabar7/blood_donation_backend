@@ -21,7 +21,7 @@ const activity = require("./activity");
 const fleet = require("./fleet");
 const v = require("./validation");
 const { ApplicationError } = require("./applications");
-const { validatePhone } = require("../../utils/directoryValidation");
+const { validatePhone } = require("../../utils/phone");
 
 const DECLINE_REASONS = ["no_vehicle", "out_of_area", "not_reachable", "duplicate", "other"];
 const CANCEL_REASONS = ["not_needed", "found_other", "took_too_long", "other"];
@@ -181,10 +181,7 @@ function validatePoint(p, { required, label }) {
 async function bookable(listingId) {
   if (!isId(listingId)) throw new ApplicationError(404, "NOT_FOUND", "Ambulance service not found.");
   const l = await Ambulance.findById(listingId).lean();
-  if (!l) throw new ApplicationError(404, "NOT_FOUND", "Ambulance service not found.");
-  if (!l.organizationId || !l.branchId) {
-    throw new ApplicationError(409, "NOT_BOOKABLE", "This service takes requests by phone only. Call them, or call Rescue 1122 on 1122.");
-  }
+  if (!l || !l.organizationId || !l.branchId) throw new ApplicationError(404, "NOT_FOUND", "Ambulance service not found.");
   if (l.isVerified !== true || l.isSuspended === true) throw new ApplicationError(409, "NOT_AVAILABLE", "This ambulance service isn't taking requests right now.");
   const [org, branch] = await Promise.all([Organization.findById(l.organizationId).lean(), Branch.findById(l.branchId).lean()]);
   if (!org || org.status !== "verified" || org.type !== "ambulance" || !branch || branch.status !== "active") {

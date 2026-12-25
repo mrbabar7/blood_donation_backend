@@ -53,10 +53,6 @@ exports.removeDocument = handle(async (req) => ({
 exports.documentLink = handle(async (req) => ({
   link: require("../services/organizations/documentAccess").withUrl(await svc.documentLink(userIdOf(req), req.params.id, req.params.documentId), req),
 }));
-exports.legacyListings = handle(async (req) => ({ listings: await svc.legacyListingsFor(userIdOf(req), req.params.id) }));
-exports.setLegacyListing = handle(async (req) => ({
-  application: await svc.setLegacyListing(userIdOf(req), req.params.id, req.body && req.body.listingId),
-}));
 exports.viewDocument = (req, res) => require("../services/organizations/documentAccess").serve(req, res);
 
 exports.submit = handle(async (req) => ({

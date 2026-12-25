@@ -1,5 +1,5 @@
 // The one worker of the new Request Lifecycle (FD 6; Step 6). Each tick reads the
-// cards whose `lc.nextDeadlineAt` has passed (partial index, so only due new-engine
+// cards whose `lc.nextDeadlineAt` has passed (partial index, so only due
 // cards are scanned) and runs the single trigger due on each: T1 lapse, decision
 // windows, post-Accept window, A2, T2, T3, D-9 and the Unlimited check-ins.
 //
@@ -8,9 +8,11 @@
 const INTERVAL_MS = 60 * 1000;
 const BATCH = 100;
 const MAX_BATCHES = 10;
+const REPAIR_EVERY = 5;
 
 function createLifecycleWorker({ repo, service, clock = () => new Date(), log = console }) {
   let running = false;
+  let passes = 0;
 
   /** One pass over due cards. Returns how many triggers ran. */
   async function tick() {
@@ -76,7 +78,25 @@ function createLifecycleWorker({ repo, service, clock = () => new Date(), log = 
           log.error("[lifecycle v2] evidence retention failed:", err && err.message);
         }
       }
-      if (ran || sent || purged) log.log(`[lifecycle v2] triggers=${ran} reminders=${sent} evidenceDeleted=${purged}`);
+      // Users refused by the donor contact limit who can send again now
+      if (typeof service.notifySendLimitOpen === "function") {
+        try {
+          sent += await service.notifySendLimitOpen();
+        } catch (err) {
+          log.error("[lifecycle v2] send limit notices failed:", err && err.message);
+        }
+      }
+      // States a stopped server left half done, every fifth pass
+      let repaired = 0;
+      if (typeof service.repairInterrupted === "function" && passes % REPAIR_EVERY === 0) {
+        try {
+          repaired = await service.repairInterrupted();
+        } catch (err) {
+          log.error("[lifecycle v2] repair failed:", err && err.message);
+        }
+      }
+      passes += 1;
+      if (ran || sent || purged || repaired) log.log(`[lifecycle v2] triggers=${ran} reminders=${sent} evidenceDeleted=${purged} repaired=${repaired}`);
       return ran;
     } finally {
       running = false;
@@ -109,10 +129,6 @@ function initLifecycleWorker() {
   const service = createRequestLifecycleService({ repo, inApp, push: createPush(), storage: createCloudinaryEvidenceStorage(), onDonorChange: require("../availabilityAlerts").recheckDonorAlerts });
   const worker = createLifecycleWorker({ repo, service });
   worker.start();
-  const { connection } = require("mongoose");
-  const keep = () => require("./earlierRequests").keepForever().catch((err) => console.error("[lifecycle v2] earlier requests:", err && err.message));
-  if (connection.readyState === 1) keep();
-  else connection.once("open", keep);
   return worker;
 }
 

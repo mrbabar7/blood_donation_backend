@@ -1,9 +1,7 @@
 const User = require("../../models/userMode");
 const { SupportConversation } = require("../../models/supportMessageModel");
 const { Donor, DonationRequest } = require("../../models/formModel");
-const Hospital = require("../../models/hospitalModel");
-const BloodBank = require("../../models/bankModel");
-const Ambulance = require("../../models/ambulanceModel");
+const OrganizationApplication = require("../../models/organizationApplicationModel");
 const PlatformSettings = require("../../models/platformSettingsModel");
 const { ChatFlag } = require("../../models/chatModerationModels");
 const SupportCall = require("../../models/supportCallModel");
@@ -29,11 +27,7 @@ async function computeLive() {
       Donor.countDocuments({ isOnline: true }),
       SupportConversation.countDocuments({ status: "open" }),
       SupportConversation.countDocuments({ unreadByAdmin: { $gt: 0 } }),
-      Promise.all([
-        Hospital.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
-        BloodBank.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
-        Ambulance.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
-      ]).then((c) => c.reduce((a, b) => a + b, 0)),
+      OrganizationApplication.countDocuments({ status: "submitted" }),
       DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending" }),
       DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending", createdAt: { $lt: alertCutoff } }),
       User.countDocuments({ createdAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) } }),

@@ -218,10 +218,6 @@ const initSocket = (server) => {
       if (!userId) return;
       const userRoom = userId;
       socket.join(userRoom);
-      // The app emits both `join_room` and `register_user` on every connect.
-      // Both land here — once this socket is registered for the user, the
-      // second call has nothing left to do (it used to repeat the DB writes,
-      // the global presence broadcast and the delivered-backfill).
       if (socket.userId === userRoom) return;
       socket.userId = userRoom;
       socket.data.userId = userRoom; // visible to other instances through fetchSockets()
@@ -238,18 +234,6 @@ const initSocket = (server) => {
       );
       replayRingingCall(socket, userRoom);
     };
-
-    // Older/current app builds still emit `join_room` / `register_user` with a
-    // user id. The argument is ignored: the socket only ever joins the room of
-    // the verified user. A mismatching id is logged as a possible probe.
-    const onRegister = (claimedId) => {
-      if (claimedId != null && verifiedUserId && String(claimedId) !== verifiedUserId) {
-        auditLog("socket_identity_mismatch", { socketId: socket.id, userId: verifiedUserId, claimedId: String(claimedId).slice(0, 64) });
-      }
-      return handleUserConnect();
-    };
-    socket.on("join_room", onRegister);
-    socket.on("register_user", onRegister);
 
     if (verifiedUserId) {
       // Session room: logout / revoke / ban disconnects exactly this session's
@@ -546,17 +530,6 @@ const initSocket = (server) => {
             });
             console.log("[call] incoming-call push result for", String(toUserId), JSON.stringify(pushRes));
           }
-        } else {
-          // DB unavailable: keep the legacy notification so the call still rings.
-          const token = callee?.fcmToken || callee?.pushToken;
-          if (token) {
-            await sendPushNotification(
-              token,
-              fromName ? `${fromName} is calling…` : "Incoming call",
-              "Tap to answer",
-              { link: "/call/[requestId]", params: { requestId, toUserId: socket.userId, toUserName: fromName || "" } }
-            );
-          }
         }
       } catch (err) {
         console.error("Error sending call push notification:", err.message);
@@ -581,7 +554,7 @@ const initSocket = (server) => {
           // A repeat accept of a call this user already answered is harmless.
           else if (!(res.call && res.call.status === "accepted")) invalidReason = res.reason || "not_ringing";
         }
-        // No record at all (legacy / DB hiccup): fail open — behave as before.
+        // The record could not be written (database hiccup): let the live call go on.
       } catch (err) {
         console.error("Error recording call:accept:", err.message);
       }

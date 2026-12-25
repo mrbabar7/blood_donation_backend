@@ -5,10 +5,8 @@
 // Arrangement Confirmed, never before. Until then the donor sees the seeker's name,
 // city and province, the blood group and the request itself.
 //
-// "Arrangement Confirmed" is a stage of the redesigned lifecycle. That engine stamps
-// `contactRevealedAt` on the request when the seeker confirms the arrangement. Requests
-// made before the Request Lifecycle never had it, so their contact details stay
-// withheld (owner decision D-2).
+// The lifecycle stamps `contactRevealedAt` on the request when the seeker confirms the
+// arrangement.
 //
 // Requests reach the app only as cards (services/requestLifecycle/view.js), which
 // follow the same `contactRevealedAt` rule.

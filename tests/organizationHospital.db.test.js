@@ -63,13 +63,9 @@ const ask = (who, s, dept, service, over = {}) =>
     ...over,
   });
 
-test("a hospital registers with the Punjab Healthcare Commission; its listing is bookable and older listings stay call-only", async (t) => {
+test("a hospital registers with the Punjab Healthcare Commission; its listing is public", async (t) => {
   if (h.skip(t)) return;
   const admin = await h.makeAdmin();
-  const oldOwner = await h.makeUser();
-  const legacy = await h.M.Hospital.create({
-    name: "Old General Hospital", email: oldOwner.email, orgType: "Private", phone: "042 7654321", category: ["General"], address: "Old Road, Lahore", isVerified: true,
-  });
   const cfg = await h.call(null, "GET", "/organizations/config");
   assert.ok(cfg.body.config.openTypes.includes("hospital"));
   assert.equal(cfg.body.config.licensingAuthorities.Punjab.hospital.code, "PHC");
@@ -92,19 +88,14 @@ test("a hospital registers with the Punjab Healthcare Commission; its listing is
   require("../utils/ttlCache").clear();
   r = await h.call(null, "GET", "/forms/hospitals?limit=30");
   const mine = r.body.data.find((x) => String(x._id) === String(s.listing._id));
-  const old = r.body.data.find((x) => String(x._id) === String(legacy._id));
-  assert.equal(mine.bookable, true);
-  assert.equal(mine.email, undefined, "no contact email for verified hospitals");
-  assert.equal(old.bookable, false, "old listings stay listed");
-  r = await h.call(null, "GET", "/forms/hospitals?limit=30&bookable=1");
-  assert.ok(r.body.data.every((x) => x.bookable));
-
-  // Old listings can't take requests, and their public care page says so.
-  r = await h.call(null, "GET", `/organizations/hospitals/${legacy._id}/care`);
-  assert.equal(r.body.bookable, false);
+  assert.ok(mine, "listed");
+  assert.equal(mine.user, undefined, "the owner's account isn't public");
+  const none = String(new (require("mongoose").Types.ObjectId)());
+  r = await h.call(null, "GET", `/organizations/hospitals/${none}/care`);
+  assert.equal(r.status, 404);
   const seeker = await h.makeUser();
-  r = await h.call(seeker, "POST", "/organizations/hospital-requests", { listingId: String(legacy._id), departmentId: String(legacy._id), serviceId: String(legacy._id), patient: { name: "Ali" }, contactPhone: "0300 1234567" });
-  assert.equal(r.body.code, "NOT_BOOKABLE");
+  r = await h.call(seeker, "POST", "/organizations/hospital-requests", { listingId: none, departmentId: none, serviceId: none, patient: { name: "Ali" }, contactPhone: "0300 1234567" });
+  assert.equal(r.status, 404);
 });
 
 test("hospital roles: coordinator and reception; reception can't change departments; other types' features are refused", async (t) => {
@@ -169,12 +160,11 @@ test("departments and services: duplicates, revisions, fee rules, availability a
   assert.ok((await ids("department=icu")).includes(me));
   assert.ok((await ids("bed=icu")).includes(me));
   assert.ok(!(await ids("bed=nicu")).includes(me));
-  // Unavailable services drop out of the bookable service search but stay listed.
+  // A hospital keeps showing up for a service it offers while that service is unavailable.
   const mri = s.svc(s.radiology, "mri");
   r = await h.call(s.reception, "POST", W(s.orgId, `/care/departments/${s.radiology.id}/services/${mri.id}/availability`), { availability: "unavailable", note: "Machine under repair" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   require("../utils/ttlCache").clear();
-  assert.ok(!(await ids("service=mri&bookable=1")).includes(me));
   assert.ok((await ids("service=mri")).includes(me));
 
   // The public care page shows services, fees and beds, nothing internal.

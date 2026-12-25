@@ -33,7 +33,7 @@ test("search by blood group and level, nearest first, without private fields", a
   r = await list("limit=30&bloodGroup=B-&lat=31.5&lng=74.3&sort=nearest");
   assert.equal(String(r.data[0]._id), String(a.listing._id));
   assert.equal(r.data[0].distanceKm, 0);
-  // The older list without paging is public too and also hides the owner.
+  // Without a page size the first page comes back; the owner is never shown.
   require("../utils/ttlCache").clear();
   r = (await h.call(null, "GET", "/forms/bloodbanks")).body;
   assert.ok(r.data.length >= 2);

@@ -62,7 +62,7 @@ exports.updateDonorProfile = async (req, res) => {
     if (switchValue === true) recheckDonorAlerts(donor._id);
 
     // Switched off with cards still open: they continue, and the app reminds the
-    // donor about them (RL-78). Counts new-engine cards only.
+    // donor about them (RL-78). Counts cards only.
     let openCards;
     if (switchValue === false) {
       const { DonationRequest } = require("../../models/formModel");

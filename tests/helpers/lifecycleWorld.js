@@ -12,7 +12,7 @@ const id = (p) => `${p}${(++seq).toString().padStart(4, "0")}`;
 const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
 function makeWorld() {
-  const db = { urdu: new Set(), donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], earlier: [], donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [] };
+  const db = { urdu: new Set(), donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [], sendLimits: new Map() };
   const clock = { now: T0 };
   const repo = {
     getUserLanguage: async (userId) => (db.urdu.has(String(userId)) ? "ur" : "en"),
@@ -74,14 +74,17 @@ function makeWorld() {
       }
       return out;
     },
-    createCard: async (doc) => {
+    createCard: async (doc, { oneCardPerUnit = false } = {}) => {
+      if (oneCardPerUnit && db.cards.some((c) => c.lc.unitId === String(doc.lc.unitId) && !c.lc.final.status)) {
+        throw Object.assign(new Error("dup"), { code: 11000, unitTaken: true });
+      }
       if (repo.failNextCreateWithDuplicate) {
         repo.failNextCreateWithDuplicate = false;
         const e = new Error("dup");
         e.code = 11000;
         throw e;
       }
-      const c = { _id: id("card"), engine: "v2", status: "lifecycle_v2", createdAt: new Date(clock.now), contactRevealedAt: null, ...copy(doc), donorId: String(doc.donorId) };
+      const c = { _id: id("card"), engine: "v2", createdAt: new Date(clock.now), contactRevealedAt: null, ...copy(doc), donorId: String(doc.donorId) };
       db.cards.push(c);
       return copy(c);
     },
@@ -90,6 +93,9 @@ function makeWorld() {
       const d = db.donors.find((x) => x._id === String(donorId));
       Object.assign(d, { isAvailable: false, lastDonationDate: from, nextAvailableDate: until, availabilityReconciled: false, livesSaved: (d.livesSaved || 0) + 1 });
     },
+    hasDonationLog: async (cardId) => db.donationLogs.some((l) => l.requestId === String(cardId)),
+    listCommittedDonors: async () => copy(db.donors.filter((d) => d.commitmentCardId)),
+    listCardsHeldBefore: async (before) => copy(db.cards.filter((c) => !c.lc.final.status && c.lc.heldAt && new Date(c.lc.heldAt) <= before)),
     logDonation: async (donorId, cardId, at) => db.donationLogs.push({ donorId: String(donorId), requestId: String(cardId), date: at }),
     casCard: async (cid, version, lc, extraSet = {}) => {
       if (repo.loseNextCas) {
@@ -125,12 +131,9 @@ function makeWorld() {
     listCampaignsOfSeeker: async (uid, limit) => copy(db.requests.filter((r) => String(r.seekerId) === String(uid) && r.campaign && !r.seekerHiddenAt).slice(-limit).reverse()),
     listCardsOfSeeker: async (uid, limit) => copy(db.cards.filter((c) => c.seekerId === String(uid) && c.lc.method !== "streak" && !c.seekerHiddenAt).slice(-limit).reverse()),
     listCardsOfDonor: async (did, limit) => copy(db.cards.filter((c) => c.donorId === String(did) && !c.donorDismissedAt).slice(-limit).reverse()),
-    getEarlier: async (rid) => copy(db.earlier.find((r) => r._id === String(rid))) || null,
-    listEarlierOfSeeker: async (uid, limit) => copy(db.earlier.filter((r) => r.seekerId === String(uid) && !r.seekerHiddenAt).slice(0, limit)),
-    listEarlierOfDonor: async (did, limit) => copy(db.earlier.filter((r) => r.donorId === String(did) && !r.donorDismissedAt).slice(0, limit)),
     listDonors: async (ids) => copy(db.donors.filter((d) => ids.includes(d._id))),
     hideCard: async (cid, role, at) => {
-      const c = [...db.cards, ...db.earlier].find((x) => x._id === String(cid));
+      const c = db.cards.find((x) => x._id === String(cid));
       c[role === "seeker" ? "seekerHiddenAt" : "donorDismissedAt"] = at;
     },
     rateCard: async (cid, stars) => {
@@ -277,6 +280,28 @@ function makeWorld() {
     },
     setDonorRestriction: async (donorId, until) => (db.donors.find((d) => d._id === String(donorId)).requestRestrictedUntil = until),
     clearDonorRestriction: async (donorId) => (db.donors.find((d) => d._id === String(donorId)).requestRestrictedUntil = null),
+    // ---- donor contact limit
+    listSends: async (uid, since) => ((db.sendLimits.get(String(uid)) || {}).sends || []).map((s) => s.at).filter((at) => at > since),
+    reserveSends: async (uid, { tokens, now, since, limit }) => {
+      const doc = db.sendLimits.get(String(uid)) || { sends: [], notifyAt: null };
+      db.sendLimits.set(String(uid), doc);
+      doc.sends = doc.sends.filter((s) => s.at > since);
+      if (doc.sends.length + tokens.length > limit) return false;
+      doc.sends.push(...tokens.map((token) => ({ at: now, token })));
+      return true;
+    },
+    releaseSends: async (uid, tokens) => {
+      const doc = db.sendLimits.get(String(uid));
+      doc.sends = doc.sends.filter((s) => !tokens.includes(s.token));
+    },
+    setSendNotifyAt: async (uid, at) => void (db.sendLimits.get(String(uid)).notifyAt = at),
+    listDueSendNotices: async (now) => [...db.sendLimits].filter(([, d]) => d.notifyAt && d.notifyAt <= now).map(([userId, d]) => ({ userId, notifyAt: d.notifyAt })),
+    clearSendNotice: async (uid, at) => {
+      const doc = db.sendLimits.get(String(uid));
+      if (!doc.notifyAt || +doc.notifyAt !== +at) return false;
+      doc.notifyAt = null;
+      return true;
+    },
     appendEvent: async (ev) => {
       if (db.events.some((e) => e.eventKey === ev.eventKey)) return false;
       db.events.push(copy(ev));
@@ -316,9 +341,9 @@ function makeWorld() {
   const donorUser = "user-donor";
   db.addresses.push({ _id: "addr1", user: seeker, isPrimary: true, fullName: "Ali", phone: "0300-1111111", province: "Punjab", city: "Lahore", addressLine: "12 Mall Road" });
   db.addresses.push({ _id: "addr2", user: seeker, isPrimary: false, fullName: "Ali", phone: "0300-1111111", province: "Sindh", city: "Karachi", addressLine: "5 Clifton" });
-  db.donors.push({ _id: "donor1", userId: donorUser, fullName: "Bilal", bloodType: "O+", mobileNumber: "0311-2222222", isAvailable: true, availabilitySwitch: null, nextAvailableDate: null, isSuspended: false, activeDonationRequestId: null, commitmentCardId: null, acceptBlockedUntil: null });
+  db.donors.push({ _id: "donor1", userId: donorUser, fullName: "Bilal", bloodType: "O+", mobileNumber: "0311-2222222", isAvailable: true, availabilitySwitch: null, nextAvailableDate: null, isSuspended: false, commitmentCardId: null });
   const addDonor = (n) => {
-    const d = { _id: `donor${n}`, userId: `user-donor${n}`, fullName: `Donor ${n}`, bloodType: "O+", mobileNumber: `0311-00000${n}`, isAvailable: true, availabilitySwitch: null, nextAvailableDate: null, isSuspended: false, activeDonationRequestId: null, commitmentCardId: null, acceptBlockedUntil: null };
+    const d = { _id: `donor${n}`, userId: `user-donor${n}`, fullName: `Donor ${n}`, bloodType: "O+", mobileNumber: `0311-00000${n}`, isAvailable: true, availabilitySwitch: null, nextAvailableDate: null, isSuspended: false, commitmentCardId: null };
     db.donors.push(d);
     return d;
   };

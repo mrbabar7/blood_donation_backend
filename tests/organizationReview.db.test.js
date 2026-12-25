@@ -590,7 +590,7 @@ test("the applicant can withdraw while in review, and drafts never reach the que
   assert.equal((await act(admin, "GET", A(draft.id))).status, 404);
 });
 
-// ---- public listings (legacy policy) ----------------------------------------------------
+// ---- public listings ----------------------------------------------------
 
 const { clear: clearCaches } = require("../utils/ttlCache");
 
@@ -619,60 +619,33 @@ async function approvedBank(admin, over) {
   return { app, user, bank };
 }
 
-test("legacy blood bank listings are hidden, refuse reservations and can't be re-verified the old way", async (t) => {
+test("only listings of verified organizations are public, in every directory; a leftover row is never shown", async (t) => {
   if (skipReason) return t.skip(skipReason);
   const owner = await makeUser();
   const seeker = await makeUser();
-  const admin = await makeAdmin("platform_admin");
-  const base = { user: owner._id, name: "Old Bank", orgType: "Independent", timing: "9-5", category: ["A+"], address: "Somewhere" };
-  const legacyVerified = await M.BloodBank.create({ ...base, isVerified: true });
-  const legacyPending = await M.BloodBank.create({ ...base, isVerified: false });
-  const hospital = await M.Hospital.create({
-    user: owner._id, name: "City Hospital", email: "h@example.test", orgType: "Private", timing: "24/7",
-    operatingDays: ["Mon"], category: ["General"], address: "Somewhere", isVerified: true,
-  });
-  const countBefore = await publicBankCount();
-
-  const ids = await publicBankIds();
-  assert.ok(!ids.includes(String(legacyVerified._id)), "a legacy listing is hidden even if it was verified before");
-  assert.ok(!ids.includes(String(legacyPending._id)));
-  for (const b of [legacyVerified, legacyPending]) {
-    const r = await call(seeker, "POST", "/reservations-test", { bankId: String(b._id), bloodGroup: "A+", units: 1 });
-    assert.equal(r.status, 403);
-    assert.equal(r.body.code, "BANK_NOT_VERIFIED");
-  }
-  // The record itself is untouched.
-  assert.equal((await M.BloodBank.findById(legacyVerified._id)).isVerified, true);
-
-  // The owner sees why it's hidden; the old form no longer creates blood banks.
-  const mine = await call(owner, "GET", "/forms/get-bloodbank-data");
-  const row = mine.body.data.find((b) => String(b._id) === String(legacyVerified._id));
-  assert.equal(row.isLegacy, true);
-  assert.equal(row.isPublic, false);
-  assert.match(row.legacyNotice, /register again under Other Services/);
-  const reg = await call(owner, "POST", "/forms/bloodbank-register", { ...base });
-  assert.equal(reg.status, 410);
-  assert.equal(reg.body.code, "USE_ORGANIZATION_REGISTRATION");
-
-  // Admin tools can't make a legacy blood bank public.
-  let r = await call(admin, "POST", `/admin/verification-queue/bloodbanks/${legacyPending._id}/approve`, {});
-  assert.equal(r.body.code, "BLOOD_BANK_REVIEW_REQUIRED");
-  const queue = await call(admin, "GET", "/admin/verification-queue");
-  assert.ok(!queue.body.queue.some((x) => x.directoryType === "bloodbanks"), "blood banks left the old queue");
-  r = await call(admin, "PUT", `/admin/directories/bloodbanks/${legacyPending._id}`, { isVerified: true });
-  assert.equal(r.body.code, "LEGACY_BLOOD_BANK");
-  r = await call(admin, "POST", `/admin/directories/bloodbanks/${legacyPending._id}/restore`, {});
-  assert.equal(r.body.code, "LEGACY_BLOOD_BANK");
-  r = await call(admin, "POST", "/admin/directories/bloodbanks/bulk", { ids: [String(legacyPending._id)], action: "verify" });
-  assert.equal(r.body.code, "BLOOD_BANK_REVIEW_REQUIRED");
-  assert.equal((await M.BloodBank.findById(legacyPending._id)).isVerified, false);
-  assert.equal(await publicBankCount(), countBefore);
-
-  // Other service categories are unaffected.
+  const before = await publicBankCount();
+  const base = { user: owner._id, name: "Leftover", orgType: "Private", timing: "9-5", category: ["A"], operatingDays: ["Mon"], phone: "0300 7654321", address: "Somewhere", isVerified: true };
+  const rows = {
+    bloodbanks: await M.BloodBank.create(base),
+    hospitals: await M.Hospital.create(base),
+    ambulances: await require("../models/ambulanceModel").create(base),
+  };
   clearCaches();
-  const hs = await call(null, "GET", "/forms/hospitals?limit=100");
-  const items = hs.body.data || hs.body.items || [];
-  assert.ok(items.some((h) => String(h._id || h.id) === String(hospital._id)), "verified hospitals still listed");
+  for (const [dir, row] of Object.entries(rows)) {
+    const r = await call(null, "GET", `/forms/${dir}?limit=30`);
+    assert.ok(!r.body.data.some((x) => String(x._id) === String(row._id)), dir);
+  }
+  assert.equal(await publicBankCount(), before);
+  const r = await call(seeker, "POST", "/reservations-test", { bankId: String(rows.bloodbanks._id), bloodGroup: "A+", units: 1 });
+  assert.equal(r.body.code, "BANK_NOT_VERIFIED");
+});
+
+test("the old registration forms and the old Admin queue and editor are gone", () => {
+  const paths = (f) => require(f).stack.filter((l) => l.route).map((l) => l.route.path);
+  assert.deepEqual(paths("../routes/formRouter"), ["/directory-counts", "/hospitals", "/bloodbanks", "/bloodbanks/:id", "/ambulances"]);
+  assert.deepEqual(paths("../routes/reservationRouter"), ["/", "/mine", "/:id/cancel"]);
+  for (const p of paths("../routes/adminRouter")) assert.doesNotMatch(p, /^\/(directories|verification-queue)/);
+  for (const p of paths("../routes/organizationRouter")) assert.doesNotMatch(p, /legacy/);
 });
 
 test("approval publishes the blood bank; suspension, expiry and reinstatement follow it", async (t) => {
@@ -687,17 +660,6 @@ test("approval publishes the blood bank; suspension, expiry and reinstatement fo
   assert.ok((await publicBankIds()).includes(String(bank._id)));
   let r = await call(seeker, "POST", "/reservations-test", { bankId: String(bank._id), bloodGroup: "A+", units: 1 });
   assert.equal(r.status, 201, JSON.stringify(r.body));
-
-  // The owner manages stock; verified details and deletion are locked.
-  r = await call(user, "PUT", `/forms/update-bloodbank/${bank._id}`, { name: "Renamed" });
-  assert.equal(r.body.code, "MANAGED_BY_ORGANIZATION");
-  r = await call(user, "PUT", `/forms/update-bloodbank/${bank._id}`, { stock: [{ bloodGroup: "A+", level: "high" }] });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  r = await call(user, "DELETE", `/forms/delete-bloodbank/${bank._id}`);
-  assert.equal(r.body.code, "MANAGED_BY_ORGANIZATION");
-  // ...and Directories can't suspend or verify it behind the review's back.
-  r = await call(admin, "POST", `/admin/directories/bloodbanks/${bank._id}/suspend`, { reason: "Testing" });
-  assert.equal(r.body.code, "MANAGED_BY_ORGANIZATION");
 
   // Suspended from the review page: hidden and refusing reservations at once.
   r = await act(admin, "POST", A(app.id, "/suspend"), { reason: "Complaints about storage under investigation." });

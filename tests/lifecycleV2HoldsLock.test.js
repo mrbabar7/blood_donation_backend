@@ -251,3 +251,49 @@ test("held card view: 'Committed Elsewhere' for the seeker and the time kept whi
   assert.equal(donorView.label, null);
   assert.equal((await w.svc.getCard({ userId: w.seeker, cardId: a.id })).card.paused, null);
 });
+
+// ------------------------------------------------------------------ races and interrupted runs
+test("a request sent in the moment the donor commits elsewhere starts On Hold", async () => {
+  const { w, a } = await donorWithTwoSeekers();
+  const seekerC = w.addSeeker("user-seekerC");
+  // The donor chooses after the send was allowed and before the card is stored
+  const original = w.repo.createCard;
+  w.repo.createCard = async (...args) => {
+    w.repo.createCard = original;
+    await must(act(w, w.donorUser, a.id, "choose"));
+    return original(...args);
+  };
+  const r = await must(create(w, seekerC, "donor1"));
+  assert.deepEqual(r.card.holdReasons, [HOLD.DONOR_BUSY]);
+  await must(act(w, w.donorUser, a.id, "cancel_selection"));
+  assert.deepEqual(stored(w, r.card.id).lc.holdReasons, []);
+});
+
+test("a stopped server never leaves a donor locked or a card On Hold for nothing", async () => {
+  const { w, a, b } = await donorWithTwoSeekers();
+  await must(act(w, w.donorUser, a.id, "choose"));
+  // The card ended, but the server stopped before the Lock and the holds were released
+  const card = stored(w, a.id);
+  card.lc = JSON.parse(JSON.stringify(require("../services/requestLifecycle/stateMachine").applyAction(card.lc, "seeker", "cancel_arrangement", new Date(w.clock.now)).lc));
+  w.advance(1);
+  assert.ok((await w.svc.repairInterrupted()) >= 1);
+  assert.equal(w.db.donors[0].commitmentCardId, null);
+  assert.equal(w.db.units.find((u) => u._id === card.lc.unitId).state, "open");
+  assert.deepEqual(stored(w, b.id).lc.holdReasons, []);
+  assert.equal(await w.svc.repairInterrupted(), 0, "a second pass changes nothing");
+});
+
+test("a donation completed when the server stopped still counts: 90 days, held cards end", async () => {
+  const { w, a, b } = await donorWithTwoSeekers();
+  for (const [who, action] of [[w.donorUser, "choose"], [w.seeker, "confirm_arrangement"], [w.donorUser, "donation_started"]]) await must(act(w, who, a.id, action));
+  assert.equal(await w.svc.repairInterrupted(), 0, "a running commitment is not touched");
+  const card = stored(w, a.id);
+  card.lc = JSON.parse(JSON.stringify(require("../services/requestLifecycle/stateMachine").applyAction(card.lc, "seeker", "mark_complete", new Date(w.clock.now)).lc));
+  await w.svc.repairInterrupted();
+  const d = w.db.donors[0];
+  assert.equal(d.commitmentCardId, null);
+  assert.ok(new Date(d.nextAvailableDate) > new Date(w.clock.now + 80 * 24 * H));
+  assert.equal(w.db.donationLogs.length, 1);
+  assert.equal(stored(w, b.id).lc.final.status, FINAL.DONOR_DONATED_ELSEWHERE);
+  assert.equal(w.db.units.find((u) => u._id === card.lc.unitId).state, "filled");
+});

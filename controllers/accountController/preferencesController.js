@@ -1,14 +1,14 @@
 const userModel = require("../../models/userMode");
 const Block = require("../../models/blockModel");
 const { Donor } = require("../../models/formModel");
-const { readPrefs, readQuiet, DEFAULT_PREFS } = require("../../utils/notificationPrefs");
+const { readPrefs, DEFAULT_PREFS } = require("../../utils/notificationPrefs");
 
-const shape = (user) => ({ notificationPrefs: readPrefs(user), quietHours: readQuiet(user) });
+const shape = (user) => ({ notificationPrefs: readPrefs(user) });
 
 // GET /user/preferences
 exports.getPreferences = async (req, res) => {
   try {
-    const user = await userModel.findById(req.user.id || req.user._id).select("notificationPrefs quietHours");
+    const user = await userModel.findById(req.user.id || req.user._id).select("notificationPrefs");
     if (!user) return res.status(404).json({ success: false, message: "User not found." });
     res.status(200).json({ success: true, ...shape(user) });
   } catch (error) {
@@ -16,7 +16,7 @@ exports.getPreferences = async (req, res) => {
   }
 };
 
-// PUT /user/preferences   { notificationPrefs?: {...}, quietHours?: {...} }
+// PUT /user/preferences   { notificationPrefs?: {...} }
 // Only known keys with valid values are written; anything else is ignored.
 exports.updatePreferences = async (req, res) => {
   try {
@@ -27,20 +27,12 @@ exports.updatePreferences = async (req, res) => {
         if (typeof prefs[k] === "boolean") $set[`notificationPrefs.${k}`] = prefs[k];
       });
     }
-    const q = req.body.quietHours;
-    if (q && typeof q === "object") {
-      if (typeof q.enabled === "boolean") $set["quietHours.enabled"] = q.enabled;
-      ["startHour", "endHour"].forEach((k) => {
-        const v = Number(q[k]);
-        if (Number.isInteger(v) && v >= 0 && v <= 23) $set[`quietHours.${k}`] = v;
-      });
-    }
     if (Object.keys($set).length === 0) {
       return res.status(400).json({ success: false, message: "Nothing to update." });
     }
     const user = await userModel
       .findByIdAndUpdate(req.user.id || req.user._id, { $set }, { new: true })
-      .select("notificationPrefs quietHours");
+      .select("notificationPrefs");
     res.status(200).json({ success: true, ...shape(user) });
   } catch (error) {
     res.status(500).json({ success: false, message: "Failed to save preferences." });

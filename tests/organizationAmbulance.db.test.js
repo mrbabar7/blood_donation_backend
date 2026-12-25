@@ -55,14 +55,9 @@ const ask = (who, listing, over = {}) =>
     ...over,
   });
 
-test("an ambulance service registers with Rescue 1122 as the authority and gets a bookable listing; old listings stay phone-only", async (t) => {
+test("an ambulance service registers with Rescue 1122 as the authority and gets a public listing", async (t) => {
   if (h.skip(t)) return;
   const admin = await h.makeAdmin();
-  const legacyOwner = await h.makeUser();
-  const legacy = await h.M.Ambulance.create({
-    user: legacyOwner._id, name: "Old Ambulance", orgType: "Private", timing: "24 hours", startTime: new Date(), endTime: new Date(),
-    phone: "0300 7654321", category: ["Ambulance"], operatingDays: ["Mon"], address: "Old Road, Lahore", isVerified: true,
-  });
   const cfg = await h.call(null, "GET", "/organizations/config");
   assert.ok(cfg.body.config.openTypes.includes("ambulance"));
 
@@ -85,7 +80,6 @@ test("an ambulance service registers with Rescue 1122 as the authority and gets 
   const s = await h.approvedOrg(admin, AMB);
   assert.equal(s.org.type, "ambulance");
   assert.ok(s.listing, "listing in the ambulance directory");
-  assert.equal(s.listing.formType, "ambulance");
   assert.deepEqual(s.listing.category, ["Ambulance"]);
   assert.ok(h.notes.some((n) => /Your ambulance service is verified/.test(n.title || "")));
 
@@ -93,23 +87,13 @@ test("an ambulance service registers with Rescue 1122 as the authority and gets 
   r = await h.call(null, "GET", "/forms/ambulances?limit=30");
   const items = r.body.data;
   const mine = items.find((x) => String(x._id) === String(s.listing._id));
-  const old = items.find((x) => String(x._id) === String(legacy._id));
-  assert.equal(mine.bookable, true);
-  assert.equal(mine.user, undefined, "owner id isn't public for verified services");
-  assert.equal(old.bookable, false, "old listings stay listed, by phone");
-  r = await h.call(null, "GET", "/forms/ambulances?limit=30&bookable=1");
-  assert.ok(r.body.data.every((x) => x.bookable));
+  assert.ok(mine, "listed");
+  assert.equal(mine.user, undefined, "the owner's account isn't public");
 
-  // The old edit and delete routes can't change a verified service's listing.
-  r = await h.call(s.user, "PUT", `/forms/update-ambulance/${s.listing._id}`, { name: "Changed" });
-  assert.equal(r.body.code, "MANAGED_BY_ORGANIZATION");
-  r = await h.call(s.user, "DELETE", `/forms/delete-ambulance/${s.listing._id}`);
-  assert.equal(r.body.code, "MANAGED_BY_ORGANIZATION");
-
-  // Requests to an old listing are refused with the phone-only message.
+  // A listing without a verified service behind it takes no requests.
   const seeker = await h.makeUser();
-  r = await ask(seeker, legacy);
-  assert.equal(r.body.code, "NOT_BOOKABLE");
+  r = await ask(seeker, { _id: new (require("mongoose").Types.ObjectId)() });
+  assert.equal(r.status, 404);
 });
 
 test("ambulance roles: dispatcher and driver only; blood bank features are not part of an ambulance service, and the other way round", async (t) => {

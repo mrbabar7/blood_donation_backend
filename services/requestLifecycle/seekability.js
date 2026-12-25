@@ -21,7 +21,7 @@ function hiddenReason(donor, now = new Date()) {
   if (!donor) return "not_found";
   if (donor.commitmentCardId) return "committed";
   if (isResting(donor, new Date(now))) return "resting";
-  if (future(donor.acceptBlockedUntil, now) || future(donor.requestRestrictedUntil, now)) return "restricted";
+  if (future(donor.requestRestrictedUntil, now)) return "restricted";
   if (!availabilitySwitchOf(donor, new Date(now))) return "unavailable";
   return null;
 }

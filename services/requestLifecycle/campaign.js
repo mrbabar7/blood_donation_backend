@@ -15,6 +15,7 @@ const requestability = require("./requestability");
 const notifications = require("./notifications");
 const seekability = require("./seekability");
 const { STAGE, FINAL } = require("./statuses");
+const { finalView, placeOf } = require("./view");
 const { needsYouAction } = require("./lists");
 const { formatPktClock, pktDateKey } = require("../../utils/pkt");
 
@@ -65,7 +66,7 @@ function finalStatusOf(completed, total) {
   return completed > 0 ? "partially_fulfilled" : "not_fulfilled";
 }
 
-function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp, inApp = null, push = null, view, resolveLocation, BLOOD_GROUPS }) {
+function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp, inApp = null, push = null, view, settleNewCard, resolveLocation, sendLimit, BLOOD_GROUPS }) {
   // ---------------------------------------------------------------- notifications
   // Campaign-level events go to the seeker only (FD 14.3): In-App once, then Push.
   async function notifySeeker(request, event, key) {
@@ -131,7 +132,7 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
           donorName: (donors.get(String(a.donorId)) || {}).fullName || "",
           createdAt: iso(a.createdAt),
           stage: a.lc.stage,
-          final: a.lc.final && a.lc.final.status ? { status: a.lc.final.status, at: iso(a.lc.final.at) } : null,
+          final: finalView(a.lc),
         }))
         .reverse();
     const unitViews = [];
@@ -306,7 +307,7 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
   }
 
   // ---------------------------------------------------------------- send one card
-  async function sendCard({ request, unit, donorId, seekerUserId, now }) {
+  async function sendCard({ request, unit, donorId, seekerUserId, now, quota }) {
     const verdict = await requestability.check(repo, { seekerUserId, donorId, now });
     if (!verdict.ok) return verdict;
     const c = request.campaign;
@@ -319,18 +320,19 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
         requestedBloodType: request.bloodGroup,
         seekerName: request.seekerName,
         seekerPhone: request.seekerPhone,
-        seekerLocation: { province: request.location.province, city: request.location.city, addressLine: request.location.addressLine },
-        requestedAt: now,
+        seekerLocation: placeOf(request.location),
         lc,
-      });
+      }, { oneCardPerUnit: true });
     } catch (e) {
-      if (e && e.code === 11000) return err(409, "ALREADY_REQUESTED");
+      if (e && e.code === 11000) return err(409, e.unitTaken ? "UNIT_HAS_CARD" : "ALREADY_REQUESTED");
       throw e;
     }
+    quota.sent();
     await repo.addUnitAttempt(unit._id, card._id);
     await repo.updateUnit(unit._id, { offerUntil: null });
     await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "streak", unitId: String(unit._id) });
     await notify(card, "request_received", card.lc.version);
+    card = await settleNewCard(card, now);
     return { ok: true, card };
   }
 
@@ -368,29 +370,36 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
 
     const campaign = { status: "active", cd, unlimited: false, decisionDueAt: null, checkIn: { nextAt: null, promptedAt: null, prompts: 0 }, endedAt: null, endedBy: null, finalAt: null, completedUnits: 0 };
     campaign.nextAt = nextAtOf(campaign);
-    const request = await repo.createRequest({
-      seekerId: seekerUserId,
-      method: "streak",
-      bloodGroup,
-      location: { addressId: loc.addressId, province: loc.province, city: loc.city, addressLine: loc.addressLine },
-      seekerName: loc.seekerName,
-      seekerPhone: loc.seekerPhone,
-      notes,
-      validity: { hours: null, unlimited: false },
-      unitsTotal: units,
-      campaign,
-    });
-    const unitDocs = [];
-    for (let i = 0; i < units; i += 1) unitDocs.push(await repo.createUnit({ requestId: request._id, index: i }));
-    const sent = [];
-    for (const [i, donorId] of okIds.entries()) {
-      const r = await sendCard({ request, unit: unitDocs[i], donorId, seekerUserId, now });
-      if (r.ok) sent.push(String(r.card._id));
-      else skipped.push({ donorId, code: r.code });
+    // Every donor who can be asked needs a place; without enough places nothing is sent
+    const quota = await sendLimit.reserve(seekerUserId, okIds.length);
+    if (!quota.ok) return quota;
+    try {
+      const request = await repo.createRequest({
+        seekerId: seekerUserId,
+        method: "streak",
+        bloodGroup,
+        location: { addressId: loc.addressId, ...placeOf(loc) },
+        seekerName: loc.seekerName,
+        seekerPhone: loc.seekerPhone,
+        notes,
+        validity: { hours: null, unlimited: false },
+        unitsTotal: units,
+        campaign,
+      });
+      const unitDocs = [];
+      for (let i = 0; i < units; i += 1) unitDocs.push(await repo.createUnit({ requestId: request._id, index: i }));
+      const sent = [];
+      for (const [i, donorId] of okIds.entries()) {
+        const r = await sendCard({ request, unit: unitDocs[i], donorId, seekerUserId, now, quota });
+        if (r.ok) sent.push(String(r.card._id));
+        else skipped.push({ donorId, code: r.code });
+      }
+      await recordCampaign(request, "v2_campaign_created", { userId: seekerUserId, role: "seeker" }, now, { units, cd: iso(cd), sent: sent.length, skipped: skipped.length });
+      const fresh = await repo.getRequest(request._id);
+      return { ok: true, status: 201, request: { id: String(request._id) }, sent, skipped, campaign: await campaignView(fresh, now) };
+    } finally {
+      await quota.done();
     }
-    await recordCampaign(request, "v2_campaign_created", { userId: seekerUserId, role: "seeker" }, now, { units, cd: iso(cd), sent: sent.length, skipped: skipped.length });
-    const fresh = await repo.getRequest(request._id);
-    return { ok: true, status: 201, request: { id: String(request._id) }, sent, skipped, campaign: await campaignView(fresh, now) };
   }
 
   // ---------------------------------------------------------------- Find Another Donor (FD 11.3)
@@ -408,7 +417,9 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
     if (unit.state === "filled") return err(409, "UNIT_CLOSED");
     // One Unit = one card at a time (OC-1)
     if ((await repo.listOpenCardsOfUnit(unit._id, null)).length) return err(409, "UNIT_HAS_CARD");
-    const r = await sendCard({ request, unit, donorId: body.donorId, seekerUserId, now });
+    const quota = await sendLimit.reserve(seekerUserId, 1);
+    if (!quota.ok) return quota;
+    const r = await sendCard({ request, unit, donorId: body.donorId, seekerUserId, now, quota }).finally(quota.done);
     if (!r.ok) return r;
     return { ok: true, status: 201, card: await view(r.card, "seeker", now) };
   }
@@ -648,13 +659,23 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
     }
     const saved = await saveCampaign(request, c, { unitsTotal: total });
     if (!saved) return changed();
+    const removed = [];
     for (const { unit, open } of plan) {
       for (const card of open) await changeCard(card._id, (lc) => sm.removeForAdjust(lc, now), "v2_campaign_unit_removed", now);
+      // Its donor chose the seeker in this very moment: a committed Unit is never removed
+      if ((await repo.listOpenCardsOfUnit(unit._id, null)).length) continue;
       await repo.updateUnit(unit._id, { state: "removed", removedAt: now, offerUntil: null });
+      removed.push(String(unit._id));
     }
-    await recordCampaign(saved, "v2_campaign_units_removed", actor, now, { removed: removeIds, total });
+    const kept = removeIds.length - removed.length;
+    for (let i = 0; kept && i < 3; i += 1) {
+      const fresh = await repo.getRequest(request._id);
+      if (await repo.casRequest(fresh._id, fresh.version || 0, { unitsTotal: total + kept })) break;
+    }
+    await recordCampaign(saved, "v2_campaign_units_removed", actor, now, { removed, total: total + kept });
     await maybeFinalize(request._id, now);
-    return done({ removedUnitIds: removeIds });
+    if (!removed.length) return changed();
+    return done({ removedUnitIds: removed });
   }
 
   // ---------------------------------------------------------------- worker (T-35, T-37, check-in)

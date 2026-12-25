@@ -43,11 +43,11 @@ test("model enums match the shared vocabulary", () => {
   assert.deepEqual((hold.embeddedSchemaType || hold.caster).enumValues, [...statuses.HOLD_REASONS]);
 });
 
-test("new-engine card validates; a request made earlier has none of its fields", () => {
+test("a card validates", () => {
   const card = new DonationRequest({
     seekerId: oid(), donorId: oid(), requestedBloodType: "A+", seekerName: "S", seekerPhone: "0300",
     seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "x" },
-    status: "lifecycle_v2", engine: "v2",
+    engine: "v2",
     lc: { method: "simple", parentRequestId: oid(), unitId: oid() },
   });
   assert.equal(card.validateSync(), undefined);
@@ -56,12 +56,6 @@ test("new-engine card validates; a request made earlier has none of its fields",
   assert.deepEqual([...card.lc.holdReasons], []);
   card.lc.stage = "locked";
   assert.ok(card.validateSync().errors["lc.stage"], "old status names are not stages");
-
-  const old = new DonationRequest({ seekerId: oid(), donorId: oid(), requestedBloodType: "A+", seekerName: "S", seekerPhone: "0300", seekerLocation: { province: "P", city: "C", addressLine: "x" } });
-  assert.equal(old.status, "pending");
-  assert.equal(old.engine, undefined);
-  assert.equal(old.lc, undefined);
-  assert.equal(old.toObject().lc, undefined, "no lc on requests made earlier");
 });
 
 test("parent request and Unit models", () => {
@@ -130,7 +124,7 @@ test("the /v2 router is mounted and serves every request screen", () => {
   assert.match(server, /app\.use\("\/v2", requestLifecycleRouter\)/);
   const router = require("../routes/requestLifecycleRouter");
   const routes = router.stack.filter((l) => l.route).map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`);
-  assert.deepEqual(routes, ["get /engine", "post /requests", "patch /requests/:id", "get /cards/:id", "post /cards/:id/actions/:action", "post /requests/:id/donors", "post /donor/release-all", "get /cards", "get /home", "post /cards/:id/hide", "post /cards/:id/rating", "post /cards/:id/problem-report", "post /cards/:id/evidence", "post /cards/:id/appeal", "get /restrictions", "post /restrictions/:id/appeal", "get /suggestions", "get /campaigns/:id", "post /campaigns/:id/actions/:action", "post /campaigns/:id/units/:unitId/donor", "get /appointments/:id", "post /appointments/:id/date", "post /appointments/:id/units/:unitId/donor"]);
+  assert.deepEqual(routes, ["post /requests", "patch /requests/:id", "get /cards/:id", "post /cards/:id/actions/:action", "post /requests/:id/donors", "post /donor/release-all", "get /send-limit", "get /cards", "get /home", "post /cards/:id/hide", "post /cards/:id/rating", "post /cards/:id/problem-report", "post /cards/:id/evidence", "post /cards/:id/appeal", "get /restrictions", "post /restrictions/:id/appeal", "get /suggestions", "get /campaigns/:id", "post /campaigns/:id/actions/:action", "post /campaigns/:id/units/:unitId/donor", "get /appointments/:id", "post /appointments/:id/date", "post /appointments/:id/units/:unitId/donor"]);
 });
 
 // ---------------------------------------------------------------- idempotency

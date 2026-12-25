@@ -16,7 +16,6 @@ const PERMISSIONS = {
   MANAGE_CONTENT: "manage_content",
   MANAGE_REGIONS: "manage_regions",
   SUPPORT_INBOX: "support_inbox",
-  MANAGE_DIRECTORIES: "manage_directories",
   MANAGE_SECURITY: "manage_security",
   MONITOR_CHATS: "monitor_chats", // read user conversations + moderation
   SUPPORT_CALLS: "support_calls", // answer in-app support calls
@@ -28,8 +27,7 @@ const PERMISSIONS = {
 const PERMISSION_CATALOG = [
   { key: PERMISSIONS.VIEW_DONORS_REQUESTS, label: "View users, donors & requests", group: "People", description: "Read-only access to user lists, donor profiles, blood requests, analytics and logs." },
   { key: PERMISSIONS.MANAGE_DONORS, label: "Manage users & donors", group: "People", description: "Ban/unban users, suspend or flag donors, force sign-outs, edit account notes." },
-  { key: PERMISSIONS.APPROVE_VERIFICATION, label: "Approve verification", group: "Directories", description: "Approve or reject hospitals, blood banks and ambulance services." },
-  { key: PERMISSIONS.MANAGE_DIRECTORIES, label: "Manage directories", group: "Directories", description: "Edit, suspend, restore and delete directory listings." },
+  { key: PERMISSIONS.APPROVE_VERIFICATION, label: "Approve verification", group: "Directories", description: "Review organization applications; suspend and reinstate verified blood banks, hospitals and ambulance services." },
   { key: PERMISSIONS.MANAGE_REGIONS, label: "Manage regions", group: "Directories", description: "Edit provinces, districts and cities." },
   { key: PERMISSIONS.SUPPORT_INBOX, label: "Live chat support", group: "Support", description: "Answer user support chats, saved replies, assignments." },
   { key: PERMISSIONS.SUPPORT_CALLS, label: "Support calls", group: "Support", description: "Receive and handle in-app support calls from users." },

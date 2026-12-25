@@ -10,22 +10,23 @@ const { evidenceUpload } = require("../middlewares/evidenceUpload");
 
 const router = express.Router();
 
-// Every one of these notifies a donor, so one person can send at most 30 an hour in all.
-const sendsToDonor = rateLimit({ name: "lc:send", max: 30, windowMs: 60 * 60 * 1000, keyFn: (req) => String(req.user._id || req.user.id) });
-
-// Installed app builds ask this before they show the Request Lifecycle. It is the only
-// request flow, so the answer is always the same.
-router.get("/engine", protect, (req, res) => res.status(200).json({ success: true, engine: "v2", manageV2: true }));
+// How many donors one person can contact is decided in services/requestLifecycle/sendLimit.js
+// (100 an hour). This only stops a script that keeps sending calls that get refused. It
+// comes after `idempotency`, so a repeated tap or a network retry never counts.
+const sendAttempts = rateLimit({ name: "lc:send-attempts", max: 300, windowMs: 60 * 60 * 1000, keyFn: (req) => String(req.user._id || req.user.id) });
 
 // Create, edit, read and respond.
-router.post("/requests", protect, sendsToDonor, requireSupportedAppVersion, idempotency, controller.createRequest);
+router.post("/requests", protect, requireSupportedAppVersion, idempotency, sendAttempts, controller.createRequest);
 router.patch("/requests/:id", protect, requireSupportedAppVersion, controller.editRequest);
 router.get("/cards/:id", protect, controller.getCard);
 router.post("/cards/:id/actions/:action", protect, requireSupportedAppVersion, idempotency, controller.act);
 
 // Add / Find Another Donor for the same Unit, and Release All.
-router.post("/requests/:id/donors", protect, sendsToDonor, requireSupportedAppVersion, idempotency, controller.addDonor);
+router.post("/requests/:id/donors", protect, requireSupportedAppVersion, idempotency, sendAttempts, controller.addDonor);
 router.post("/donor/release-all", protect, requireSupportedAppVersion, idempotency, controller.releaseAll);
+
+// How many donors the signed-in user can still contact this hour.
+router.get("/send-limit", protect, controller.getSendLimit);
 
 // Requests Active / History and the Home dock.
 router.get("/cards", protect, controller.listCards);
@@ -46,11 +47,11 @@ router.post("/restrictions/:id/appeal", protect, requireSupportedAppVersion, ide
 router.get("/suggestions", protect, controller.suggestDonors);
 router.get("/campaigns/:id", protect, controller.getCampaign);
 router.post("/campaigns/:id/actions/:action", protect, requireSupportedAppVersion, idempotency, controller.campaignAction);
-router.post("/campaigns/:id/units/:unitId/donor", protect, sendsToDonor, requireSupportedAppVersion, idempotency, controller.findAnotherDonor);
+router.post("/campaigns/:id/units/:unitId/donor", protect, requireSupportedAppVersion, idempotency, sendAttempts, controller.findAnotherDonor);
 
 // Appointment Request (FD 10; UI/UX I). Created with POST /requests, method "appointment".
 router.get("/appointments/:id", protect, controller.getAppointment);
 router.post("/appointments/:id/date", protect, requireSupportedAppVersion, idempotency, controller.changeAppointmentDate);
-router.post("/appointments/:id/units/:unitId/donor", protect, sendsToDonor, requireSupportedAppVersion, idempotency, controller.findAppointmentDonor);
+router.post("/appointments/:id/units/:unitId/donor", protect, requireSupportedAppVersion, idempotency, sendAttempts, controller.findAppointmentDonor);
 
 module.exports = router;

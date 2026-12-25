@@ -19,7 +19,6 @@ function presentDonorType(donor) {
   const extra = donorTypeFields(donor);
   const {
     confirmedFraudStrikes, isBlacklisted, blacklistedAt,
-    activeDonationRequestId, acceptBlockedUntil,
     ...rest
   } = donor;
   return { ...rest, ...extra };
@@ -84,7 +83,7 @@ exports.searchDonors = async (req, res) => {
       page = 1,
       limit = 10,
       // "seekability" (new Request Lifecycle, board 15): highest Seekability first.
-      // Without the new engine there is no Seekability and the usual order stays.
+      // If the state can't be read, the usual order stays.
       sortBy,
     } = req.query;
     const bySeekability = sortBy === "seekability";

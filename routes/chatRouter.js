@@ -6,7 +6,6 @@ const {
   sendMessage,
   getConversations,
   markThreadRead,
-  getUserMessages,
   updateLiveLocation,
   stopLiveLocation,
   deleteConversation,
@@ -15,11 +14,9 @@ const {
 } = require("../controllers/chatController");
 
 router.get("/conversations", protect, getConversations);
-router.get("/user/:otherUserId/messages", protect, getUserMessages);
 router.delete("/user/:otherUserId", protect, deleteConversation);
 router.get("/:requestId/messages", protect, getMessages);
-router.get("/:requestId/context", protect, require("../controllers/chatContextController").getContext);
-router.get("/:requestId/image/:key", protect, require("../controllers/chatContextController").getImage);
+router.get("/:requestId/image/:key", protect, require("../controllers/chatImageController").getImage);
 router.post("/:requestId/messages", protect, sendMessage);
 router.post("/:requestId/mark-read", protect, markThreadRead);
 router.patch(

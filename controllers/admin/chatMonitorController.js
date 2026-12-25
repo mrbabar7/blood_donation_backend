@@ -9,7 +9,7 @@ const { revokeAllForUser } = require("../../utils/sessionService");
 const { emitToUser } = require("../../services/socketService");
 const { writeAuditLog } = require("./auditLogController");
 
-const { statusNameOf } = require("../../services/requestLifecycle/earlierRequests");
+const { statusNameOf } = require("../../services/requestLifecycle/queries");
 const requestSummary = (r) => ({ requestStatus: r ? statusNameOf(r) : null, bloodType: r ? r.requestedBloodType : null });
 const isId = (v) => mongoose.isValidObjectId(v);
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
@@ -52,7 +52,7 @@ exports.listConversations = async (req, res) => {
     const [users, flagCounts, requests] = await Promise.all([
       User.find({ _id: { $in: userIds } }).select("name profilePicture isBanned chatMutedUntil").lean(),
       ChatFlag.aggregate([{ $match: { requestId: { $in: reqIds }, status: "open" } }, { $group: { _id: "$requestId", n: { $sum: 1 } } }]),
-      DonationRequest.find({ _id: { $in: reqIds } }).select("status engine lc requestedBloodType").lean(),
+      DonationRequest.find({ _id: { $in: reqIds } }).select("lc requestedBloodType").lean(),
     ]);
     const uMap = new Map(users.map((u) => [String(u._id), u]));
     const fMap = new Map(flagCounts.map((f) => [String(f._id), f.n]));
@@ -85,7 +85,7 @@ exports.getConversation = async (req, res) => {
     const [users, flags, request, donors] = await Promise.all([
       User.find({ _id: { $in: ids } }).select("name email phone profilePicture isBanned isOnline chatMutedUntil chatMuteReason chatWarnings").lean(),
       ChatFlag.find({ requestId }).sort({ createdAt: -1 }).lean(),
-      DonationRequest.findById(requestId).select("status engine lc requestedBloodType seekerName createdAt").lean(),
+      DonationRequest.findById(requestId).select("lc requestedBloodType seekerName createdAt").lean(),
       Donor.find({ userId: { $in: ids } }).select("userId bloodType").lean(),
     ]);
     const donorSet = new Set(donors.map((d) => String(d.userId)));

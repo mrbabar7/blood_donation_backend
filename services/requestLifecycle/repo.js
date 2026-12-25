@@ -3,9 +3,7 @@
 // in-memory repository of the same shape (tests/lifecycleV2*.test.js).
 //
 // Every card write is a compare-and-set on `lc.version` (no multi-document
-// transactions needed). Every query on DonationRequest names its `engine`,
-// because requests made before this lifecycle live in the same collection
-// (earlierRequests.js) and must never be read or changed as cards.
+// transactions needed). Every query on DonationRequest names its `engine`.
 const { DonationRequest, Donor } = require("../../models/formModel");
 const BloodRequest = require("../../models/bloodRequestModel");
 const RequestUnit = require("../../models/requestUnitModel");
@@ -15,13 +13,14 @@ const DonationLog = require("../../models/donationLogModel");
 const AdminCase = require("../../models/adminCaseModel");
 const { CaseEvidence, CaseEvidenceAccess } = require("../../models/caseEvidenceModel");
 const UserRestriction = require("../../models/userRestrictionModel");
+const SendLimit = require("../../models/sendLimitModel");
 const User = require("../../models/userMode");
 const Notification = require("../../models/notificationModel");
 const { isBlockedBetween } = require("../../utils/blocks");
-const { ENGINE_V2, STATUS_FIELD_VALUE, FINAL } = require("./statuses");
+const { FINAL } = require("./statuses");
+const { CARDS } = require("./queries");
 
-const V2 = { engine: ENGINE_V2 };
-const EARLIER = { engine: { $ne: ENGINE_V2 } };
+const V2 = CARDS;
 
 function createMongoRepo() {
   return {
@@ -108,7 +107,7 @@ function createMongoRepo() {
         .lean();
       return [...local, ...more];
     },
-    /** Open new-engine cards per donor by stage (Pending and Accepted, held ones included; D-25). */
+    /** Open cards per donor by stage (Pending and Accepted, held ones included; D-25). */
     countOpenCardsOfDonors: async (donorIds) => {
       const rows = await DonationRequest.aggregate([
         { $match: { ...V2, donorId: { $in: donorIds }, "lc.final.status": null, "lc.stage": { $in: ["pending", "accepted"] } } },
@@ -124,16 +123,25 @@ function createMongoRepo() {
       return out;
     },
 
-    /** Creates a card. Throws { code: 11000 } if the pair already has an open card. */
-    createCard: async (doc) =>
-      (
-        await DonationRequest.create({
+    /**
+     * Creates a card. Throws { code: 11000 } if the pair already has an open card or,
+     * with `oneCardPerUnit` (Streak and multi-unit Appointment), if the Unit has one;
+     * the error then carries `unitTaken`.
+     */
+    createCard: async (doc, { oneCardPerUnit = false } = {}) => {
+      try {
+        const card = await DonationRequest.create({
           ...doc,
           ...V2,
-          status: STATUS_FIELD_VALUE,
           v2OpenPair: `${doc.seekerId}:${doc.donorId}`,
-        })
-      ).toObject(),
+          ...(oneCardPerUnit ? { v2OpenUnit: String(doc.lc.unitId) } : {}),
+        });
+        return card.toObject();
+      } catch (e) {
+        if (e && e.code === 11000 && e.keyPattern && e.keyPattern.v2OpenUnit) e.unitTaken = true;
+        throw e;
+      }
+    },
     getCard: (id) => DonationRequest.findOne({ _id: id, ...V2 }).lean(),
     /**
      * Compare-and-set of a card's state: succeeds only if `lc.version` is still
@@ -141,8 +149,8 @@ function createMongoRepo() {
      */
     casCard: (id, version, lc, extraSet = {}) => {
       const update = { $set: { lc, ...extraSet } };
-      // A final card frees the seeker-donor pair (D-3).
-      if (lc.final && lc.final.status) update.$unset = { v2OpenPair: 1 };
+      // A final card frees the seeker-donor pair (D-3) and its Unit (OC-1).
+      if (lc.final && lc.final.status) update.$unset = { v2OpenPair: 1, v2OpenUnit: 1 };
       return DonationRequest.findOneAndUpdate({ _id: id, ...V2, "lc.version": version }, update, { new: true }).lean();
     },
     /** Location edits reach every open card of the request (RL-77). */
@@ -196,12 +204,6 @@ function createMongoRepo() {
       return Donor.updateOne({ _id: donorId }, [{ $set: { rating: { $round: [{ $divide: [sum, { $add: [total, 1] }] }, 2] }, totalRatings: { $add: [total, 1] } } }], { updatePipeline: true });
     },
     hideCampaign: (id, at) => BloodRequest.updateOne({ _id: id }, { $set: { seekerHiddenAt: at } }),
-    // Requests made before this lifecycle: History only.
-    getEarlier: (id) => DonationRequest.findOne({ _id: id, ...EARLIER }).lean(),
-    listEarlierOfSeeker: (seekerUserId, limit) =>
-      DonationRequest.find({ ...EARLIER, seekerId: seekerUserId, seekerHiddenAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
-    listEarlierOfDonor: (donorId, limit) =>
-      DonationRequest.find({ ...EARLIER, donorId, donorDismissedAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
     listDonors: (ids) => Donor.find({ _id: { $in: ids } }).select("fullName bloodType district province mobileNumber userId nextAvailableDate").lean(),
     listOpenCardsOfSeeker: (seekerUserId) => DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.final.status": null }).lean(),
     listOpenCardsOfDonor: (donorId, exceptCardId) =>
@@ -248,6 +250,11 @@ function createMongoRepo() {
           $inc: { livesSaved: 1 },
         },
       ),
+    hasDonationLog: async (cardId) => !!(await DonationLog.exists({ requestId: cardId })),
+    // ---- states an interrupted run may have left behind (repair.js)
+    listCommittedDonors: (limit) => Donor.find({ commitmentCardId: { $type: "objectId" } }).select("commitmentCardId").limit(limit).lean(),
+    listCardsHeldBefore: (before, limit) =>
+      DonationRequest.find({ ...V2, "lc.heldAt": { $lte: before }, "lc.final.status": null }).limit(limit).lean(),
     logDonation: (donorId, cardId, at) => DonationLog.create({ donorId, requestId: cardId, date: at }),
 
     // ---- Admin outcome effects on the donor (T-32, appeals)
@@ -268,9 +275,11 @@ function createMongoRepo() {
     /** An appeal changed Completed (Admin-verified): the donation record of this card is withdrawn. */
     revertDonation: async (donorId, cardId, now) => {
       const r = await DonationLog.deleteOne({ donorId, requestId: cardId });
+      // The donor's last donation is again the one before it
+      const last = await DonationLog.findOne({ donorId }).sort({ date: -1 }).select("date").lean();
       await Donor.updateOne(
         { _id: donorId },
-        { $set: { nextAvailableDate: now, availabilityReconciled: false }, ...(r.deletedCount ? { $inc: { livesSaved: -1 } } : {}) },
+        { $set: { lastDonationDate: last ? last.date : null, nextAvailableDate: now, availabilityReconciled: false }, ...(r.deletedCount ? { $inc: { livesSaved: -1 } } : {}) },
       );
     },
     fillUnitIfOpen: (unitId, cardId, at) =>
@@ -338,6 +347,44 @@ function createMongoRepo() {
     setDonorRestriction: (donorId, until) => Donor.updateOne({ _id: donorId }, { $set: { requestRestrictedUntil: until } }),
     clearDonorRestriction: (donorId, now) =>
       Donor.updateOne({ _id: donorId, requestRestrictedUntil: { $gt: now } }, { $set: { requestRestrictedUntil: null } }),
+
+    // ---- donor contact limit (sendLimit.js). One atomic update decides, so parallel
+    // sends from several devices or servers never pass the limit together.
+    listSends: async (userId, since) => {
+      const doc = await SendLimit.findOne({ userId }).select("sends").lean();
+      return ((doc && doc.sends) || []).map((s) => s.at).filter((at) => at > since);
+    },
+    /** Adds all the tokens, or none. True when they were added. */
+    reserveSends: async (userId, { tokens, now, since, limit, keepUntil }) => {
+      const live = { $filter: { input: { $ifNull: ["$sends", []] }, cond: { $gt: ["$$this.at", since] } } };
+      const update = [
+        { $set: { sends: live } },
+        {
+          $set: {
+            sends: {
+              $cond: [
+                { $lte: [{ $add: [{ $size: "$sends" }, tokens.length] }, limit] },
+                { $concatArrays: ["$sends", { $literal: tokens.map((token) => ({ at: now, token })) }] },
+                "$sends",
+              ],
+            },
+            expiresAt: keepUntil,
+          },
+        },
+      ];
+      const run = () => SendLimit.findOneAndUpdate({ userId }, update, { upsert: true, new: true, updatePipeline: true }).lean();
+      const doc = await run().catch((e) => {
+        // Two first sends created the document at once: it exists now
+        if (e && e.code === 11000) return run();
+        throw e;
+      });
+      return doc.sends.some((s) => s.token === tokens[0]);
+    },
+    releaseSends: (userId, tokens) => SendLimit.updateOne({ userId }, { $pull: { sends: { token: { $in: tokens } } } }),
+    setSendNotifyAt: (userId, at) => SendLimit.updateOne({ userId }, { $set: { notifyAt: at } }),
+    listDueSendNotices: (now, limit) => SendLimit.find({ notifyAt: { $lte: now } }).limit(limit).select("userId notifyAt").lean(),
+    /** True only for the caller that took this notice. */
+    clearSendNotice: async (userId, notifyAt) => (await SendLimit.updateOne({ userId, notifyAt }, { $set: { notifyAt: null } })).modifiedCount === 1,
 
     // ---- history (append-only; eventKey makes a retry write nothing)
     appendEvent: async (ev) => {

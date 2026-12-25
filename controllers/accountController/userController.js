@@ -712,7 +712,7 @@ exports.deleteAccount = async (req, res) => {
     }
 
     // New Request Lifecycle (RL-51, Q-LOCK-6): refused while committed; otherwise
-    // the user's open new-engine cards end as Account Closed. Legacy untouched.
+    // the user's open cards end as Account Closed.
     const { closeAccountForUser } = require("../requestLifecycleController");
     const closure = await closeAccountForUser(userId);
     if (!closure.ok) {

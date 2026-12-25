@@ -29,7 +29,5 @@ specialties ≤20 × 60 chars, activities ≤30 × 200 chars. HTML tags/control 
 ## Legacy cleanup
 Removed: `GET /donors/leaderboard`, `POST /donors/nominate`, the Nomination model, the
 `leaderboard` notification preference. `DonationLog` and `/stats` are shared and untouched.
-The orphaned `nominations` collection can be dropped with
-`node scripts/dropLegacyNominations.js --apply` (dry run without `--apply`).
 
 Tests: `npm run test:heroes`.

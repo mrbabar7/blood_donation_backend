@@ -11,7 +11,7 @@ const adminNotificationSchema = new mongoose.Schema(
     severity: { type: String, enum: ["info", "success", "warning", "critical"], default: "info" },
     title: { type: String, required: true, trim: true, maxlength: 160 },
     message: { type: String, default: "", trim: true, maxlength: 600 },
-    // Dashboard route to open when the notification is clicked, e.g. "/verification".
+    // Dashboard route to open when the notification is clicked, e.g. "/organization-applications".
     link: { type: String, default: "", maxlength: 200 },
     // Permission key an admin needs to SEE this (null = every admin). Enforced server-side.
     permission: { type: String, default: null },

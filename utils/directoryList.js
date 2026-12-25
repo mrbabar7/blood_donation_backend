@@ -3,9 +3,7 @@
 // the pagination/search/filter/distance behaviour lives here once and each controller
 // only supplies its model + base visibility filter.
 //
-//  - No `limit` query param  -> legacy response (the whole verified list, 60s shared
-//    cache). Kept so older callers (e.g. Manage Stock) keep working untouched.
-//  - `limit` (1-30)          -> stable cursor pagination:
+//  - `limit` (1-30, 10 when left out) gives stable cursor pagination:
 //        default order  : newest first (createdAt desc, _id desc), straight from MongoDB
 //        sort=nearest   : (distanceKm asc, _id asc) — needs ?lat=&lng=; listings with no
 //                         coordinates always sort last
@@ -58,13 +56,6 @@ async function listDirectory({ Model, key, baseFilter, req, res, supportsStock =
   const q = req.query || {};
   const send = (status, body) => res.status(status).json(body.data ? { ...body, data: body.data.map(toPublic) } : body);
 
-  // ---- legacy (unpaginated) ----------------------------------------------------
-  if (q.limit === undefined) {
-    const all = await cached(`directory:${key}`, DIRECTORY_CACHE_MS, () => Model.find(baseFilter).sort({ createdAt: -1 }).lean());
-    const items = withDistance(all, q);
-    return send(200, { success: true, count: items.length, data: items });
-  }
-
   // ---- paginated -----------------------------------------------------------------
   const limit = Math.min(Math.max(parseInt(q.limit, 10) || 10, 1), MAX_PAGE);
   const and = [];
@@ -97,11 +88,11 @@ async function listDirectory({ Model, key, baseFilter, req, res, supportsStock =
     }
     // Only coordinates are loaded for the ranking; full documents are fetched for the
     // one page being returned. Unfiltered rankings are shared via the 60s cache.
-    const loadLight = () => Model.find(queryFilter, { location: 1, currentLocation: 1 }).lean();
+    const loadLight = () => Model.find(queryFilter, { location: 1 }).lean();
     const light = and.length ? await loadLight() : await cached(`directory:${key}:geo`, DIRECTORY_CACHE_MS, loadLight);
     const ranked = light
       .map((it) => {
-        const loc = [it.location, it.currentLocation].find((l) => l && validCoord(l.latitude, l.longitude));
+        const loc = it.location && validCoord(it.location.latitude, it.location.longitude) ? it.location : null;
         const km = loc ? Math.round(haversineKm(lat, lng, loc.latitude, loc.longitude) * 10) / 10 : Infinity;
         return { id: String(it._id), k: km };
       })

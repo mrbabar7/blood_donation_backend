@@ -43,6 +43,12 @@ const userSchema = new mongoose.Schema(
     // App language last seen from this user (X-Lang header) — lets emails that
     // are triggered by someone else's action still arrive in the right language.
     language: { type: String, enum: ["en", "ur"], default: "en" },
+    // Set when a resting donor deletes only the donor profile, so registering again
+    // continues the same rest period (D-24). Null when not resting.
+    donorRest: {
+      until: { type: Date, default: null },
+      lastDonationDate: { type: Date, default: null },
+    },
     pendingEmail: { type: String, default: null },
     emailChangeOtp: { type: String, default: null },
     emailChangeOtpExpires: { type: Date, default: null },
@@ -58,13 +64,6 @@ const userSchema = new mongoose.Schema(
       chatMessages: { type: Boolean, default: true },
       incomingCalls: { type: Boolean, default: true },
       eligibilityReminders: { type: Boolean, default: true },
-    },
-    // Quiet hours: non-critical PUSHES are held back between startHour and
-    // endHour. Hours are 0-23, read in Pakistan time (see notificationPrefs.js).
-    quietHours: {
-      enabled: { type: Boolean, default: true },
-      startHour: { type: Number, default: 23, min: 0, max: 23 },
-      endHour: { type: Number, default: 6, min: 0, max: 23 },
     },
   },
   { timestamps: true },

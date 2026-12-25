@@ -14,7 +14,7 @@ const MESSAGE_PAGE = { fallback: 25, max: 50 };
 const CALL_PAGE = { fallback: 12, max: 30 };
 const NOTIFICATION_PAGE = { fallback: 15, max: 30 };
 
-// Absent / blank -> null (caller keeps the legacy, unpaginated behaviour).
+// Absent / blank -> null (the caller returns the whole list, or uses the fallback).
 // Present but invalid -> clamped to the fallback; always capped at `max`.
 function parseLimit(raw, { fallback, max }) {
   if (raw === undefined || raw === null || raw === "") return null;

@@ -2,6 +2,7 @@
 // user and the body to services/requestLifecycle/service.js and returns its answer.
 const mongoose = require("mongoose");
 const { createRequestLifecycleService } = require("../services/requestLifecycle/service");
+const { LIMIT } = require("../services/requestLifecycle/sendLimit");
 
 let service = null;
 const svc = () => {
@@ -70,6 +71,7 @@ const MESSAGES = {
   APPOINTMENT_ACCEPTED: "A donor has accepted, so the date can't change. Cancel and create a new request instead.",
   CHOOSE_NOT_OPEN: "Choose opens 48 hours before the appointment date.",
   CHOOSE_CLOSED: "Choosing closed when the appointment date started.",
+  SEND_LIMIT_REACHED: `You can contact up to ${LIMIT} donors per hour. Nothing was sent.`,
   UNIT_REQUIRED: "Choose the unit for this donor.",
 };
 
@@ -82,6 +84,8 @@ function send(res, result) {
     return res.status(status || 200).json({ success: true, ...rest });
   }
   const { ok, status, code, ...rest } = result;
+  const again = rest.sendLimit && rest.sendLimit.availableAt;
+  if (again) res.set("Retry-After", String(Math.max(1, Math.ceil((new Date(again).getTime() - Date.now()) / 1000))));
   return res.status(status || 400).json({ success: false, code, message: MESSAGES[code] || code, ...rest });
 }
 
@@ -168,6 +172,9 @@ exports.findAppointmentDonor = handle(async (req) => {
   if (req.body && req.body.donorId && !validId(req.body.donorId)) return { ok: false, status: 404, code: "DONOR_NOT_FOUND" };
   return svc().findAppointmentDonor({ seekerUserId: userIdOf(req), requestId: req.params.id, unitId: req.params.unitId, body: req.body || {} });
 });
+
+// Donor contact limit: 100 donors per user per hour.
+exports.getSendLimit = handle(async (req) => svc().getSendLimit({ userId: userIdOf(req), donors: req.query && req.query.donors }));
 
 // Requests screens and the Home dock.
 exports.listCards = handle(async (req) => svc().listCards({ userId: userIdOf(req), query: req.query || {} }));

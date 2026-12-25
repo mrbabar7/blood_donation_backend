@@ -17,9 +17,7 @@ const WATCH = {
   User: { entity: "users", watchUpdates: false },
   Donor: { entity: "donors", watchUpdates: false },
   DonationRequest: { entity: "requests", watchUpdates: true },
-  Hospital: { entity: "verification", watchUpdates: true },
-  BloodBank: { entity: "verification", watchUpdates: true },
-  Ambulance: { entity: "verification", watchUpdates: true },
+  OrganizationApplication: { entity: "verification", watchUpdates: true },
   Review: { entity: "reviews", watchUpdates: true },
   OurHero: { entity: "heroes", watchUpdates: true },
   SupportMessage: { entity: "support", watchUpdates: false },
@@ -31,7 +29,6 @@ const WATCH = {
   StaticPage: { entity: "content", watchUpdates: true },
   Region: { entity: "regions", watchUpdates: true },
 };
-const ORG_LABEL = { Hospital: "hospital", BloodBank: "blood bank", Ambulance: "ambulance service" };
 
 // ---- throttled emit ---------------------------------------------------------
 const pending = new Map();
@@ -60,11 +57,7 @@ function emitData(entity, op) {
 const supportSeen = new Map(); // userId -> ts (one notification per user per 2 minutes)
 function onCreated(modelName, doc) {
   const notify = (p) => require("./adminNotificationService").notifyAdmins(p);
-  if (ORG_LABEL[modelName]) {
-    if (doc.isVerified) return;
-    const label = ORG_LABEL[modelName];
-    notify({ type: "org_submitted", category: "verification", severity: "warning", title: `New ${label} awaiting verification`, message: doc.name || "", link: "/verification", meta: { model: modelName, id: String(doc._id) } });
-  } else if (modelName === "ChatFlag") {
+  if (modelName === "ChatFlag") {
     notify({ type: "chat_flag", category: "safety", severity: doc.severity === "high" ? "critical" : "warning", title: "A chat message was flagged", message: (doc.reasons || []).join(", "), link: "/chat-monitor", meta: { id: String(doc._id) } });
   } else if (modelName === "DataRequest") {
     notify({ type: "data_request", category: "security", severity: "warning", title: `New data ${doc.type} request`, message: doc.requesterName || "", link: "/privacy", meta: { id: String(doc._id) } });

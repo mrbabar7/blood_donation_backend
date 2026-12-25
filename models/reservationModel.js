@@ -31,7 +31,7 @@ const reservationSchema = new mongoose.Schema(
     staffNote: { type: String, default: "", maxlength: 300 },
     // Units taken from the branch inventory when it was collected.
     issued: { type: [{ lotId: mongoose.Schema.Types.ObjectId, units: Number, _id: false }], default: [] },
-    // Why the platform closed it, e.g. "bank_reverification" for legacy listings (F2).
+    // Why the platform closed it.
     closedReason: { type: String, default: "" },
     history: {
       type: [

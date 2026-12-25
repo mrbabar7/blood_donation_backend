@@ -11,7 +11,7 @@ const {
   isProvinceEnabled,
   licensingAuthorityFor,
 } = require("./config");
-const { validatePhone } = require("../../utils/directoryValidation");
+const { validatePhone } = require("../../utils/phone");
 
 const DAYS = Object.freeze(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
 const PKT_OFFSET_MS = 5 * 60 * 60 * 1000; // Pakistan Standard Time, UTC+5, no daylight saving

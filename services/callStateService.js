@@ -30,11 +30,7 @@ const getCallModel = () => require("../models/callModel");
 
 const expiryFor = (startedAt = new Date()) => new Date(new Date(startedAt).getTime() + RING_WINDOW_MS);
 
-// A legacy row (created before expiresAt existed) falls back to startedAt+window.
-const effectiveExpiry = (call) =>
-  call && (call.expiresAt || call.startedAt || call.createdAt)
-    ? new Date(call.expiresAt || expiryFor(call.startedAt || call.createdAt))
-    : null;
+const effectiveExpiry = (call) => (call && call.expiresAt ? new Date(call.expiresAt) : null);
 
 const isRinging = (call, now = new Date()) => {
   if (!call || call.status !== "ringing") return false;
@@ -172,19 +168,9 @@ const claimExpired = async ({ now = new Date(), callId, Call = getCallModel() })
   );
 };
 
-// Expires every call whose window elapsed (bounded per sweep). Also heals rows
-// that predate expiresAt by giving them one, so a restart never leaves a
-// legacy "ringing" row stuck forever.
+// Expires every call whose window elapsed (bounded per sweep).
 const expireDueCalls = async ({ now = new Date(), limit = SWEEP_BATCH, Call = getCallModel() } = {}) => {
   const when = new Date(now);
-  try {
-    await Call.updateMany(
-      { status: "ringing", expiresAt: { $exists: false }, startedAt: { $lte: new Date(when.getTime() - RING_WINDOW_MS) } },
-      [{ $set: { expiresAt: { $add: ["$startedAt", RING_WINDOW_MS] } } }],
-    );
-  } catch {
-    /* legacy-heal is best effort */
-  }
   const expired = [];
   for (let i = 0; i < limit; i += 1) {
     const call = await claimExpired({ now: when, Call });

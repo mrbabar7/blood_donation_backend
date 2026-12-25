@@ -271,16 +271,6 @@ async function getForAdmin(id, { now = Date.now() } = {}) {
   const relatedOrgs = related.length
     ? await Organization.find({ _id: { $in: related.map((b) => b.organizationId) } }).select("legalName tradingName status").lean()
     : [];
-  const ListingModel = listing.listingModelFor(app.type);
-  const listingIds = [
-    ...(app.reviewFlags || []).map((f) => f.relatedListingId).filter(Boolean),
-    ...(app.legacyListingId ? [app.legacyListingId] : []),
-  ];
-  const listings = listingIds.length
-    ? await ListingModel.find({ _id: { $in: listingIds } }).select("name address phone user organizationId createdAt isVerified").lean()
-    : [];
-  const listingView = (l) =>
-    l ? { id: String(l._id), name: l.name, address: l.address, phone: l.phone, createdAt: l.createdAt, ownListing: String(l.user) === String(app.applicantId), linked: !!l.organizationId } : null;
   const authority = config.licensingAuthorityFor(app.branch.province, app.type);
   const legalForm = v.legalFormOf(app.organization.legalForm);
   return {
@@ -310,11 +300,8 @@ async function getForAdmin(id, { now = Date.now() } = {}) {
         code: f.code,
         detail: f.detail,
         related: b ? { branchName: b.name, address: b.address && b.address.fullAddress, organizationName: o ? o.tradingName || o.legalName : "", status: o ? o.status : b.status } : null,
-        listing: f.relatedListingId ? listingView(listings.find((l) => String(l._id) === String(f.relatedListingId))) : null,
       };
     }),
-    // The applicant's old listing this application replaces (if they chose one).
-    legacyListing: app.legacyListingId ? listingView(listings.find((l) => String(l._id) === String(app.legacyListingId))) : null,
     twoPersonApproval: twoPersonApproval(),
     review: app.review,
     requiredChecks: requiredChecks(app),

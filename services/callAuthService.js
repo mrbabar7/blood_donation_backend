@@ -7,7 +7,7 @@
 //
 // Pure + injectable (tests use fakes). The default export is wired to the real models.
 const { cached } = require("../utils/ttlCache");
-// Calls follow the chat rule of both engines (TB-2).
+// Calls follow the chat rule (TB-2).
 const { chatAccess } = require("./requestLifecycle/chatAccess");
 
 const OBJECT_ID = /^[a-f0-9]{24}$/i;
@@ -19,11 +19,11 @@ function createCallAuth({ DonationRequest, Donor, cache = cached, isBlocked = as
   async function fetchRequest(requestId) {
     const id = str(requestId);
     if (!OBJECT_ID.test(id)) return null;
-    const r = await DonationRequest.findById(id).select("seekerId donorId status engine lc").lean();
+    const r = await DonationRequest.findById(id).select("seekerId donorId lc").lean();
     if (!r) return null;
     const donor = r.donorId ? await Donor.findById(r.donorId).select("userId").lean() : null;
     if (!donor || !donor.userId) return null;
-    return { seekerId: str(r.seekerId), donorUserId: str(donor.userId), status: r.status, access: chatAccess(r) };
+    return { seekerId: str(r.seekerId), donorUserId: str(donor.userId), access: chatAccess(r) };
   }
 
   // Participants never change for a request, so signaling (dozens of ICE candidates per

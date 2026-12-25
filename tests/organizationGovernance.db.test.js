@@ -202,46 +202,6 @@ test("an owner who deletes their account or is banned: the blood bank is suspend
   assert.equal((await h.M.Membership.findOne({ userId: second.user._id })).status, "revoked");
 });
 
-test("the applicant's old listing becomes the verified listing; pending reservations at old listings are closed", async (t) => {
-  if (h.skip(t)) return;
-  const listing = require("../services/organizations/listing");
-  const owner = await h.makeUser();
-  const other = await h.makeUser();
-  const seeker = await h.makeUser();
-  const base = { name: "Old City Bank", orgType: "Independent", timing: "9-5", category: ["Blood bank"], address: "Old Road" };
-  const mineOld = await h.M.BloodBank.create({ ...base, user: owner._id, isVerified: true, stock: [{ bloodGroup: "O+", level: "high" }] });
-  const othersOld = await h.M.BloodBank.create({ ...base, user: other._id, isVerified: true });
-
-  // A pending reservation from before the change: the owner can't confirm it, and the job closes it.
-  const pend = await h.M.Reservation.create({ userId: seeker._id, bankId: mineOld._id, bankName: mineOld.name, bloodGroup: "O+", units: 1, status: "pending" });
-  let r = await h.call(owner, "PUT", `/reservations/${pend._id}/respond`, { action: "confirm" });
-  assert.equal(r.body.code, "BANK_NOT_VERIFIED");
-  const closed = await listing.closeLegacyReservations();
-  assert.ok(closed.closed >= 1);
-  const after = await h.M.Reservation.findById(pend._id);
-  assert.equal(after.status, "cancelled");
-  assert.equal(after.closedReason, "bank_reverification");
-  assert.ok(await h.M.Notification.exists({ userId: seeker._id, message: /being re-verified/ }));
-
-  // Linking: only the applicant's own old listings are offered or accepted.
-  const app0 = await h.readyApp(owner);
-  const options = (await h.call(owner, "GET", `/organizations/applications/${app0.id}/legacy-listings`)).body.listings;
-  assert.deepEqual(options.map((o) => o.id), [String(mineOld._id)]);
-  r = await h.call(owner, "PUT", `/organizations/applications/${app0.id}/legacy-listing`, { listingId: String(othersOld._id) });
-  assert.equal(r.body.code, "INVALID");
-  await h.call(owner, "DELETE", `/organizations/applications/${app0.id}`);
-
-  const admin = await h.makeAdmin();
-  const approved = await h.approvedOrg(admin, { legacyListingId: mineOld._id }, owner);
-  assert.equal(String(approved.listing._id), String(mineOld._id), "the old record became the verified listing");
-  const converted = await h.M.BloodBank.findById(mineOld._id);
-  assert.equal(String(converted.organizationId), approved.orgId);
-  assert.equal(converted.stock[0].level, "high", "stock carried over");
-  assert.ok((await h.publicBankIds()).includes(String(mineOld._id)));
-  assert.ok(!(await h.publicBankIds()).includes(String(othersOld._id)));
-  assert.equal(await h.M.BloodBank.countDocuments({ organizationId: approved.org._id }), 1);
-});
-
 test("two-person approval can't be switched off by configuration", async (t) => {
   if (h.skip(t)) return;
   const before = process.env.ORG_TWO_PERSON_APPROVAL;

@@ -1,4 +1,4 @@
-// Idempotency-Key for mutating new-engine calls (Q-SYS-2, D-55 C).
+// Idempotency-Key for mutating request calls (Q-SYS-2, D-55 C).
 // The first call with a key runs and its answer is stored; a repeat of the same
 // key by the same user returns the stored answer and changes nothing. A repeat
 // while the first call is still running gets 409 IN_PROGRESS. A key reused for a
@@ -38,9 +38,9 @@ function createIdempotency({ Store } = {}) {
     const send = res.json.bind(res);
     res.json = (body) => {
       const statusCode = res.statusCode || 200;
-      // A 5xx is not stored: the client may retry with the same key.
+      // A 5xx or a 429 (try later) is not stored: the client may retry with the same key.
       const save =
-        statusCode >= 500
+        statusCode >= 500 || statusCode === 429
           ? S.deleteOne({ userId, key })
           : S.updateOne({ userId, key }, { $set: { state: "done", statusCode, body } });
       Promise.resolve(save).catch(() => {});

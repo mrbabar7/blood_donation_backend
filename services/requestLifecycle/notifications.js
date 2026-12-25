@@ -152,6 +152,10 @@ const CAMPAIGN_EVENTS = {
   campaign_not_fulfilled: { push: true, text: ["Campaign ended", "Your campaign ended without a completed unit."] },
 };
 
+// The donor contact limit (sendLimit.js): sent once to a user who was refused, when
+// they can send again.
+const LIMIT_TEXT = ["You can contact donors again", "Your hourly limit has room again. You can send more blood requests now."];
+
 const MONTHS = {
   en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
   ur: ["جنوری", "فروری", "مارچ", "اپریل", "مئی", "جون", "جولائی", "اگست", "ستمبر", "اکتوبر", "نومبر", "دسمبر"],
@@ -197,6 +201,8 @@ function campaignText(event, vars, lang) {
   return ((l === "ur" && UR[event] && UR[event].seeker) || CAMPAIGN_EVENTS[event].text).map((x) => fill(x, vars, l));
 }
 
+const limitText = (lang) => (langOf(lang) === "ur" ? UR.send_limit_open.seeker : LIMIT_TEXT);
+
 const expand = (to) => (to === "both" ? BOTH : to ? [to] : []);
 
 /**
@@ -217,4 +223,4 @@ function plan(event, { effectTo = null, inAppOnly = false } = {}) {
   };
 }
 
-module.exports = { EVENTS, CAMPAIGN_EVENTS, plan, cardText, campaignText, deadlineText };
+module.exports = { EVENTS, CAMPAIGN_EVENTS, plan, cardText, campaignText, limitText, deadlineText };

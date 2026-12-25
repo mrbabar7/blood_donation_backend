@@ -1,4 +1,4 @@
-// A Unit of a new-engine request (Phase 1). A Simple request has exactly one Unit
+// A Unit of a request (Phase 1). A Simple request has exactly one Unit
 // (RL-03); Units are independent. The Unit records its current card and every
 // earlier attempt, so Find Another Donor and Add Another Donor keep history.
 const mongoose = require("mongoose");

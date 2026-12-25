@@ -16,7 +16,8 @@ const members = require("./members");
 const activity = require("./activity");
 const cat = require("./hospitalCatalogue");
 const { ApplicationError } = require("./applications");
-const { validatePhone } = require("../../utils/directoryValidation");
+const { validatePhone } = require("../../utils/phone");
+const { isPublicListing } = require("./listing");
 
 const LIMITS = Object.freeze({
   departmentsPerBranch: 40,
@@ -119,7 +120,6 @@ async function listingFacts(branchId) {
     departmentKeys: [...new Set(depts.map((d) => d.key))],
     departmentLabels: [...new Set(depts.map((d) => cat.departmentLabel(d)))].slice(0, 30),
     serviceKeys: [...new Set(services.map((s) => s.key))],
-    requestableServiceKeys: [...new Set(services.filter((s) => s.accepting && s.availability !== "unavailable" && cat.serviceMode(s) !== "emergency").map((s) => s.key))],
     bedsFree,
     availabilityUpdatedAt: avail ? avail.reportedAt : null,
   };
@@ -412,15 +412,14 @@ async function setBeds(user, orgId, branchId, body = {}, { now = Date.now() } = 
 
 /**
  * What anyone sees about a hospital listing: its departments and services (fees, referral,
- * availability) and free beds. Older listings answer `bookable: false` with nothing more.
+ * availability) and free beds. `bookable` is false while the hospital can't take requests.
  */
 async function publicCare(listingId, { now = Date.now() } = {}) {
   if (!isId(listingId)) throw new ApplicationError(404, "NOT_FOUND", "Hospital not found.");
   const Hospital = require("../../models/hospitalModel");
   const l = await Hospital.findById(listingId).select("organizationId branchId isVerified isSuspended name phone").lean();
-  if (!l || l.isVerified !== true || l.isSuspended === true) throw new ApplicationError(404, "NOT_FOUND", "Hospital not found.");
+  if (!isPublicListing(l)) throw new ApplicationError(404, "NOT_FOUND", "Hospital not found.");
   const hospital = { name: l.name, phone: l.phone };
-  if (!l.organizationId || !l.branchId) return { hospital, bookable: false, departments: [], beds: null, staleHours: LIMITS.staleHours };
   const [depts, avail, org] = await Promise.all([
     Department.find({ branchId: l.branchId, current: true }).sort({ key: 1, name: 1 }).lean(),
     Availability.findOne({ branchId: l.branchId }).lean(),

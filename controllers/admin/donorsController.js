@@ -1,6 +1,6 @@
 const { Donor, DonationRequest } = require("../../models/formModel");
 const DonationLog = require("../../models/donationLogModel");
-const { statusNameOf } = require("../../services/requestLifecycle/earlierRequests");
+const { CARDS, statusNameOf } = require("../../services/requestLifecycle/queries");
 const { writeAuditLog } = require("./auditLogController");
 const { createNotification } = require("../notificationController");
 const { recheckDonorAlerts } = require("../../services/availabilityAlerts");
@@ -55,7 +55,7 @@ exports.getDonorDetail = async (req, res) => {
 
     const [completedLogs, acceptedRequests] = await Promise.all([
       DonationLog.find({ donorId: donor._id }).sort({ date: -1 }).limit(10).lean(),
-      DonationRequest.find({ donorId: donor._id }).sort({ updatedAt: -1 }).limit(10).lean(),
+      DonationRequest.find({ ...CARDS, donorId: donor._id }).sort({ updatedAt: -1 }).limit(10).lean(),
     ]);
 
     const timeline = [

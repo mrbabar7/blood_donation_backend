@@ -67,8 +67,8 @@ exports.createNotification = async ({
   params = {},
   data = {},
   // Optional. One of: requests | status | nearby | chat | calls |
-  // eligibility. Lets the recipient's Notification preferences + quiet hours
-  // apply. Leave unset (or pass critical) for anything that must always arrive.
+  // eligibility. Lets the recipient's Notification preferences apply.
+  // Leave unset (or pass critical) for anything that must always arrive.
   category = null,
   critical = false,
   // Routing envelope, see "Notification payload contract" above.
@@ -84,7 +84,7 @@ exports.createNotification = async ({
     // 0. Honour the recipient's notification preferences.
     const prefUser = await userModel
       .findById(userId)
-      .select("fcmToken pushToken notificationPrefs quietHours");
+      .select("fcmToken pushToken notificationPrefs");
     const verdict = decide(prefUser, category, critical);
     if (!verdict.inApp) return null;
 

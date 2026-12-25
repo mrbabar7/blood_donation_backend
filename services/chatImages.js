@@ -1,7 +1,6 @@
 // Private photos for donor and seeker chat. New photos are stored as authenticated files
 // (never a public link) and served through GET /chat/:requestId/image/:key, which checks
-// that the caller is one of the two people in that request. Photos sent before this
-// change keep their old public links: moving stored files is out of scope.
+// that the caller is one of the two people in that request.
 const crypto = require("crypto");
 const { ImageUploadError, MAX_IMAGE_BYTES } = require("../utils/imageUpload");
 const docs = require("./organizations/documentStorage");

@@ -157,6 +157,15 @@ test("T-32 the outcome needs the assigned Admin and an allowed basis; one party'
   assert.equal(stored(w, id).lc.stage, STAGE.NEEDS_ATTENTION);
 });
 
+test("K.1 the donor in Needs Attention is asked to release the requests held behind it", async () => {
+  const { w, id, otherId } = await needsAttention();
+  assert.equal((await view(w, w.donorUser, id)).heldRequests, 1);
+  assert.equal((await view(w, w.seeker, id)).heldRequests, undefined);
+  await must(w.svc.releaseAll({ userId: w.donorUser }));
+  assert.equal(stored(w, otherId).lc.final.status, FINAL.RELEASED);
+  assert.equal((await view(w, w.donorUser, id)).heldRequests, 0);
+});
+
 test("T-32 Completed (Admin-verified): 90 days from the verified date, held cards end, the Unit fills", async () => {
   const { w, id, otherId, candId, caseId } = await needsAttention();
   await must(act(w, w.seeker, id, "mark_complete"));
@@ -359,7 +368,6 @@ test("a card built with failure, statements and an appealed final validates agai
     seekerPhone: "0300",
     seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "12 Mall Road" },
     engine: "v2",
-    status: "lifecycle_v2",
     lc: {
       method: "simple",
       parentRequestId: oid(),
@@ -375,4 +383,23 @@ test("a card built with failure, statements and an appealed final validates agai
   assert.equal(doc.lc.statements[0].kind, "not_happened");
   assert.equal(doc.lc.final.appealedFrom, FINAL.CLOSED_UNVERIFIED);
   assert.equal(doc.lc.failure.response.role, "donor");
+});
+
+test("the outcome is stored on the case even when a contact is logged in the same moment", async () => {
+  const { w, caseId } = await needsAttention();
+  const admin = { id: "admin-1", supervisor: false };
+  await must(w.svc.assign(admin, caseId));
+  const original = w.repo.updateCase;
+  let raced = false;
+  w.repo.updateCase = async (cid, version, set) => {
+    if (set.status === "closed" && !raced) {
+      raced = true;
+      await w.repo.pushContact(cid, version, { adminId: "admin-1", at: new Date(w.clock.now), party: "donor", method: "call", result: "reached" });
+    }
+    return original(cid, version, set);
+  };
+  const r = await must(w.svc.decide(admin, caseId, { outcome: FINAL.CLOSED_UNVERIFIED, basis: "unverified" }));
+  assert.equal(r.case.status, "closed");
+  assert.equal(w.db.cases[0].status, "closed");
+  assert.equal(w.db.cases[0].contacts.length, 1);
 });

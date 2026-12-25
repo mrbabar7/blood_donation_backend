@@ -2,14 +2,14 @@
 // the Requests page (method, exact status names, stage, PKT deadline, Needs
 // Attention filter), request detail with the parent request, its Units, every
 // card on the Unit and the full RequestEvent timeline, and dashboard counters.
-// Requests made before the lifecycle are listed under the "earlier" filter.
 const mongoose = require("mongoose");
 const { DonationRequest, Donor } = require("../../models/formModel");
 const BloodRequest = require("../../models/bloodRequestModel");
 const RequestUnit = require("../../models/requestUnitModel");
 const RequestEvent = require("../../models/requestEventModel");
 const AdminCase = require("../../models/adminCaseModel");
-const { ADMIN_FILTERS, FILTER_NAMES, adminFilter, adminRow, timeline, earlierTimeline, counters } = require("../../services/requestLifecycle/adminView");
+const { ADMIN_FILTERS, FILTER_NAMES, adminFilter, adminRow, timeline, counters } = require("../../services/requestLifecycle/adminView");
+const { CARDS } = require("../../services/requestLifecycle/queries");
 
 const donorsById = async (ids) => {
   const list = await Donor.find({ _id: { $in: [...new Set(ids.map(String))] } }).select("fullName").lean();
@@ -48,13 +48,8 @@ exports.listV2Requests = async (req, res) => {
 exports.getV2RequestDetail = async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(String(req.params.id))) return res.status(404).json({ success: false, message: "Request not found." });
-    const card = await DonationRequest.findById(req.params.id).lean();
+    const card = await DonationRequest.findOne({ _id: req.params.id, ...CARDS }).lean();
     if (!card) return res.status(404).json({ success: false, message: "Request not found." });
-    if (card.engine !== "v2") {
-      const row = adminRow(card, (await donorsById([card.donorId])).get(String(card.donorId)));
-      const steps = earlierTimeline(card);
-      return res.status(200).json({ success: true, request: row, case: null, parent: null, campaign: null, appointment: null, units: [], cards: [{ ...row, timeline: steps }], timeline: steps });
-    }
     const lc = card.lc || {};
     const [parent, units, siblings] = await Promise.all([
       lc.parentRequestId ? BloodRequest.findById(lc.parentRequestId).lean() : null,

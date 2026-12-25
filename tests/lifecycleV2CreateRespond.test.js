@@ -25,15 +25,14 @@ test("requestability: each refusal, in order", () => {
   assert.equal(ev({ seekerUserId: "du" }).code, "SELF_REQUEST");
   assert.equal(ev({ blocked: true }).code, "BLOCKED");
   assert.equal(ev({}, { isSuspended: true }).code, "DONOR_SUSPENDED");
-  assert.equal(ev({}, { activeDonationRequestId: "old" }).ok, true, "a request made before the lifecycle never blocks");
   assert.equal(ev({}, { commitmentCardId: "v2" }).code, "DONOR_COMMITTED");
   const resting = ev({}, { isAvailable: false, nextAvailableDate: new Date(T0 + 5 * 24 * H) });
   assert.equal(resting.code, "DONOR_RESTING");
   assert.equal(resting.until.toISOString(), new Date(T0 + 5 * 24 * H).toISOString());
   assert.equal(ev({}, { availabilitySwitch: false }).code, "DONOR_UNAVAILABLE");
   assert.equal(ev({}, { availabilitySwitch: null, isAvailable: false }).code, "DONOR_UNAVAILABLE");
-  assert.equal(ev({}, { acceptBlockedUntil: new Date(T0 + H) }).code, "DONOR_RESTRICTED");
-  assert.equal(ev({}, { acceptBlockedUntil: new Date(T0 - H) }).ok, true);
+  assert.equal(ev({}, { requestRestrictedUntil: new Date(T0 + H) }).code, "DONOR_RESTRICTED");
+  assert.equal(ev({}, { requestRestrictedUntil: new Date(T0 - H) }).ok, true);
   assert.equal(ev({ openV2Card: { _id: "c" } }).code, "ALREADY_REQUESTED");
   const blocked = ev({ lastRejectionAt: new Date(T0 - 23 * H) });
   assert.equal(blocked.code, "REJECTION_BLOCK");
@@ -54,7 +53,6 @@ test("create: Simple request with its own Unit and a Pending card to the donor",
   assert.equal(w.db.units.length, 1);
   assert.equal(w.db.cards.length, 1);
   const stored = w.db.cards[0];
-  assert.equal(stored.status, "lifecycle_v2");
   assert.equal(stored.engine, "v2");
   assert.equal(stored.lc.unitId, w.db.units[0]._id);
   assert.deepEqual(w.db.units[0].attemptCardIds, [stored._id]);
@@ -100,17 +98,13 @@ test("create: input refusals", async () => {
   assert.equal((await create(makeWorld(), { donorId: "ghost" })).code, "DONOR_NOT_FOUND");
 });
 
-test("create: duplicate refused while a card is open (D-3), never for an earlier request; a race gives 409", async () => {
+test("create: duplicate refused while a card is open (D-3); a race gives 409", async () => {
   const w = makeWorld();
   assert.equal((await create(w)).ok, true);
   const dup = await create(w);
   assert.equal(dup.status, 409);
   assert.equal(dup.code, "ALREADY_REQUESTED");
   assert.equal(w.db.cards.length, 1);
-
-  const w2 = makeWorld();
-  w2.db.earlier.push({ seekerId: w2.seeker, donorId: "donor1", _id: "old", status: "pending" });
-  assert.equal((await create(w2)).ok, true);
 
   const w3 = makeWorld();
   w3.repo.failNextCreateWithDuplicate = true;
@@ -183,12 +177,9 @@ test("authorization: role and stage decide; outsiders get 404", async () => {
   assert.equal((await act(w, w.donorUser, "missing", "accept")).status, 404);
 });
 
-test("Accept refused for a suspended or restricted donor", async () => {
+test("Accept refused for a suspended donor", async () => {
   const w = makeWorld();
   const { card } = await create(w);
-  w.db.donors[0].acceptBlockedUntil = new Date(T0 + 2 * H);
-  assert.equal((await act(w, w.donorUser, card.id, "accept")).code, "DONOR_RESTRICTED");
-  w.db.donors[0].acceptBlockedUntil = null;
   w.db.donors[0].isSuspended = true;
   assert.equal((await act(w, w.donorUser, card.id, "accept")).code, "DONOR_SUSPENDED");
 });
@@ -200,7 +191,10 @@ test("Can't Help Now on Pending: Rejected with a 24h block, then requestable aga
   const r = await act(w, w.donorUser, card.id, "cant_help_now", { reason: "Travelling" });
   assert.equal(r.card.final.status, FINAL.REJECTED);
   assert.deepEqual(r.next, ["find_another_donor"]);
-  assert.equal(w.db.cards[0].lc.final.cause, "Travelling"); // reason kept in history only
+  assert.equal(w.db.cards[0].lc.final.cause, "Travelling"); // kept in history; changes nothing else
+  const seen = (await w.svc.getCard({ userId: w.seeker, cardId: card.id })).card;
+  assert.equal(seen.final.reason, "Travelling");
+  assert.equal(seen.unitOpen, true); // Find Another Donor is offered while the Unit needs one
   assert.equal(w.db.cards[0].lc.final.byUserId, w.donorUser);
   w.advance(23);
   const blocked = await create(w);
@@ -299,15 +293,14 @@ test("every route needs sign-in; mutations check the app version and need an Ide
   const router = require("../routes/requestLifecycleRouter");
   const routes = router.stack.filter((l) => l.route).map((l) => ({ path: l.route.path, methods: Object.keys(l.route.methods), names: l.route.stack.map((s) => s.name) }));
   for (const r of routes) {
-    if (r.path === "/engine") continue;
     assert.equal(r.names[0], "protect", r.path);
     assert.equal(r.names.includes("requireSupportedAppVersion"), !r.methods.includes("get"), r.path);
-    // (an unnamed step is the hourly limit on requests sent to donors)
-    if (r.methods.includes("post")) assert.equal(r.names.filter((n) => n !== "<anonymous>")[2], "idempotency", r.path);
+    if (r.methods.includes("post")) assert.equal(r.names[2], "idempotency", r.path);
   }
-  const limited = routes.filter((r) => r.names.length > 2 && r.names[1] === "<anonymous>").map((r) => r.path);
+  // Routes that contact a donor have a guard after the idempotency check, so a repeat never counts
+  const limited = routes.filter((r) => r.names[2] === "idempotency" && r.names[3] === "<anonymous>" && r.names.length === 5).map((r) => r.path);
   assert.deepEqual(limited.sort(), ["/appointments/:id/units/:unitId/donor", "/campaigns/:id/units/:unitId/donor", "/requests", "/requests/:id/donors"]);
-  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/hide", "/cards/:id/problem-report", "/cards/:id/rating", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal", "/campaigns/:id", "/campaigns/:id/actions/:action", "/campaigns/:id/units/:unitId/donor", "/suggestions", "/appointments/:id", "/appointments/:id/date", "/appointments/:id/units/:unitId/donor"].sort());
+  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/hide", "/cards/:id/problem-report", "/cards/:id/rating", "/donor/release-all", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/send-limit", "/restrictions", "/restrictions/:id/appeal", "/campaigns/:id", "/campaigns/:id/actions/:action", "/campaigns/:id/units/:unitId/donor", "/suggestions", "/appointments/:id", "/appointments/:id/date", "/appointments/:id/units/:unitId/donor"].sort());
 });
 
 test("a card built by the service validates against the DonationRequest model", () => {
@@ -324,7 +317,6 @@ test("a card built by the service validates against the DonationRequest model", 
     seekerPhone: "0300",
     seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "12 Mall Road" },
     engine: "v2",
-    status: "lifecycle_v2",
     v2OpenPair: "a:b",
     lc,
   });
@@ -338,4 +330,53 @@ test("a card built by the service validates against the DonationRequest model", 
   const d = new Donor({ userId: oid(), fullName: "B", age: 30, gender: "m", bloodType: "O+", mobileNumber: "1", province: "P", district: "Lahore" });
   assert.equal(d.commitmentCardId, null);
   assert.equal(Donor.schema.path("commitmentCardId").instance, "ObjectId");
+});
+
+test("distance between the donor and the request (UI/UX G.5): both sides of a live card, never the coordinates", async () => {
+  const { makeWorld } = require("./helpers/lifecycleWorld");
+  const w = makeWorld();
+  const d = w.db.donors[0];
+  const seen = async (user, id) => (await w.svc.getCard({ userId: user, cardId: id })).card;
+  const send = (donorId, body = {}) => w.svc.createSimpleRequest({ seekerUserId: w.seeker, body: { donorId, bloodGroup: "O+", ...body } });
+  // An address without a place on the map: no distance
+  d.location = { latitude: 31.5204, longitude: 74.3587 };
+  const none = await send("donor1");
+  assert.equal(none.card.distance, null);
+  // Editing the request to an address with a place gives it on both sides
+  Object.assign(w.db.addresses[1], { coords: { latitude: 31.5497, longitude: 74.3436 } });
+  assert.equal((await w.svc.editRequest({ seekerUserId: w.seeker, requestId: none.request.id, body: { addressId: "addr2" } })).ok, true);
+  for (const u of [w.seeker, w.donorUser]) {
+    const card = await seen(u, none.card.id);
+    assert.deepEqual(card.distance, { km: 3.6, band: null });
+    assert.doesNotMatch(JSON.stringify(card), /31\.5/, "coordinates stay on the server");
+  }
+  // A donor who hides the exact distance is shown as a band
+  Object.assign(w.addDonor(2), { location: { latitude: 31.5204, longitude: 74.3587 }, showExactDistance: false });
+  const hidden = await send("donor2", { addressId: "addr2" });
+  assert.deepEqual(hidden.card.distance, { km: null, band: "2–5 km" });
+  // Every method carries it
+  const donors = [3, 4].map((n) => Object.assign(w.addDonor(n), { location: { latitude: 31.5204, longitude: 74.3587 } })._id);
+  const s = await send(undefined, { method: "streak", units: 2, donorIds: donors, addressId: "addr2" });
+  assert.equal(s.campaign.units[0].current.distance.km, 3.6);
+});
+
+test("an address keeps its place on the map only while its text stays the same", async () => {
+  const Address = require("../models/addressModel");
+  const ctl = require("../controllers/authController/addressController");
+  const keep = Address.findOneAndUpdate;
+  let set = null;
+  Address.findOneAndUpdate = async (_q, u) => ((set = u.$set), { _id: "a1" });
+  const put = async (body) => {
+    await ctl.updateAddress({ params: { id: "a1" }, user: { id: "u1" }, body }, { status: () => ({ json: () => {} }) });
+    return set;
+  };
+  try {
+    const at = { latitude: 31.5, longitude: 74.3 };
+    assert.deepEqual(await put({ city: "Lahore", coords: at }), { city: "Lahore", coords: at });
+    assert.deepEqual(await put({ city: "Multan" }), { city: "Multan", coords: { latitude: null, longitude: null } });
+    assert.deepEqual(await put({ phone: "0300", user: "someone-else", isPrimary: true }), { phone: "0300" });
+    assert.deepEqual((await put({ city: "X", coords: { latitude: 200, longitude: "a" } })).coords, { latitude: null, longitude: null });
+  } finally {
+    Address.findOneAndUpdate = keep;
+  }
 });

@@ -9,7 +9,7 @@ const Reservation = require("../../models/reservationModel");
 const members = require("./members");
 const activity = require("./activity");
 const v = require("./validation");
-const { isPublicBloodBank, listingModelFor } = require("./listing");
+const { isPublicListing, listingModelFor } = require("./listing");
 
 const GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 const DAY = 24 * 3600 * 1000;
@@ -69,7 +69,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
       isMain: !!b.isMain,
       status: b.status,
       licence: { number: b.licence.number, expiryDate: b.licence.expiryDate, daysLeft: daysBetween(today, b.licence.expiryDate) },
-      listed: !!(l && isPublicBloodBank(l)),
+      listed: !!(l && isPublicListing(l)),
       listingId: l ? String(l._id) : null,
       stock: can("inventory.view") ? stockView(l) : null,
       stockUpdatedAt: l ? l.stockUpdatedAt || null : null,

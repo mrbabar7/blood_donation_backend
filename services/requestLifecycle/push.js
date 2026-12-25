@@ -1,10 +1,10 @@
-// Best-effort Push for new-engine notifications (D-55: a failed Push never changes
+// Best-effort Push for request notifications (D-55: a failed Push never changes
 // a state and never loses the In-App record). Uses the app's existing push channel
-// and the recipient's notification preferences and quiet hours. The payload holds
+// and the recipient's notification preferences. The payload holds
 // identifiers only.
 function createPush({ loadUser, loadDonorPrefs, decide, sendPushNotification, emitToUser } = {}) {
   const deps = () => ({
-    loadUser: loadUser || ((id) => require("../../models/userMode").findById(id).select("fcmToken pushToken notificationPrefs quietHours").lean()),
+    loadUser: loadUser || ((id) => require("../../models/userMode").findById(id).select("fcmToken pushToken notificationPrefs").lean()),
     loadDonorPrefs:
       loadDonorPrefs || ((id) => require("../../models/formModel").Donor.findOne({ userId: id }).select("pushNotificationsEnabled").lean()),
     decide: decide || require("../../utils/notificationPrefs").decide,

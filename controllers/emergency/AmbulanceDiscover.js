@@ -1,20 +1,18 @@
 const { listDirectory } = require("../../utils/directoryList");
 const Ambulance = require("../../models/ambulanceModel");
-const { publicAmbulance } = require("../../services/organizations/listing");
+const { PUBLIC_LISTING_FILTER, publicListing } = require("../../services/organizations/listing");
 
-// Public directory — must only show admin-verified listings. Pagination, search and
+// Public directory of verified ambulance services. Pagination, search and
 // distance handling are shared across all four directories (utils/directoryList.js).
-// `bookable=1` lists only verified ambulance services that take requests in the app.
 const getAmbulances = async (req, res) => {
   try {
-    const bookable = req.query && req.query.bookable === "1";
     await listDirectory({
       Model: Ambulance,
-      key: bookable ? "ambulances:bookable" : "ambulances",
-      baseFilter: bookable ? { isVerified: true, organizationId: { $ne: null } } : { isVerified: true },
+      key: "ambulances",
+      baseFilter: { ...PUBLIC_LISTING_FILTER },
       req,
       res,
-      toPublic: publicAmbulance,
+      toPublic: publicListing,
     });
   } catch (err) {
     console.error("Error fetching ambulances directory:", err);

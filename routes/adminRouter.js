@@ -11,10 +11,8 @@ const {
 const { listV2Requests, getV2RequestDetail, getV2Counters } = require("../controllers/admin/lifecycleRequestsController");
 const lifecycleCases = require("../controllers/admin/lifecycleCasesController");
 const { evidenceUpload } = require("../middlewares/evidenceUpload");
-const { getVerificationQueue, approveVerification, rejectVerification } = require("../controllers/admin/verificationController");
 const { getAdminRegions, createRegion, updateRegion, deleteRegion } = require("../controllers/admin/regionsController");
 const { getAuditLog } = require("../controllers/admin/auditLogController");
-const { listAll, getEntry, updateEntry, deleteEntry, suspendEntry, restoreEntry, bulk: bulkDirectory } = require("../controllers/admin/directoriesController");
 const {
   listConversations, getThread, reply, markResolved, reopen, addNote, updateConversation, startConversation,
   getStats: getSupportStats, listCanned, createCanned, updateCanned, deleteCanned, listAgents,
@@ -97,11 +95,6 @@ router.get("/v2/restrictions", CASES, lifecycleCases.listRestrictions);
 router.post("/v2/restrictions/:id/lift", CASES, lifecycleCases.liftRestriction);
 router.post("/v2/restrictions/:id/appeal-decision", CASES, lifecycleCases.decideRestrictionAppeal);
 
-// Verification
-router.get("/verification-queue", requirePermission(PERMISSIONS.APPROVE_VERIFICATION), getVerificationQueue);
-router.post("/verification-queue/:type/:id/approve", requirePermission(PERMISSIONS.APPROVE_VERIFICATION), approveVerification);
-router.post("/verification-queue/:type/:id/reject", requirePermission(PERMISSIONS.APPROVE_VERIFICATION), rejectVerification);
-
 // Organization applications: review and verification (feature F2). Every action also
 // requires being the reviewer who claimed the application (services/organizations/review.js).
 const orgReview = require("../controllers/admin/organizationReviewController");
@@ -157,16 +150,7 @@ const convAdmin = require("../controllers/conversationController");
 router.get("/service-chat-reports", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminReports);
 router.get("/service-chat-reports/:id", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminReport);
 router.post("/service-chat-reports/:id/resolve", requirePermission(PERMISSIONS.MONITOR_CHATS), convAdmin.adminResolve);
-router.get("/chat-images/:messageId", requirePermission(PERMISSIONS.MONITOR_CHATS), require("../controllers/chatContextController").adminImage);
-
-// Directory management (ongoing, all statuses — not just new submissions)
-router.get("/directories/:type", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listAll);
-router.get("/directories/:type/:id", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getEntry);
-router.put("/directories/:type/:id", requirePermission(PERMISSIONS.MANAGE_DIRECTORIES), updateEntry);
-router.post("/directories/:type/bulk", requirePermission(PERMISSIONS.MANAGE_DIRECTORIES), bulkDirectory);
-router.post("/directories/:type/:id/suspend", requirePermission(PERMISSIONS.MANAGE_DIRECTORIES), suspendEntry);
-router.post("/directories/:type/:id/restore", requirePermission(PERMISSIONS.MANAGE_DIRECTORIES), restoreEntry);
-router.delete("/directories/:type/:id", requirePermission(PERMISSIONS.MANAGE_DIRECTORIES), deleteEntry);
+router.get("/chat-images/:messageId", requirePermission(PERMISSIONS.MONITOR_CHATS), require("../controllers/chatImageController").adminImage);
 
 // Regions
 router.get("/regions", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getAdminRegions);
