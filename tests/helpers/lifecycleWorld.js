@@ -127,6 +127,17 @@ function makeWorld() {
       const c = [...db.cards, ...db.earlier].find((x) => x._id === String(cid));
       c[role === "seeker" ? "seekerHiddenAt" : "donorDismissedAt"] = at;
     },
+    rateCard: async (cid, stars) => {
+      const c = db.cards.find((x) => x._id === String(cid));
+      if (!c || c.isRated) return false;
+      Object.assign(c, { isRated: true, rating: stars });
+      return true;
+    },
+    addDonorRating: async (did, stars) => {
+      const d = db.donors.find((x) => x._id === String(did));
+      const total = d.totalRatings || 0;
+      Object.assign(d, { rating: Math.round((((d.rating || 0) * total + stars) / (total + 1)) * 100) / 100, totalRatings: total + 1 });
+    },
     hideCampaign: async (rid, at) => Object.assign(db.requests.find((r) => r._id === String(rid)), { seekerHiddenAt: at }),
     listOpenCardsOfSeeker: async (uid) => copy(db.cards.filter((c) => c.seekerId === String(uid) && !c.lc.final.status)),
     listOpenCardsOfDonor: async (donorId, except) =>

@@ -164,3 +164,25 @@ test("startup clears only the old deletion date", async (t) => {
   assert.equal(after.expireAt, null);
   assert.equal(after.status, before.status);
 });
+
+test("a completed card can be rated once; ratings sent together both count", async (t) => {
+  if (skip(t)) return;
+  const d = await donor();
+  await M.Donor.updateOne({ _id: d.id }, { rating: 4, totalRatings: 1 });
+  const s = await seeker();
+  const open = await send(s, d);
+  assert.equal((await svc.rateDonor({ userId: s, cardId: open.id, stars: 5 })).code, "NOT_COMPLETED");
+  await svc.act({ userId: s, cardId: open.id, action: "cancel_request" });
+  const { id } = await complete(s, d);
+  assert.equal((await svc.getCard({ userId: s, cardId: id })).card.rating.stars, null);
+  assert.equal((await svc.getCard({ userId: d.userId, cardId: id })).card.rating, null, "the donor is not asked");
+  for (const stars of [0, 6, 2.5, NaN]) assert.equal((await svc.rateDonor({ userId: s, cardId: id, stars })).code, "INVALID_RATING");
+  assert.equal((await svc.rateDonor({ userId: d.userId, cardId: id, stars: 5 })).code, "NOT_FOUND");
+  const both = await Promise.all([1, 2].map(() => svc.rateDonor({ userId: s, cardId: id, stars: 5 })));
+  assert.deepEqual(both.map((r) => r.code || "ok").sort(), ["ALREADY_RATED", "ok"]);
+  const { createMongoRepo } = require("../services/requestLifecycle/repo");
+  await Promise.all([createMongoRepo().addDonorRating(d.id, 3), createMongoRepo().addDonorRating(d.id, 4)]);
+  const after = await M.Donor.findById(d.id).lean();
+  assert.deepEqual([after.totalRatings, after.rating], [4, 4]);
+  assert.equal((await svc.getCard({ userId: s, cardId: id })).card.rating.stars, 5);
+});

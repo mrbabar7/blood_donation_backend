@@ -130,7 +130,7 @@ test("the /v2 router is mounted and serves every request screen", () => {
   assert.match(server, /app\.use\("\/v2", requestLifecycleRouter\)/);
   const router = require("../routes/requestLifecycleRouter");
   const routes = router.stack.filter((l) => l.route).map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`);
-  assert.deepEqual(routes, ["get /engine", "post /requests", "patch /requests/:id", "get /cards/:id", "post /cards/:id/actions/:action", "post /requests/:id/donors", "post /donor/release-all", "get /cards", "get /home", "post /cards/:id/hide", "post /cards/:id/problem-report", "post /cards/:id/evidence", "post /cards/:id/appeal", "get /restrictions", "post /restrictions/:id/appeal", "get /suggestions", "get /campaigns/:id", "post /campaigns/:id/actions/:action", "post /campaigns/:id/units/:unitId/donor", "get /appointments/:id", "post /appointments/:id/date", "post /appointments/:id/units/:unitId/donor"]);
+  assert.deepEqual(routes, ["get /engine", "post /requests", "patch /requests/:id", "get /cards/:id", "post /cards/:id/actions/:action", "post /requests/:id/donors", "post /donor/release-all", "get /cards", "get /home", "post /cards/:id/hide", "post /cards/:id/rating", "post /cards/:id/problem-report", "post /cards/:id/evidence", "post /cards/:id/appeal", "get /restrictions", "post /restrictions/:id/appeal", "get /suggestions", "get /campaigns/:id", "post /campaigns/:id/actions/:action", "post /campaigns/:id/units/:unitId/donor", "get /appointments/:id", "post /appointments/:id/date", "post /appointments/:id/units/:unitId/donor"]);
 });
 
 // ---------------------------------------------------------------- idempotency

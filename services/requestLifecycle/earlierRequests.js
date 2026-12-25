@@ -9,6 +9,7 @@
 // Old statuses with one clear equivalent in the approved list (FD 4.2) are shown with
 // it. Every other old request, unfinished ones included, is shown as "Closed" instead
 // of guessing an outcome that never happened.
+const { areaOf } = require("./view");
 const { ENGINE_V2, FINAL, fixture } = require("./statuses");
 
 const CLOSED = "earlier_closed";
@@ -95,11 +96,14 @@ function earlierCardView(request, role, { donor = null } = {}) {
     notes: "",
     requestEdit: null,
     case: null,
+    requestAgainAt: null,
+    availableAgainAt: null,
+    rating: null,
     campaign: null,
     seeker: { id: String(request.seekerId), name: request.seekerName || "", phone: seekerSees ? request.seekerPhone || "" : "" },
     location: { province: loc.province || "", city: loc.city || "", addressLine: seekerSees ? loc.addressLine || "" : "" },
     donor: donor
-      ? { id: String(donor._id), name: donor.fullName || "", bloodType: donor.bloodType || "", phone: seekerSees ? "" : donor.mobileNumber || "" }
+      ? { id: String(donor._id), name: donor.fullName || "", bloodType: donor.bloodType || "", area: areaOf(donor), phone: seekerSees ? "" : donor.mobileNumber || "" }
       : { id: String(request.donorId) },
   };
 }

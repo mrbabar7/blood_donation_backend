@@ -4,6 +4,8 @@
 // seeker's phone and full address, and the donor's phone, only from Arrangement
 // Confirmed (Q-DISC-2, owner decision of 20 Dec 2026).
 const sm = require("./stateMachine");
+const { FINAL } = require("./statuses");
+const { T } = require("./timers");
 const { formatPktClock, pktDateKey } = require("../../utils/pkt");
 
 // Actions the API serves so far. Later Phase 1 steps add to this list; an action
@@ -39,6 +41,10 @@ const SERVED_ACTIONS = new Set([
   "i_have_donated",
 ]);
 
+const COMPLETED = [FINAL.COMPLETED_SEEKER_CONFIRMED, FINAL.COMPLETED_ADMIN_VERIFIED];
+/** The donor's public area, the one shown in donor search. */
+const areaOf = (donor) => [donor.district, donor.province].filter(Boolean).join(", ");
+
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 
 function deadlineView(lc, now) {
@@ -59,6 +65,7 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
   const revealed = !!card.contactRevealedAt;
   const loc = card.seekerLocation || {};
   const seekerSees = role === "seeker";
+  const final = (lc.final && lc.final.status) || null;
   return {
     id: String(card._id),
     engine: "v2",
@@ -111,6 +118,12 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     contactShared: revealed,
     // Footer: Help on every card; Report a Problem from Accepted onward (RL-95).
     canReportProblem: !!lc.acceptedAt,
+    // K.3 final cards: until when this donor can't be asked again, and when a donor who
+    // donated can receive requests again.
+    requestAgainAt: seekerSees && final === FINAL.REJECTED && lc.final.at ? iso(new Date(new Date(lc.final.at).getTime() + T.REJECTION_BLOCK)) : null,
+    availableAgainAt: !seekerSees && COMPLETED.includes(final) && donor ? iso(donor.nextAvailableDate) : null,
+    // The seeker may rate the donor once, after a completed donation.
+    rating: seekerSees && COMPLETED.includes(final) ? { stars: card.isRated ? card.rating : null } : null,
     seeker: {
       id: String(card.seekerId),
       name: card.seekerName || "",
@@ -126,10 +139,11 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
           id: String(donor._id),
           name: donor.fullName || "",
           bloodType: donor.bloodType || "",
+          area: areaOf(donor),
           phone: !seekerSees || revealed ? donor.mobileNumber || "" : "",
         }
       : { id: String(card.donorId) },
   };
 }
 
-module.exports = { cardView, deadlineView, SERVED_ACTIONS };
+module.exports = { areaOf, COMPLETED, cardView, deadlineView, SERVED_ACTIONS };
