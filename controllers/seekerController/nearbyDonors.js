@@ -36,29 +36,9 @@ const {
   seekabilityStages,
   shapeNearbyDonor,
 } = require("../../utils/nearbyDonors");
-const { isLifecycleV2Enabled } = require("../../services/requestLifecycle/flag");
 
 const toId = (v) => (v instanceof mongoose.Types.ObjectId ? v : new mongoose.Types.ObjectId(String(v)));
 const USER_FIELDS = "isOnline lastSeen profilePicture";
-
-// Latest non-cancelled request this seeker has against each donor on the page.
-async function requestMapFor(seekerId, donorIds) {
-  if (!donorIds.length) return new Map();
-  const rows = await DonationRequest.find({ seekerId, donorId: { $in: donorIds } })
-    .sort({ createdAt: -1 })
-    .select("donorId status contactRevealedAt")
-    .lean();
-  const map = new Map();
-  const seen = new Set();
-  rows.forEach((r) => {
-    const key = String(r.donorId);
-    if (seen.has(key)) return;
-    seen.add(key);
-    // A legacy cancelled request reverts the card to the normal "Notify" state.
-    if (r.status !== "cancelled_by_seeker") map.set(key, r);
-  });
-  return map;
-}
 
 exports.getNearbyDonors = async (req, res) => {
   try {
@@ -67,8 +47,6 @@ exports.getNearbyDonors = async (req, res) => {
       return res.status(400).json({ success: false, code: parsed.code, message: parsed.message });
     }
     const p = parsed.params;
-    // Seekability exists only with the new Request Lifecycle on; otherwise the usual order
-    if (p.sortBy === "seekability" && !(await isLifecycleV2Enabled())) p.sortBy = "distance";
 
     // A blood group is REQUIRED. Without one the feed is an empty list - never "all donors"
     // (Seeker Home shows nothing until the seeker picks a group; every other caller sends one).
@@ -106,7 +84,7 @@ exports.getNearbyDonors = async (req, res) => {
         const [lng, lat] = donor.geo.coordinates;
         rows.push({
           donor,
-          // Same haversine + rounding the legacy endpoint returned.
+          // Same haversine + rounding /seeker/search returns.
           distanceKmValue: Math.round(distanceKm(p.seeker.lat, p.seeker.lng, lat, lng) * 10) / 10,
         });
       });
@@ -152,14 +130,8 @@ exports.getNearbyDonors = async (req, res) => {
     // ---- enrich + shape ----------------------------------------------------
     const donorDocs = rows.map((r) => r.donor);
     await Donor.populate(donorDocs, { path: "userId", select: USER_FIELDS });
-    const requestMap = await requestMapFor(
-      currentUserId,
-      donorDocs.map((d) => d._id),
-    );
     const now = new Date();
-    const donors = rows.map(({ donor, distanceKmValue }) =>
-      shapeNearbyDonor(donor, { request: requestMap.get(String(donor._id)) || null, now, distanceKmValue }),
-    );
+    const donors = rows.map(({ donor, distanceKmValue }) => shapeNearbyDonor(donor, { now, distanceKmValue }));
 
     // Resting cards need to know whether THIS seeker already asked to be told
     // when the donor returns (one batched query for the whole page), and donors

@@ -165,7 +165,7 @@ test("shaping: allow-listed fields only, privacy band, resting window, phone gat
     geo: { type: "Point", coordinates: [2, 1] },
     email: "x@y.z",
   };
-  const out = shapeNearbyDonor(donor, { request: null, now: new Date(), distanceKmValue: 3.4 });
+  const out = shapeNearbyDonor(donor, { now: new Date(), distanceKmValue: 3.4 });
   assert.equal(out.isAvailable, false);
   assert.ok(out.daysRemaining >= 3);
   assert.equal(out.distanceKm, null);
@@ -173,12 +173,7 @@ test("shaping: allow-listed fields only, privacy band, resting window, phone gat
   assert.equal(out.mobileNumber, null);
   for (const leaked of ["location", "geo", "email", "showExactDistance"]) assert.equal(leaked in out, false);
   // Owner rule (Phase 0 review): the donor's phone is hidden from the seeker until
-  // Arrangement Confirmed (contactRevealedAt), not from Accepted.
-  const accepted = shapeNearbyDonor(donor, { request: { _id: "r1", status: "accepted" }, now: new Date(), distanceKmValue: null });
-  assert.equal(accepted.mobileNumber, null);
-  const confirmed = shapeNearbyDonor(donor, { request: { _id: "r1", status: "accepted", contactRevealedAt: new Date() }, now: new Date(), distanceKmValue: null });
-  assert.equal(confirmed.mobileNumber, "0300");
-  assert.equal(accepted.requestId, "r1");
+  // Arrangement Confirmed. The donor list never carries it; the request card does (view.js).
 });
 
 test("compensation donors are excluded by the query unless the seeker opts in", () => {
@@ -202,7 +197,7 @@ test("shapeNearbyDonor exposes the resting flag and return date only while resti
   const base = { _id: "d9", userId: "u9", fullName: "R", bloodType: "A+", district: "Lahore", rating: 0, totalRatings: 0 };
   const resting = shapeNearbyDonor(
     { ...base, isAvailable: false, nextAvailableDate: new Date("2026-12-03T10:00:00Z") },
-    { request: null, now, distanceKmValue: null },
+    { now, distanceKmValue: null },
   );
   assert.equal(resting.isResting, true);
   assert.equal(resting.isAvailable, false);
@@ -211,13 +206,13 @@ test("shapeNearbyDonor exposes the resting flag and return date only while resti
 
   const lagging = shapeNearbyDonor(
     { ...base, isAvailable: false, availabilityReconciled: false, nextAvailableDate: new Date("2026-10-20T10:00:00Z") },
-    { request: null, now, distanceKmValue: null },
+    { now, distanceKmValue: null },
   );
   assert.equal(lagging.isResting, false);
   assert.equal(lagging.isAvailable, true);
   assert.equal(lagging.nextAvailableDate, null);
 
-  const active = shapeNearbyDonor({ ...base, isAvailable: true }, { request: null, now, distanceKmValue: null });
+  const active = shapeNearbyDonor({ ...base, isAvailable: true }, { now, distanceKmValue: null });
   assert.equal(active.isResting, false);
   assert.equal(active.nextAvailableDate, null);
 });

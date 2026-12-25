@@ -13,7 +13,6 @@ const crypto = require("crypto");
 const { validCoord } = require("./geo");
 const { effectiveAvailability } = require("./donorAvailability");
 const { escapeRegex, exactAreaRegex, NEARBY_RADIUS_KM } = require("./donorMatching");
-const { donorPhoneForSeeker } = require("../services/requestPrivacy");
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 50;
@@ -219,9 +218,8 @@ function voluntaryFirstStages({ distanceField = null } = {}) {
 
 /**
  * Sort by Seekability (D-23, D-25; approved 21 Dec 2026): 100% - 10 points per open
- * request (new-engine Pending and Accepted cards, On Hold included; legacy Pending,
- * Accepted and On Hold), floor 10%. Donors whose percentage is hidden (committed in
- * the legacy engine, resting) sort last. Voluntary donors still come first; distance
+ * request (Pending and Accepted cards, On Hold included), floor 10%. Donors whose
+ * percentage is hidden (resting) sort last. Voluntary donors still come first; distance
  * (geo) or online/available (area) breaks ties, then _id for stable offset cursors.
  * Same formula as services/requestLifecycle/seekability.js.
  */
@@ -238,14 +236,7 @@ function seekabilityStages({ distanceField = null } = {}) {
         let: { d: "$_id" },
         pipeline: [
           { $match: { $expr: { $eq: ["$donorId", "$$d"] } } },
-          {
-            $match: {
-              $or: [
-                { engine: "v2", "lc.final.status": null, "lc.stage": { $in: ["pending", "accepted"] } },
-                { engine: { $ne: "v2" }, status: { $in: ["pending", "accepted", "on_hold"] } },
-              ],
-            },
-          },
+          { $match: { engine: "v2", "lc.final.status": null, "lc.stage": { $in: ["pending", "accepted"] } } },
           { $count: "n" },
         ],
         as: "_openRows",
@@ -256,7 +247,7 @@ function seekabilityStages({ distanceField = null } = {}) {
         _isComp: { $cond: [{ $eq: ["$donorType", "COMPENSATION"] }, 1, 0] },
         _seek: {
           $cond: [
-            { $or: [{ $ne: [{ $ifNull: ["$activeDonationRequestId", null] }, null] }, { $gt: [{ $ifNull: ["$nextAvailableDate", null] }, now] }] },
+            { $gt: [{ $ifNull: ["$nextAvailableDate", null] }, now] },
             -1,
             { $max: [10, { $subtract: [100, { $multiply: [10, { $ifNull: [{ $first: "$_openRows.n" }, 0] }] }] }] },
           ],
@@ -325,7 +316,7 @@ function donorTypeFields(donor) {
 // Explicit allow-list: the card never needs the donor's raw GPS, e-mail or
 // phone. (The older /seeker/search returns the whole document, including the
 // exact coordinates of donors who switched "Show exact distance" off.)
-function shapeNearbyDonor(donor, { request, now, distanceKmValue }) {
+function shapeNearbyDonor(donor, { now, distanceKmValue }) {
   // Single shared rule (utils/donorAvailability.js): resting while the stored
   // window is in the future, and a window that already ended is treated as
   // available even if the scheduled job has not caught up yet.
@@ -349,10 +340,9 @@ function shapeNearbyDonor(donor, { request, now, distanceKmValue }) {
     daysRemaining,
     rating: donor.rating || 0,
     totalRatings: donor.totalRatings || 0,
-    requestStatus: request ? request.status : null,
-    requestId: request ? String(request._id) : null,
-    // Hidden until Arrangement Confirmed (both directions).
-    mobileNumber: donorPhoneForSeeker(request, donor),
+    // The seeker's own open request is in `lifecycle` (services/requestLifecycle/discovery.js).
+    // A donor's phone is only ever on the request card, from Arrangement Confirmed.
+    mobileNumber: null,
     distanceKm: distanceKmValue == null ? null : distanceKmValue,
     distanceBand: null,
     ...donorTypeFields(donor),

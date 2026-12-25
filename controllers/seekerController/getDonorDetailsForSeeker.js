@@ -7,6 +7,8 @@ const { getRecoveryDays } = require("../../config/recoveryPolicy");
 const { buildAvailability, reachedMilestones } = require("../../utils/donorAvailability");
 const { reconcileDonorAvailability } = require("../../services/donorAvailabilityService");
 const { alertStateOf, availabilityFor } = require("../../services/availabilityAlerts");
+const { attachLifecycleState } = require("../../services/requestLifecycle/discovery");
+const { completedFilter, COMPLETED_AT } = require("../../services/requestLifecycle/earlierRequests");
 const { haversineKm, validCoord } = require("../../utils/geo");
 const { distanceBand } = require("../../utils/nearbyDonors");
 
@@ -45,26 +47,27 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
     const now = new Date();
     const donorId = donor._id;
 
-    let activeRequest = await DonationRequest.findOne({
-      seekerId,
-      donorId,
-    }).sort({ createdAt: -1 });
-    // Legacy cancelled request -> profile shows the normal "Notify" state.
-    if (activeRequest && activeRequest.status === "cancelled_by_seeker") activeRequest = null;
+    // This seeker's open request with the donor, the donor's workload and Seekability:
+    // the same state as on the donor cards (services/requestLifecycle/discovery.js).
+    const [{ lifecycle = null }] = await attachLifecycleState(seekerId, [donor.toObject()]);
+    const openCard = lifecycle && lifecycle.openCardId
+      ? await DonationRequest.findById(lifecycle.openCardId).select("contactRevealedAt").lean()
+      : null;
 
-    const completedFilter = { donorId, status: "completed" };
+    const rated = { donorId, ...completedFilter(), isRated: true, rating: { $gte: 1 } };
     const [donationCount, recentLogs, ratingRows, recentRatings, subscription, higherInCity] = await Promise.all([
       DonationLog.countDocuments({ donorId }),
       DonationLog.find({ donorId }).sort({ date: -1 }).limit(TIMELINE_LIMIT).select("date requestId").lean(),
       DonationRequest.aggregate([
-        { $match: { ...completedFilter, isRated: true, rating: { $gte: 1 } } },
+        { $match: rated },
         { $group: { _id: "$rating", count: { $sum: 1 } } },
       ]),
-      DonationRequest.find({ ...completedFilter, isRated: true, rating: { $gte: 1 } })
-        .sort({ completedAt: -1 })
-        .limit(RECENT_REVIEWS)
-        .select("rating completedAt seekerLocation.city")
-        .lean(),
+      DonationRequest.aggregate([
+        { $match: rated },
+        { $project: { rating: 1, "seekerLocation.city": 1, completedAt: COMPLETED_AT } },
+        { $sort: { completedAt: -1 } },
+        { $limit: RECENT_REVIEWS },
+      ]),
       AvailabilitySubscription.findOne({ seekerId, donorId }).select("subscribedAt notifiedAt cancelledAt").lean(),
       donor.livesSaved > 0
         ? Donor.countDocuments({ district: donor.district, isSuspended: { $ne: true }, livesSaved: { $gt: donor.livesSaved } })
@@ -129,10 +132,9 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
       lastDonationDate: availability.lastDonationDate,
       nextAvailableDate: availability.nextAvailableDate,
       memberSince: donor.createdAt || null,
-      requestStatus: activeRequest ? activeRequest.status : null,
-      requestId: activeRequest ? String(activeRequest._id) : null,
+      lifecycle,
       // Hidden until Arrangement Confirmed (both directions).
-      mobileNumber: donorPhoneForSeeker(activeRequest, donor),
+      mobileNumber: donorPhoneForSeeker(openCard, donor),
 
       availability,
       distanceKm,

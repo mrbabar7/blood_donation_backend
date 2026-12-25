@@ -9,6 +9,8 @@ const { revokeAllForUser } = require("../../utils/sessionService");
 const { emitToUser } = require("../../services/socketService");
 const { writeAuditLog } = require("./auditLogController");
 
+const { statusNameOf } = require("../../services/requestLifecycle/earlierRequests");
+const requestSummary = (r) => ({ requestStatus: r ? statusNameOf(r) : null, bloodType: r ? r.requestedBloodType : null });
 const isId = (v) => mongoose.isValidObjectId(v);
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -50,7 +52,7 @@ exports.listConversations = async (req, res) => {
     const [users, flagCounts, requests] = await Promise.all([
       User.find({ _id: { $in: userIds } }).select("name profilePicture isBanned chatMutedUntil").lean(),
       ChatFlag.aggregate([{ $match: { requestId: { $in: reqIds }, status: "open" } }, { $group: { _id: "$requestId", n: { $sum: 1 } } }]),
-      DonationRequest.find({ _id: { $in: reqIds } }).select("status bloodType").lean(),
+      DonationRequest.find({ _id: { $in: reqIds } }).select("status engine lc requestedBloodType").lean(),
     ]);
     const uMap = new Map(users.map((u) => [String(u._id), u]));
     const fMap = new Map(flagCounts.map((f) => [String(f._id), f.n]));
@@ -62,7 +64,7 @@ exports.listConversations = async (req, res) => {
         requestId: r._id, lastAt: r.lastAt, lastText: String(r.lastText || "").slice(0, 120), messageCount: r.count,
         participants: [uMap.get(String(r.a)), uMap.get(String(r.b))].filter(Boolean),
         openFlags: fMap.get(String(r._id)) || 0,
-        requestStatus: rMap.get(String(r._id))?.status || null, bloodType: rMap.get(String(r._id))?.bloodType || null,
+        ...requestSummary(rMap.get(String(r._id))),
       })),
       pagination: { currentPage: page, totalPages: Math.ceil((totalAgg[0]?.n || 0) / limit) || 1, total: totalAgg[0]?.n || 0 },
     });
@@ -83,7 +85,7 @@ exports.getConversation = async (req, res) => {
     const [users, flags, request, donors] = await Promise.all([
       User.find({ _id: { $in: ids } }).select("name email phone profilePicture isBanned isOnline chatMutedUntil chatMuteReason chatWarnings").lean(),
       ChatFlag.find({ requestId }).sort({ createdAt: -1 }).lean(),
-      DonationRequest.findById(requestId).select("status bloodType hospitalName seekerName createdAt").lean(),
+      DonationRequest.findById(requestId).select("status engine lc requestedBloodType seekerName createdAt").lean(),
       Donor.find({ userId: { $in: ids } }).select("userId bloodType").lean(),
     ]);
     const donorSet = new Set(donors.map((d) => String(d.userId)));
@@ -96,7 +98,9 @@ exports.getConversation = async (req, res) => {
       messages,
       users: users.map((u) => ({ ...u, role: donorSet.has(String(u._id)) ? "donor" : "seeker" })),
       flags,
-      request: request || null,
+      request: request
+        ? { _id: request._id, status: statusNameOf(request), bloodType: request.requestedBloodType, seekerName: request.seekerName, createdAt: request.createdAt }
+        : null,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

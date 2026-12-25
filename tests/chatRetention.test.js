@@ -1,6 +1,5 @@
 // Chat history retention and read-only final chats (data-integrity fix P-2).
-// Runs the real chatController / chatCleanupService / chatCleanupCron against
-// in-memory fakes: no database needed.
+// Runs the real chatController against in-memory fakes: no database needed.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -12,7 +11,7 @@ const abs = (p) => path.join(root, p);
 const hex = (n) => n.toString(16).padStart(24, "0");
 
 // ---- fakes -----------------------------------------------------------------------
-const calls = { messageDelete: 0, imageDelete: 0, cronSchedule: 0, chatDeletionUpserts: [], emits: [] };
+const calls = { messageDelete: 0, imageDelete: 0, chatDeletionUpserts: [], emits: [] };
 const SEEKER = hex(1);
 const DONOR_USER = hex(2);
 const DONOR_DOC = hex(3);
@@ -107,11 +106,6 @@ const stubs = {
     ImageUploadError: class extends Error {},
   },
   [abs("controllers/notificationController.js")]: { createNotification: async () => {} },
-  "node-cron": {
-    schedule: () => {
-      calls.cronSchedule++;
-    },
-  },
 };
 const origLoad = Module._load;
 Module._load = function (request, parent, ...rest) {
@@ -125,9 +119,6 @@ Module._load = function (request, parent, ...rest) {
 };
 
 const chat = require("../controllers/chatController");
-const cleanup = require("../services/chatCleanupService");
-const initChatCleanupCron = require("../services/chatCleanupCron");
-const constants = require("../services/donationLifecycle/constants");
 
 const res = () => {
   const r = { statusCode: 200, body: null };
@@ -136,46 +127,13 @@ const res = () => {
   return r;
 };
 const reqAs = (userId, params = {}, body = {}, query = {}) => ({ user: { _id: userId }, params, body, query });
+// An open card for "open"; any other status is a request made before the Request Lifecycle.
 const addRequest = (n, status) => {
-  const r = { _id: hex(100 + n), seekerId: SEEKER, donorId: DONOR_DOC, status, updatedAt: new Date(Date.now() - n * 1000) };
+  const card = status === "open" ? { engine: "v2", status: "lifecycle_v2", lc: { stage: "arrangement_confirmed", acceptedAt: new Date(), holdReasons: [], final: { status: null } } } : { status };
+  const r = { _id: hex(100 + n), seekerId: SEEKER, donorId: DONOR_DOC, ...card, updatedAt: new Date(Date.now() - n * 1000) };
   requests.set(r._id, r);
   return r._id;
 };
-
-test("status sets: final statuses are readable but not writable", () => {
-  const { CHAT_WRITABLE_STATUSES, CHAT_READABLE_STATUSES, CHAT_READ_ONLY_STATUSES } = constants;
-  for (const s of ["completed", "released", "auto_released", "donor_unable", "reported"]) {
-    assert.ok(CHAT_READABLE_STATUSES.includes(s), s);
-    assert.ok(!CHAT_WRITABLE_STATUSES.includes(s), s);
-    assert.ok(CHAT_READ_ONLY_STATUSES.includes(s), s);
-  }
-  for (const s of ["accepted", "locked", "on_hold", "donation_started", "seeker_not_yet", "donation_agreed"]) {
-    assert.ok(CHAT_WRITABLE_STATUSES.includes(s), s);
-  }
-  for (const s of ["pending", "rejected", "expired"]) assert.ok(!CHAT_READABLE_STATUSES.includes(s), s);
-});
-
-test("D1/D2/D3: the purge helpers no longer delete anything", async () => {
-  calls.messageDelete = 0;
-  calls.imageDelete = 0;
-  assert.equal(await cleanup.purgeMessagesForRequest(hex(9)), 0);
-  assert.equal(await cleanup.purgeMessagesForRequests([hex(9)]), 0);
-  const request = { _id: hex(9), save: async () => assert.fail("must not stamp chatDeletedAt") };
-  await cleanup.deleteChatForRequest(request, "completed", {});
-  assert.equal(calls.messageDelete, 0);
-  assert.equal(calls.imageDelete, 0);
-});
-
-test("D2: the daily chat-deletion job is not scheduled", () => {
-  calls.cronSchedule = 0;
-  initChatCleanupCron();
-  assert.equal(calls.cronSchedule, 0);
-});
-
-test("D1: completing a donation no longer calls the chat purge", () => {
-  const src = fs.readFileSync(abs("controllers/seekerController/completeDonation.js"), "utf8");
-  assert.ok(!/deleteChatForRequest|purgeMessages|chatCleanupService/.test(src));
-});
 
 test("no hard-delete of chat messages remains anywhere in the server code", () => {
   const offenders = [];
@@ -220,7 +178,7 @@ test("pending requests stay closed (unchanged rule)", async () => {
 });
 
 test("merged view: new messages target the active request, not a finished one", async () => {
-  const active = addRequest(5, "donation_agreed"); // older update
+  const active = addRequest(5, "open"); // older update
   const done = addRequest(3, "completed"); // newer update
   const r = res();
   await chat.getUserMessages(reqAs(SEEKER, { otherUserId: DONOR_USER }, {}, { limit: "10" }), r);

@@ -13,12 +13,8 @@ const compression = require("compression");
 const db = require("./config/db");
 require("./config/firebaseAdmin");
 const { initSocket } = require("./services/socketService");
-const initChatCleanupCron = require("./services/chatCleanupCron");
 const initDonorAvailabilityCron = require("./services/donorAvailabilityCron");
 const initLicenceExpiryCron = require("./services/organizations/licenceExpiryCron");
-const {
-  initDonationLifecycleJobs,
-} = require("./services/donationLifecycle/jobs");
 const { startCallExpirySweeper } = require("./services/callLifecycleService");
 
 // Routes
@@ -28,7 +24,6 @@ const addressRouter = require("./routes/addressRouter");
 const userRouter = require("./routes/userRouter");
 const donorRoutes = require("./routes/donorRoutes");
 const seekerRouter = require("./routes/seekerRouter");
-const historyRouter = require("./routes/historyRouter");
 const requestLifecycleRouter = require("./routes/requestLifecycleRouter");
 const googleSignup = require("./routes/googleSignup");
 const formRoutes = require("./routes/formRouter");
@@ -124,15 +119,11 @@ app.use("/ready", (req, res) => {
 if (
   String(process.env.RUN_BACKGROUND_JOBS || "true").toLowerCase() !== "false"
 ) {
-  initChatCleanupCron();
   initDonorAvailabilityCron();
   initLicenceExpiryCron();
 }
-// Durable 12-hour request expiry + "Mark Complete" reminders (services/donationLifecycle/).
-initDonationLifecycleJobs();
-// New Request Lifecycle deadlines (engine "v2"). Each tick does nothing while the
-// REQUEST_LIFECYCLE_V2 switch is off.
-require("./services/requestLifecycle/worker").initLifecycleV2Worker();
+// Request Lifecycle deadlines, reminders and campaign triggers.
+require("./services/requestLifecycle/worker").initLifecycleWorker();
 // Durable ring-window expiry: unanswered calls (45 s) become "missed", across restarts.
 startCallExpirySweeper();
 
@@ -157,8 +148,9 @@ app.use("/addresses", addressRouter);
 app.use("/user", userRouter);
 app.use("/donors", donorRoutes);
 app.use("/seeker", seekerRouter);
-app.use("/history", historyRouter);
-// New Request Lifecycle (Phase 1). Behind the REQUEST_LIFECYCLE_V2 switch, OFF by default.
+// The previous history screen; app builds that still open it are asked to update.
+app.use("/history", require("./middlewares/authMiddleware").protect, require("./middlewares/requestActionVersionGate").retiredRequestEndpoint);
+// Request Lifecycle: the blood requests of every seeker and donor.
 app.use("/v2", requestLifecycleRouter);
 app.use("/notifications", donorRoutes);
 app.use("/forms", formRoutes);

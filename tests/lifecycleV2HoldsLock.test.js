@@ -90,14 +90,6 @@ test("Lock race: a donor can hold only one Lock; the loser is refused and nothin
   assert.equal(w.db.units.find((u) => u._id === a.unitId).state, "open");
 });
 
-test("Legacy commitment blocks Choose in the new engine (TB-3)", async () => {
-  const { w, a } = await donorWithTwoSeekers();
-  w.db.donors[0].activeDonationRequestId = "legacy-request";
-  const r = await act(w, w.donorUser, a.id, "choose");
-  assert.equal(r.reason, "DONOR_COMMITTED");
-  assert.equal(w.db.donors[0].commitmentCardId, null);
-});
-
 test("Lost compare-and-set after the claims: Lock and Unit are given back", async () => {
   const { w, a } = await donorWithTwoSeekers();
   w.repo.loseNextCas = true;

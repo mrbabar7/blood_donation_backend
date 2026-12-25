@@ -8,7 +8,6 @@ const { getDashboard } = require("../controllers/admin/dashboardController");
 const {
   listDonors, getDonorDetail, updateDonorControls, flagDonor, suspendDonor, reinstateDonor,
 } = require("../controllers/admin/donorsController");
-const { listRequests, getRequestDetail, rebroadcastRequest } = require("../controllers/admin/requestsController");
 const { listV2Requests, getV2RequestDetail, getV2Counters } = require("../controllers/admin/lifecycleRequestsController");
 const lifecycleCases = require("../controllers/admin/lifecycleCasesController");
 const { evidenceUpload } = require("../middlewares/evidenceUpload");
@@ -77,9 +76,6 @@ router.post("/donors/:id/suspend", requirePermission(PERMISSIONS.MANAGE_DONORS),
 router.post("/donors/:id/reinstate", requirePermission(PERMISSIONS.MANAGE_DONORS), reinstateDonor);
 
 // Requests
-router.get("/requests", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listRequests);
-router.get("/requests/:id", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getRequestDetail);
-router.post("/requests/:id/rebroadcast", requirePermission(PERMISSIONS.SEND_BROADCASTS), rebroadcastRequest);
 // New Request Lifecycle monitoring (read-only, Phase 1 Step 9)
 router.get("/v2/requests", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), listV2Requests);
 router.get("/v2/requests/:id", requirePermission(PERMISSIONS.VIEW_DONORS_REQUESTS), getV2RequestDetail);

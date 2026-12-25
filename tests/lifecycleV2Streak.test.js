@@ -474,7 +474,7 @@ test("only the campaign's seeker can read or change it", async () => {
 test("worker: due campaigns are picked up by the same tick as cards", async () => {
   const { createLifecycleWorker } = require("../services/requestLifecycle/worker");
   const { w, id } = await streak({ units: 2, donors: 2 });
-  const worker = createLifecycleWorker({ repo: w.repo, service: w.svc, isEnabled: async () => true, clock: () => new Date(w.clock.now), log: { log() {}, error() {} } });
+  const worker = createLifecycleWorker({ repo: w.repo, service: w.svc, clock: () => new Date(w.clock.now), log: { log() {}, error() {} } });
   w.advance(24);
   assert.ok((await worker.tick()) >= 1);
   assert.equal((await camp(w, id)).status, "awaiting_decision");

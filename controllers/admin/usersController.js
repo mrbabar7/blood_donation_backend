@@ -4,6 +4,7 @@ const Session = require("../../models/sessionModel");
 const Notification = require("../../models/notificationModel");
 const { SupportConversation } = require("../../models/supportMessageModel");
 const { Donor, DonationRequest } = require("../../models/formModel");
+const { STATUS_KEY } = require("../../services/requestLifecycle/earlierRequests");
 const { revokeAllForUser } = require("../../utils/sessionService");
 const { createNotification } = require("../notificationController");
 const { emitToUser } = require("../../services/socketService");
@@ -136,7 +137,7 @@ exports.getUser = async (req, res) => {
     const [donor, sessions, seekerRequests, notifCount, unreadNotifs, support] = await Promise.all([
       Donor.findOne({ userId: id }).select("fullName bloodType gender age district province mobileNumber isAvailable isSuspended isFlagged livesSaved rating totalRatings lastDonationDate donorCode createdAt").lean(),
       Session.find({ userId: id, revokedAt: null, expiresAt: { $gt: new Date() } }).select("userAgent ip lastUsedAt createdAt").sort({ lastUsedAt: -1 }).limit(10).lean(),
-      DonationRequest.aggregate([{ $match: { seekerId: new mongoose.Types.ObjectId(id) } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
+      DonationRequest.aggregate([{ $match: { seekerId: new mongoose.Types.ObjectId(id) } }, { $group: { _id: STATUS_KEY, n: { $sum: 1 } } }]),
       Notification.countDocuments({ userId: id }),
       Notification.countDocuments({ userId: id, isRead: false }),
       SupportConversation.findOne({ userId: id }).select("status lastMessageAt unreadByAdmin priority").lean(),
@@ -148,7 +149,7 @@ exports.getUser = async (req, res) => {
 
     let donorActivity = null;
     if (donor) {
-      const received = await DonationRequest.aggregate([{ $match: { donorId: donor._id } }, { $group: { _id: "$status", n: { $sum: 1 } } }]);
+      const received = await DonationRequest.aggregate([{ $match: { donorId: donor._id } }, { $group: { _id: STATUS_KEY, n: { $sum: 1 } } }]);
       donorActivity = {};
       received.forEach((r) => { donorActivity[r._id] = r.n; });
     }

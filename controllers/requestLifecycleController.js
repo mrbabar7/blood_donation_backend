@@ -26,6 +26,7 @@ const svc = () => {
 const MESSAGES = {
   REQUEST_CHANGED: "This request has changed.",
   NOT_FOUND: "Request not found.",
+  REQUEST_STILL_ACTIVE: "An active request can't be hidden. It must end first.",
   ALREADY_REQUESTED: "You already have an active request with this donor.",
   REJECTION_BLOCK: "This donor can't receive a request from you right now.",
   DONOR_COMMITTED: "This donor is committed to another donation.",
@@ -105,6 +106,11 @@ exports.getCard = handle(async (req) => {
   return svc().getCard({ userId: userIdOf(req), cardId: req.params.id });
 });
 
+exports.hideFromMyList = handle(async (req) => {
+  if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  return svc().hideFromMyList({ userId: userIdOf(req), cardId: req.params.id });
+});
+
 exports.act = handle(async (req) => {
   if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
   return svc().act({ userId: userIdOf(req), cardId: req.params.id, action: req.params.action, body: req.body || {} });
@@ -155,12 +161,11 @@ exports.findAppointmentDonor = handle(async (req) => {
   return svc().findAppointmentDonor({ seekerUserId: userIdOf(req), requestId: req.params.id, unitId: req.params.unitId, body: req.body || {} });
 });
 
-// Tests replace the service.
-// Step 8: Requests screens and the Home dock.
+// Requests screens and the Home dock.
 exports.listCards = handle(async (req) => svc().listCards({ userId: userIdOf(req), query: req.query || {} }));
 exports.home = handle(async (req) => svc().home({ userId: userIdOf(req), role: req.query && req.query.role }));
 
-// Step 9: Report a Problem (Support Inbox ticket linked to the card).
+// Report a Problem (Support Inbox ticket linked to the card).
 exports.reportProblem = handle(async (req) => {
   if (!validId(req.params.id)) return { ok: false, status: 404, code: "NOT_FOUND" };
   return svc().reportProblem({ userId: userIdOf(req), userName: req.user.name, cardId: req.params.id, body: req.body || {} });

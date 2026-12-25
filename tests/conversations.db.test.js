@@ -423,7 +423,7 @@ test("presence is shared only with donor and seeker chat partners", async (t) =>
   assert.deepEqual(await presenceAudience(stranger._id), [String(stranger._id)]);
 });
 
-test("donor and seeker chat shows its donation request: status and steps for the two people only", async (t) => {
+test("the chat of a request made earlier shows its status and steps to the two people only, read-only", async (t) => {
   if (h.skip(t)) return;
   const { DonationRequest, Donor } = require("../models/formModel");
   const seeker = await h.makeUser();
@@ -439,10 +439,10 @@ test("donor and seeker chat shows its donation request: status and steps for the
   const id = String(req.insertedId);
   let r = await h.call(seeker, "GET", `/chat/${id}/context`);
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.context.status, "donation_started");
+  assert.deepEqual([r.body.context.status, r.body.context.statusName], ["earlier_closed", "Closed"]);
   assert.equal(r.body.context.side, "seeker");
   assert.equal(r.body.context.bloodGroup, "B+");
-  assert.equal(r.body.context.canWrite, true);
+  assert.equal(r.body.context.canWrite, false);
   assert.deepEqual(r.body.context.history.map((x) => x.status), ["pending", "locked", "donation_started"]);
   assert.ok(!JSON.stringify(r.body).includes("03001234567"), "no contact details");
   assert.ok(!JSON.stringify(r.body).includes("Mall Road"), "no address");
@@ -450,10 +450,9 @@ test("donor and seeker chat shows its donation request: status and steps for the
   assert.equal(r.body.context.side, "donor");
   r = await h.call(stranger, "GET", `/chat/${id}/context`);
   assert.equal(r.status, 403);
-  // A finished request stays readable but closed for writing.
   await DonationRequest.collection.updateOne({ _id: req.insertedId }, { $set: { status: "completed", completedAt: new Date(at.getTime() + 9000000) } });
   r = await h.call(seeker, "GET", `/chat/${id}/context`);
-  assert.equal(r.body.context.canWrite, false);
+  assert.equal(r.body.context.status, "completed_seeker_confirmed");
   assert.equal(r.body.context.history.at(-1).status, "completed");
   // Blocking hides it.
   await h.M.Block.create({ blockerId: donorUser._id, blockedId: seeker._id });
@@ -473,7 +472,8 @@ test("donor and seeker chat: new photos are private to the two people in the req
   const stranger = await h.makeUser();
   const donor = await Donor.collection.insertOne({ userId: donorUser._id, fullName: "D" });
   const req = await DonationRequest.collection.insertOne({
-    seekerId: seeker._id, donorId: donor.insertedId, status: "accepted", requestedBloodType: "O-",
+    seekerId: seeker._id, donorId: donor.insertedId, engine: "v2", status: "lifecycle_v2", requestedBloodType: "O-",
+    lc: { method: "simple", stage: "accepted", acceptedAt: new Date(), holdReasons: [], final: { status: null } },
     seekerName: "S", seekerPhone: "0300", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "x" },
   });
   const id = String(req.insertedId);

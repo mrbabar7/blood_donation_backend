@@ -68,6 +68,8 @@ const bloodRequestSchema = new mongoose.Schema(
       ),
       default: null,
     },
+    // "Hide from My List" for a finished campaign (D-3): the seeker's own list only.
+    seekerHiddenAt: { type: Date, default: null },
     version: { type: Number, default: 0 },
   },
   { timestamps: true },

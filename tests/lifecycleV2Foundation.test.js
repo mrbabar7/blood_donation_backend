@@ -14,19 +14,12 @@ const BloodRequest = require("../models/bloodRequestModel");
 const RequestUnit = require("../models/requestUnitModel");
 const Notification = require("../models/notificationModel");
 const statuses = require("../services/requestLifecycle/statuses");
-const legacy = require("../services/donationLifecycle/constants");
 const pkt = require("../utils/pkt");
 const { availabilitySwitchOf } = require("../utils/availabilitySwitch");
-const { createLifecycleFlag, createLifecycleAccess, requireLifecycleV2 } = require("../services/requestLifecycle/flag");
 const { createIdempotency } = require("../middlewares/idempotency");
 const { createInApp } = require("../services/requestLifecycle/inApp");
 
 const oid = () => new mongoose.Types.ObjectId();
-const runPre = (schema, op, ctx) => {
-  const hooks = schema.s.hooks._pres.get(op) || [];
-  hooks.filter((h) => /legacy/i.test(h.fn.name)).forEach((h) => h.fn.call(ctx));
-  return ctx;
-};
 
 // ---------------------------------------------------------------- status fixture
 test("status vocabulary: shared fixture unchanged and complete (FD 4.1, 4.2)", () => {
@@ -50,41 +43,7 @@ test("model enums match the shared vocabulary", () => {
   assert.deepEqual((hold.embeddedSchemaType || hold.caster).enumValues, [...statuses.HOLD_REASONS]);
 });
 
-// ---------------------------------------------------------------- TB-1 isolation
-test("TB-1: legacy status list gains only 'lifecycle_v2'; legacy engine constants never include it", () => {
-  const enumValues = DonationRequest.schema.path("status").enumValues;
-  assert.ok(enumValues.includes("lifecycle_v2"));
-  assert.equal(enumValues.length, 16);
-  for (const [name, v] of Object.entries(legacy)) {
-    if (Array.isArray(v)) assert.ok(!v.includes("lifecycle_v2"), name);
-    else if (v && typeof v === "object") assert.ok(!Object.values(v).includes("lifecycle_v2"), name);
-  }
-});
-
-test("TB-1: legacy queries are blind to new-engine cards", () => {
-  const seekerId = oid();
-  const guarded = (q) => runPre(DonationRequest.schema, q.op, q).getFilter();
-  // user-scoped legacy reads get the exclusion
-  assert.deepEqual(guarded(DonationRequest.find({ seekerId })).status, { $ne: "lifecycle_v2" });
-  assert.deepEqual(guarded(DonationRequest.countDocuments({ donorId: seekerId })).status, { $ne: "lifecycle_v2" });
-  assert.deepEqual(guarded(DonationRequest.updateMany({ expireAt: { $ne: null } }, { $set: { expireAt: null } })).status, { $ne: "lifecycle_v2" });
-  // queries that already name a status, an _id or the engine are left as written
-  assert.deepEqual(guarded(DonationRequest.find({ seekerId, status: { $in: ["pending"] } })).status, { $in: ["pending"] });
-  assert.equal(guarded(DonationRequest.findOne({ _id: seekerId })).status, undefined, "lookup by id finds any card (chat, calls)");
-  assert.equal(guarded(DonationRequest.find({ engine: "v2" })).status, undefined);
-  assert.deepEqual(guarded(DonationRequest.find({ seekerId, status: undefined })).status, { $ne: "lifecycle_v2" }, "an undefined status filter still gets the guard");
-  // explicit opt-in
-  assert.equal(guarded(DonationRequest.find({ seekerId }).setOptions({ includeLifecycleV2: true })).status, undefined);
-  // aggregate pipelines start with the exclusion
-  const agg = DonationRequest.aggregate([{ $group: { _id: "$status", n: { $sum: 1 } } }]);
-  runPre(DonationRequest.schema, "aggregate", agg);
-  assert.deepEqual(agg.pipeline()[0], { $match: { status: { $ne: "lifecycle_v2" } } });
-  const optIn = DonationRequest.aggregate([{ $group: { _id: "$status" } }]).option({ includeLifecycleV2: true });
-  runPre(DonationRequest.schema, "aggregate", optIn);
-  assert.equal(optIn.pipeline().length, 1);
-});
-
-test("new-engine card validates; legacy request is untouched by the new fields", () => {
+test("new-engine card validates; a request made earlier has none of its fields", () => {
   const card = new DonationRequest({
     seekerId: oid(), donorId: oid(), requestedBloodType: "A+", seekerName: "S", seekerPhone: "0300",
     seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "x" },
@@ -96,13 +55,13 @@ test("new-engine card validates; legacy request is untouched by the new fields",
   assert.equal(card.lc.version, 0);
   assert.deepEqual([...card.lc.holdReasons], []);
   card.lc.stage = "locked";
-  assert.ok(card.validateSync().errors["lc.stage"], "legacy names are not new-engine stages");
+  assert.ok(card.validateSync().errors["lc.stage"], "old status names are not stages");
 
   const old = new DonationRequest({ seekerId: oid(), donorId: oid(), requestedBloodType: "A+", seekerName: "S", seekerPhone: "0300", seekerLocation: { province: "P", city: "C", addressLine: "x" } });
   assert.equal(old.status, "pending");
   assert.equal(old.engine, undefined);
   assert.equal(old.lc, undefined);
-  assert.equal(old.toObject().lc, undefined, "no lc written on legacy requests");
+  assert.equal(old.toObject().lc, undefined, "no lc on requests made earlier");
 });
 
 test("parent request and Unit models", () => {
@@ -166,66 +125,12 @@ test("TB-4: availability switch derived without migrating donors", () => {
   assert.equal(new Donor({}).availabilitySwitch, null, "no value stored until the donor uses the switch");
 });
 
-// ---------------------------------------------------------------- switch OFF by default
-test("REQUEST_LIFECYCLE_V2 is OFF unless explicitly enabled; it never fails open", async () => {
-  const mk = (loadFlag, env = {}) => createLifecycleFlag({ loadFlag, env, cacheMs: 0 });
-  assert.equal(await mk(async () => null).isEnabled(), false, "no flag document");
-  assert.equal(await mk(async () => { throw new Error("db down"); }).isEnabled(), false, "lookup error");
-  for (const status of ["internal", "beta", "off"]) assert.equal(await mk(async () => ({ status })).isEnabled(), false, status);
-  assert.equal(await mk(async () => ({ status: "ga" })).isEnabled(), true);
-  assert.equal(await mk(async () => ({ status: "ga" }), { REQUEST_LIFECYCLE_V2: "off" }).isEnabled(), false, "env off wins");
-  assert.equal(await mk(async () => null, { REQUEST_LIFECYCLE_V2: "on" }).isEnabled(), true);
-});
-
-test("new-engine endpoints answer 404 while the switch is off", async () => {
-  const prev = process.env.REQUEST_LIFECYCLE_V2;
-  process.env.REQUEST_LIFECYCLE_V2 = "off";
-  const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
-  let reached = false;
-  await requireLifecycleV2({}, res, () => (reached = true));
-  if (prev === undefined) delete process.env.REQUEST_LIFECYCLE_V2; else process.env.REQUEST_LIFECYCLE_V2 = prev;
-  assert.equal(reached, false);
-  assert.equal(res.code, 404);
-  assert.equal(res.body.code, "LIFECYCLE_V2_OFF");
-});
-
-test("after the switch goes off, only the people of an existing request still reach it", async () => {
-  const run = async ({ on = false, has, user = { id: "u1" } }) => {
-    const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
-    let next = "not called";
-    const hasRequests = typeof has === "function" ? has : async (id) => id === "u1" && has;
-    await createLifecycleAccess({ isEnabled: async () => on, hasRequests })({ user }, res, (err) => (next = err || "passed"));
-    return { res, next };
-  };
-  assert.equal((await run({ on: true, has: false })).next, "passed");
-  assert.equal((await run({ has: true })).next, "passed");
-  const stranger = await run({ has: false });
-  assert.equal(stranger.next, "not called");
-  assert.equal(stranger.res.body.code, "LIFECYCLE_V2_OFF");
-  const boom = new Error("db down");
-  assert.equal((await run({ has: async () => { throw boom; } })).next, boom, "a failed lookup is an error, never 'not available'");
-});
-
-test("legacy guard: a status filter that only excludes statuses is guarded; exact statuses are not", () => {
-  const g = DonationRequest.needsLegacyGuard;
-  assert.equal(g({ seekerId: 1, status: { $nin: ["pending"] } }), true);
-  assert.equal(g({ seekerId: 1, status: { $ne: "pending" } }), true);
-  assert.equal(g({ seekerId: 1, status: { $exists: true } }), true);
-  assert.equal(g({ seekerId: 1, status: /./ }), true);
-  assert.equal(g({ seekerId: 1, status: "pending" }), false);
-  assert.equal(g({ seekerId: 1, status: { $in: ["pending"] } }), false);
-  assert.equal(g({ engine: "v2", status: { $ne: "x" } }), false);
-  assert.equal(g({ status: { $ne: "x" } }, { includeLifecycleV2: true }), false);
-});
-
-test("the /v2 router is mounted; only the engine probe is outside the switch", () => {
+test("the /v2 router is mounted and serves every request screen", () => {
   const server = fs.readFileSync(path.join(__dirname, "../server.js"), "utf8");
   assert.match(server, /app\.use\("\/v2", requestLifecycleRouter\)/);
   const router = require("../routes/requestLifecycleRouter");
   const routes = router.stack.filter((l) => l.route).map((l) => `${Object.keys(l.route.methods)[0]} ${l.route.path}`);
-  // Step 3 added create, edit, read and respond (tests/lifecycleV2CreateRespond.test.js
-  // checks that each one is behind sign-in and the switch).
-  assert.deepEqual(routes, ["get /engine", "post /requests", "patch /requests/:id", "get /cards/:id", "post /cards/:id/actions/:action", "post /requests/:id/donors", "post /donor/release-all", "get /cards", "get /home", "post /cards/:id/problem-report", "post /cards/:id/evidence", "post /cards/:id/appeal", "get /restrictions", "post /restrictions/:id/appeal", "get /suggestions", "get /campaigns/:id", "post /campaigns/:id/actions/:action", "post /campaigns/:id/units/:unitId/donor", "get /appointments/:id", "post /appointments/:id/date", "post /appointments/:id/units/:unitId/donor"]);
+  assert.deepEqual(routes, ["get /engine", "post /requests", "patch /requests/:id", "get /cards/:id", "post /cards/:id/actions/:action", "post /requests/:id/donors", "post /donor/release-all", "get /cards", "get /home", "post /cards/:id/hide", "post /cards/:id/problem-report", "post /cards/:id/evidence", "post /cards/:id/appeal", "get /restrictions", "post /restrictions/:id/appeal", "get /suggestions", "get /campaigns/:id", "post /campaigns/:id/actions/:action", "post /campaigns/:id/units/:unitId/donor", "get /appointments/:id", "post /appointments/:id/date", "post /appointments/:id/units/:unitId/donor"]);
 });
 
 // ---------------------------------------------------------------- idempotency

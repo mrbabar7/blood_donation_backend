@@ -1,6 +1,5 @@
 const mongoose = require("mongoose");
-const { donorPhoneForSeeker } = require("../../services/requestPrivacy");
-const { Donor, DonationRequest } = require("../../models/formModel");
+const { Donor } = require("../../models/formModel");
 const { voluntaryFirstStages, donorTypeFields } = require("../../utils/nearbyDonors");
 const { blockedEitherWay } = require("../../utils/blocks");
 const { donorVisibleTo, exactAreaRegex } = require("../../utils/donorMatching");
@@ -187,8 +186,7 @@ exports.searchDonors = async (req, res) => {
     // Donors displayed as available only because the scheduled job has not
     // reached them yet; persisted in the background once the response is built.
     const staleDonors = [];
-    const shapeDonor = (donor, requestMap, distanceKmValue) => {
-      const request = requestMap.get(donor._id.toString()) || null;
+    const shapeDonor = (donor, distanceKmValue) => {
       // Same rule as /seeker/nearby-donors (utils/donorAvailability.js).
       const eff = effectiveAvailability(donor, today);
       if (eff.needsReconcile) staleDonors.push(donor);
@@ -204,31 +202,10 @@ exports.searchDonors = async (req, res) => {
         isAvailable: finalAvailability,
         isResting: eff.isResting,
         daysRemaining,
-        requestStatus: request ? request.status : null,
-        requestId: request ? request._id : null,
-        mobileNumber: donorPhoneForSeeker(request, donor),
+        // Only ever on the request card, from Arrangement Confirmed.
+        mobileNumber: null,
         distanceKm: distanceKmValue,
       };
-    };
-
-    const buildRequestMap = async (donorIds) => {
-      const existingRequests = await DonationRequest.find({
-        seekerId: currentUserId,
-        donorId: { $in: donorIds },
-      })
-        .sort({ createdAt: -1 })
-        .lean();
-      const requestMap = new Map();
-      const seenDonors = new Set();
-      existingRequests.forEach((r) => {
-        const key = r.donorId.toString();
-        if (seenDonors.has(key)) return;
-        seenDonors.add(key);
-        // A legacy cancelled request must not show as a live
-        // request on the donor card — it reverts to the normal "Notify" state.
-        if (r.status !== "cancelled_by_seeker") requestMap.set(key, r);
-      });
-      return requestMap;
     };
 
     // Real distance search/sort (PDF screen 26's slider) — only kicks in when the
@@ -254,13 +231,10 @@ exports.searchDonors = async (req, res) => {
         .limit(500)
         .lean();
 
-      const requestMap = await buildRequestMap(candidates.map((d) => d._id));
-
       const seekerPos = { lat, lng, city: cityOrDistrict || (geoDistrict || "").trim() };
       let withDistance = candidates.filter((donor) => donorVisibleTo(donor, seekerPos)).map((donor) =>
         shapeDonor(
           donor,
-          requestMap,
           Math.round(distanceKm(lat, lng, donor.location.latitude, donor.location.longitude) * 10) / 10
         )
       );
@@ -300,10 +274,9 @@ exports.searchDonors = async (req, res) => {
           .limit(200)
           .lean();
 
-        const areaRequestMap = await buildRequestMap(areaCandidates.map((d) => d._id));
         areaFallback = areaCandidates
           .filter((donor) => donorVisibleTo(donor, seekerPos))
-          .map((donor) => shapeDonor(donor, areaRequestMap, null));
+          .map((donor) => shapeDonor(donor, null));
       }
 
       // Precise distance matches first (closest first); same-area donors
@@ -390,30 +363,9 @@ exports.searchDonors = async (req, res) => {
         .lean();
     }
 
-    // 4. Batch Fetch Donation Requests
-    const donorIds = donors.map((d) => d._id);
-    const existingRequests = await DonationRequest.find({
-      seekerId: currentUserId,
-      donorId: { $in: donorIds },
-    })
-      .sort({ createdAt: -1 })
-      .lean();
-
-    const requestMap = new Map();
-    const seenDonors = new Set();
-    existingRequests.forEach((reqItem) => {
-      const key = reqItem.donorId.toString();
-      if (seenDonors.has(key)) return;
-      seenDonors.add(key);
-      // Legacy cancelled requests revert the card to the normal "Notify" state.
-      if (reqItem.status !== "cancelled_by_seeker") requestMap.set(key, reqItem);
-    });
-
     // 5. Process Availability
     const stalePlain = [];
     const donorsWithStatus = donors.map((donor) => {
-      const request = requestMap.get(donor._id.toString()) || null;
-
       // Same rule as /seeker/nearby-donors (utils/donorAvailability.js).
       const eff = effectiveAvailability(donor, today);
       if (eff.needsReconcile) stalePlain.push(donor);
@@ -430,9 +382,8 @@ exports.searchDonors = async (req, res) => {
         isAvailable: finalAvailability,
         isResting: eff.isResting,
         daysRemaining,
-        requestStatus: request ? request.status : null,
-        requestId: request ? request._id : null,
-        mobileNumber: donorPhoneForSeeker(request, donor),
+        // Only ever on the request card, from Arrangement Confirmed.
+        mobileNumber: null,
       };
     });
     await attachSubscriptionState(currentUserId, donorsWithStatus);

@@ -52,6 +52,9 @@ const updateUrlFor = (platform, settings = {}) =>
 const MESSAGE =
   "Please update the app to continue. This version can no longer send or respond to blood requests. Your requests are safe and you can still view them.";
 
+const RETIRED_MESSAGE =
+  "Please update the app to continue. Blood requests have moved to a new version of the app. Your earlier requests are safe and are shown there.";
+
 /**
  * Pure decision, unit-tested: is this client allowed to perform request actions?
  * @returns {{ allowed: true } | { allowed: false, body: object }}
@@ -117,13 +120,30 @@ const createGate = ({ loadSettings = defaultLoadSettings, env = process.env, cac
     if (verdict.allowed) return next();
     return res.status(426).json(verdict.body);
   };
-  return { middleware, clearCache: clear };
+  /**
+   * Endpoints of the previous request flow. Only app builds from before the Request
+   * Lifecycle still call them; they get the same answer as an unsupported version, so
+   * the app shows its update screen instead of a broken list or button.
+   */
+  const retired = async (req, res) => {
+    const { settings } = await loadPolicy();
+    const platform = platformOf(req.headers);
+    return res.status(426).json({
+      success: false,
+      code: "UPDATE_REQUIRED",
+      message: RETIRED_MESSAGE,
+      platform,
+      updateUrl: updateUrlFor(platform, settings),
+    });
+  };
+  return { middleware, retired, clearCache: clear };
 };
 
 const defaultGate = createGate();
 
 /** Express middleware for request-ACTION routes (never for reads). */
 const requireSupportedAppVersion = (req, res, next) => defaultGate.middleware(req, res, next);
+const retiredRequestEndpoint = (req, res) => defaultGate.retired(req, res);
 const clearCache = () => defaultGate.clearCache();
 
 module.exports = {
@@ -136,4 +156,5 @@ module.exports = {
   createGate,
   clearCache,
   requireSupportedAppVersion,
+  retiredRequestEndpoint,
 };

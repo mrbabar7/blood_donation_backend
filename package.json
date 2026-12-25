@@ -11,7 +11,6 @@
     "test:email": "node --test tests/emailTemplates.test.js",
     "test:admin": "node --test tests/adminUpgrade.test.js",
     "test:perf": "node --test tests/adminAuthCache.test.js tests/adminPerf.test.js",
-    "test:lifecycle": "node --test tests/donationLifecycle.test.js",
     "test:calls": "node --test tests/callState.test.js tests/apnsVoip.test.js tests/callAuth.test.js",
     "test:scale": "node --test tests/ttlCache.test.js tests/clusterReady.test.js",
     "test:session": "node --test tests/sessionLogic.test.js tests/sessionService.test.js",
