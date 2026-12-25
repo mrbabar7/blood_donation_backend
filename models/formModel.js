@@ -162,6 +162,14 @@ const SERVER_MANAGED_DONOR_FIELDS = [
   "commitmentCardId",
   "requestRestrictedUntil",
   "presumedRestCardId",
+  "isSuspended",
+  "isFlagged",
+  "flagReason",
+  "rating",
+  "totalRatings",
+  "livesSaved",
+  "referralCount",
+  "lastDonationDate",
 ];
 const SERVER_MANAGED_DEFAULTS = {
   badge: null,
@@ -171,6 +179,14 @@ const SERVER_MANAGED_DEFAULTS = {
   commitmentCardId: null,
   requestRestrictedUntil: null,
   presumedRestCardId: null,
+  isSuspended: false,
+  isFlagged: false,
+  flagReason: "",
+  rating: 0,
+  totalRatings: 0,
+  livesSaved: 0,
+  referralCount: 0,
+  lastDonationDate: null,
 };
 
 donorSchema.post("init", function (doc) {
@@ -237,6 +253,9 @@ const requestSchema = new mongoose.Schema(
     // ends. A unique index on it makes D-3 (the same donor is never in two active
     // requests from the same seeker) hold even when two sends race.
     v2OpenPair: { type: String, default: undefined },
+    // The Unit's id while a card of a Streak or a multi-unit Appointment is not final: a
+    // unique index on it keeps one card per Unit (OC-1, Q-APT-6) even when two sends race.
+    v2OpenUnit: { type: String, default: undefined },
     // The card's state (FD sections 4-9).
     lc: {
       type: new mongoose.Schema(
@@ -401,6 +420,10 @@ requestSchema.index(
   { partialFilterExpression: { engine: "v2", "lc.nextReminderAt": { $type: "date" } } },
 );
 requestSchema.index({ v2OpenPair: 1 }, { unique: true, partialFilterExpression: { v2OpenPair: { $type: "string" } } });
+requestSchema.index({ v2OpenUnit: 1 }, { unique: true, partialFilterExpression: { v2OpenUnit: { $type: "string" } } });
+// The worker's repair pass reads the held cards and the locked donors (repair.js).
+requestSchema.index({ "lc.heldAt": 1 }, { partialFilterExpression: { engine: "v2", "lc.heldAt": { $type: "date" } } });
+donorSchema.index({ commitmentCardId: 1 }, { partialFilterExpression: { commitmentCardId: { $type: "objectId" } } });
 requestSchema.index({ seekerId: 1, donorId: 1, "lc.stage": 1 }, { partialFilterExpression: { engine: "v2" } });
 
 const Donor = mongoose.model("Donor", donorSchema);

@@ -16,6 +16,7 @@ const lists = require("./lists");
 const { createCaseHandlers } = require("./cases");
 const { createCampaignHandlers } = require("./campaign");
 const { createAppointmentHandlers } = require("./appointment");
+const { createRepair } = require("./repair");
 
 const BLOOD_GROUPS = Object.freeze(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
 // Simple validity: 24 hours, or 2 to 7 days (C2 p.19, Q-SIM-1), or Unlimited (D-20).
@@ -157,6 +158,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     inApp,
     push,
     view: (...a) => view(...a),
+    settleNewCard: (...a) => settleNewCard(...a),
     resolveLocation: (...a) => resolveLocation(...a),
     BLOOD_GROUPS,
   });
@@ -168,10 +170,12 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     changeCard: (...a) => changeCard(...a),
     stamp,
     view: (...a) => view(...a),
+    settleNewCard: (...a) => settleNewCard(...a),
     resolveLocation: (...a) => resolveLocation(...a),
     settleCard: (...a) => settleCard(...a),
     BLOOD_GROUPS,
   });
+  const repair = createRepair({ repo, clock, applyEffects: (...a) => applyEffects(...a), changeCard: (...a) => changeCard(...a) });
   /** Every change to a Streak card is reported to its campaign (offer, freeze, final status). */
   const afterCardChange = async (saved, now) => {
     if (saved && saved.lc && saved.lc.method === "streak") await campaign.onCardChanged(saved, now);
@@ -236,6 +240,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     await repo.addUnitAttempt(unit._id, card._id);
     await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "simple", validity });
     await notify(card, "request_received", 0);
+    card = await settleNewCard(card, now);
     return { ok: true, status: 201, request: { id: String(request._id), unitId: String(unit._id) }, card: await view(card, "seeker", now) };
   }
 
@@ -381,6 +386,35 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     return null;
   }
 
+  /**
+   * A new card may have been sent in the same moment as the donor chose another seeker,
+   * or another donor took the Unit. It then takes the hold (or the ending) it would have
+   * had if it had been sent a moment earlier (D-18 B, D-22).
+   */
+  async function settleNewCard(card, now) {
+    const free = async (reason) => {
+      if (reason === "donor_busy") {
+        const donor = await repo.getDonor(card.donorId);
+        return !donor || !donor.commitmentCardId;
+      }
+      const unit = await repo.getUnit(card.lc.unitId);
+      return !unit || unit.state === "open";
+    };
+    let live = card;
+    for (const reason of ["donor_busy", "unit_being_arranged"]) {
+      if ((live.lc.holdReasons || []).includes(reason) || (await free(reason))) continue;
+      const unit = reason === "unit_being_arranged" ? await repo.getUnit(card.lc.unitId) : null;
+      if (unit && unit.state === "filled") {
+        live = (await changeCard(card._id, (lc) => sm.endBySystem(lc, "unit_filled", now), "v2_end_unit_filled", now)) || live;
+        break;
+      }
+      live = (await changeCard(card._id, (lc) => sm.addHold(lc, reason, now), `v2_hold_${reason}`, now)) || live;
+      // The commitment may have ended meanwhile, with nothing left to clear this hold
+      if (await free(reason)) live = (await changeCard(card._id, (lc) => sm.clearHold(lc, reason, now), `v2_resume_${reason}`, now)) || live;
+    }
+    return live;
+  }
+
   const holdAll = async (cards, reason, now) => {
     for (const c of cards) await changeCard(c._id, (lc) => sm.addHold(lc, reason, now), `v2_hold_${reason}`, now);
   };
@@ -416,8 +450,9 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
           await holdAll(await repo.listOpenCardsOfUnit(unitId, saved._id), e.reason, now);
           break;
         case "lock_end": // the commitment ends: Lock and the Unit claim are released
-          await repo.releaseLock(donorId, saved._id);
+          // The Unit first: while the Lock is there, an interrupted run can be finished (repair.js)
           await repo.releaseUnit(unitId, saved._id);
+          await repo.releaseLock(donorId, saved._id);
           break;
         case "reactivate_holds": // T-11: holds caused by this commitment clear
           await clearAll(await repo.listOpenCardsOfDonor(donorId, saved._id), "donor_busy", now);
@@ -785,6 +820,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     await repo.addUnitAttempt(unit._id, card._id);
     await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "simple", addedToUnit: String(unit._id) });
     await notify(card, "request_received", card.lc.version);
+    card = await settleNewCard(card, now);
     return { ok: true, status: 201, card: await view(card, "seeker", now) };
   }
 
@@ -817,6 +853,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     // Tests drive the effect runner directly for transitions served in later steps.
     // Admin cases, appeals, evidence and restrictions (FD 12, 13)
     ...cases,
+    repairInterrupted: repair.repairInterrupted,
     __applyEffectsForTest: (saved, effects) => applyEffects(saved, effects, clock()),
   };
 }

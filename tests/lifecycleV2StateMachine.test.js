@@ -521,12 +521,22 @@ test("T-12 Release: Released", () => {
   assert.deepEqual(kinds(effects), ["notify", "offer_find_another"]);
 });
 
-test("Unlimited Pending resumes its check-in clock after a hold", () => {
+test("Unlimited Pending resumes its check-in clock after a hold: only non-Hold time counts (Q-SIM-7)", () => {
   const u = newCard({ unlimited: true });
   const held = sm.addHold(u, HOLD.DONOR_BUSY, at(5)).lc;
   assert.equal(held.nextDeadlineAt, null);
   const res = sm.clearHold(held, HOLD.DONOR_BUSY, at(10)).lc;
-  assert.equal(iso(res.nextDeadlineAt), iso(at(72)));
+  assert.equal(iso(res.nextDeadlineAt), iso(at(77)));
+});
+
+test("a check-in already asked gets its full 24h of non-Hold time (Q-SIM-7)", () => {
+  const asked = trig(newCard({ unlimited: true }), "checkin_prompt", at(72)).lc;
+  const held = sm.addHold(asked, HOLD.DONOR_BUSY, at(80)).lc;
+  assert.equal(sm.dueTrigger(held, at(200)), null);
+  const back = sm.clearHold(held, HOLD.DONOR_BUSY, at(200)).lc; // 8h used, 16h left
+  assert.equal(sm.dueTrigger(back, at(215)), null, "it does not end at once");
+  assert.equal(iso(back.nextDeadlineAt), iso(at(216)));
+  assert.equal(sm.dueTrigger(back, at(216)), "checkin_second_prompt");
 });
 
 test("holds cannot be added to committed or final cards", () => {

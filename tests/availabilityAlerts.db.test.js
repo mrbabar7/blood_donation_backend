@@ -118,7 +118,9 @@ test("the rest ends with Availability off: nothing is sent, the donor's choice i
   assert.equal(await alerts.run(d._id), 0);
   assert.equal(alertStateOf(await row(s, d._id)).state, "on");
   await M.Donor.updateOne({ _id: d._id }, { availabilitySwitch: true, isAvailable: true });
-  assert.equal(await alerts.run(d._id), 1);
+  // The recheck started by the end of the rest may still be running and send it first
+  await alerts.run(d._id);
+  assert.equal(alertStateOf(await row(s, d._id)).state, "delivered");
 });
 
 test("committed, restricted or suspended: the alert stays on until that ends", async (t) => {

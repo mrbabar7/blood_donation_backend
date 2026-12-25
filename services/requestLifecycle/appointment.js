@@ -21,7 +21,7 @@ const iso = (d) => (d ? new Date(d).toISOString() : null);
 const ms = (d) => (d == null ? null : new Date(d).getTime());
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
-function createAppointmentHandlers({ repo, clock, notify, record, changeCard, stamp, view, resolveLocation, settleCard, BLOOD_GROUPS }) {
+function createAppointmentHandlers({ repo, clock, notify, record, changeCard, stamp, view, settleNewCard, resolveLocation, settleCard, BLOOD_GROUPS }) {
   async function getOwnAppointment(seekerUserId, requestId) {
     const request = await repo.getRequest(requestId);
     if (!request || request.method !== "appointment" || !request.appointment || !sameId(request.seekerId, seekerUserId)) return null;
@@ -61,14 +61,15 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
         seekerPhone: request.seekerPhone,
         seekerLocation: { province: request.location.province, city: request.location.city, addressLine: request.location.addressLine },
         lc,
-      });
+      }, { oneCardPerUnit: multiUnit });
     } catch (e) {
-      if (e && e.code === 11000) return err(409, "ALREADY_REQUESTED");
+      if (e && e.code === 11000) return err(409, e.unitTaken ? "UNIT_HAS_CARD" : "ALREADY_REQUESTED");
       throw e;
     }
     await repo.addUnitAttempt(unit._id, card._id);
     await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "appointment", unitId: String(unit._id), date: request.appointment.date });
     await notify(card, "request_received", card.lc.version);
+    card = await settleNewCard(card, now);
     return { ok: true, card };
   }
 

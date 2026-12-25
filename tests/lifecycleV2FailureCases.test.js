@@ -375,3 +375,22 @@ test("a card built with failure, statements and an appealed final validates agai
   assert.equal(doc.lc.final.appealedFrom, FINAL.CLOSED_UNVERIFIED);
   assert.equal(doc.lc.failure.response.role, "donor");
 });
+
+test("the outcome is stored on the case even when a contact is logged in the same moment", async () => {
+  const { w, caseId } = await needsAttention();
+  const admin = { id: "admin-1", supervisor: false };
+  await must(w.svc.assign(admin, caseId));
+  const original = w.repo.updateCase;
+  let raced = false;
+  w.repo.updateCase = async (cid, version, set) => {
+    if (set.status === "closed" && !raced) {
+      raced = true;
+      await w.repo.pushContact(cid, version, { adminId: "admin-1", at: new Date(w.clock.now), party: "donor", method: "call", result: "reached" });
+    }
+    return original(cid, version, set);
+  };
+  const r = await must(w.svc.decide(admin, caseId, { outcome: FINAL.CLOSED_UNVERIFIED, basis: "unverified" }));
+  assert.equal(r.case.status, "closed");
+  assert.equal(w.db.cases[0].status, "closed");
+  assert.equal(w.db.cases[0].contacts.length, 1);
+});

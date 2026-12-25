@@ -155,6 +155,62 @@ test("one open card per seeker-donor pair: parallel sends create one card", asyn
   assert.ok((await create(s, d.id)).ok);
 });
 
+test("one card per Streak Unit: two donors asked for one Unit at the same instant; exactly one card (OC-1)", async (t) => {
+  if (skip(t)) return;
+  const s = await seeker();
+  const ds = await Promise.all([donor(), donor(), donor(), donor()]);
+  const r = await svc.createSimpleRequest({ seekerUserId: s, body: { method: "streak", bloodGroup: "O+", units: 2, donorIds: [ds[0].id] } });
+  assert.ok(r.ok, r.code);
+  const open = r.campaign.units.find((u) => u.state === "open");
+  const sends = await Promise.all(ds.slice(1).map((d) => svc.findAnotherDonor({ seekerUserId: s, requestId: r.request.id, unitId: open.id, body: { donorId: d.id } })));
+  assert.equal(sends.filter((x) => x.ok).length, 1, JSON.stringify(sends.map((x) => x.code)));
+  assert.ok(sends.filter((x) => !x.ok).every((x) => x.code === "UNIT_HAS_CARD"));
+  assert.equal(await M.DonationRequest.countDocuments({ "lc.unitId": open.id }), 1);
+  // The Unit is free again once its card has ended
+  await act(s, sends.find((x) => x.ok).card.id, "cancel_request");
+  const free = ds.slice(1).find((_, i) => !sends[i].ok);
+  assert.ok((await svc.findAnotherDonor({ seekerUserId: s, requestId: r.request.id, unitId: open.id, body: { donorId: free.id } })).ok);
+});
+
+test("repair reads locked donors and held cards from the real database", async (t) => {
+  if (skip(t)) return;
+  const [s, d] = [await seeker(), await donor()];
+  const c = (await create(s, d.id)).card;
+  await M.Donor.updateOne({ _id: d.id }, { commitmentCardId: oid() }); // its card is gone
+  await M.DonationRequest.updateOne({ _id: c.id }, { "lc.holdReasons": ["donor_busy"], "lc.heldAt": new Date(now - 3600 * 1000) });
+  await svc.repairInterrupted();
+  assert.equal((await M.Donor.findById(d.id).lean()).commitmentCardId, null);
+  assert.deepEqual((await card(c.id)).lc.holdReasons, []);
+});
+
+test("deleting the donor profile and registering again keeps the 90 days, a restriction and server-owned fields", async (t) => {
+  if (skip(t)) return;
+  const User = require("../models/userMode");
+  const Restriction = require("../models/userRestrictionModel");
+  const { registerAsDonor } = require("../controllers/donorController/registerAsDonor");
+  const { deleteProfile } = require("../controllers/donorController/deleteProfile");
+  const { updateDonorProfile } = require("../controllers/donorController/updateDonorProfile");
+  const user = await User.create({ name: "D", email: `d${Date.now()}@test.local` });
+  const d = await donor();
+  const until = new Date(Date.now() + 40 * 24 * 3600 * 1000);
+  await M.Donor.updateOne({ _id: d.id }, { userId: user._id, nextAvailableDate: until, isAvailable: false, isSuspended: true });
+  const res = () => { const o = {}; o.status = (n) => ((o.code = n), o); o.json = (b) => ((o.body = b), o); return o; };
+  const call = async (fn, body = {}) => { const o = res(); await fn({ user, body, headers: {} }, o); return o; };
+  await call(updateDonorProfile, { fullName: "New name", isSuspended: false, livesSaved: 99, rating: 5 });
+  let row = await M.Donor.findOne({ userId: user._id }).lean();
+  assert.deepEqual([row.fullName, row.isSuspended, row.livesSaved, row.rating], ["New name", true, 0, 0]);
+
+  await Restriction.create({ userId: user._id, role: "donor", donorId: d.id, caseId: oid(), from: new Date(), until, createdBy: oid() });
+  assert.equal((await call(deleteProfile)).body.success, true);
+  const r = await call(registerAsDonor, { fullName: "D", age: 30, gender: "male", bloodType: "O+", mobileNumber: "03110000000", province: "Punjab", district: "Lahore", nextAvailableDate: null });
+  assert.equal(r.code, 201);
+  row = await M.Donor.findOne({ userId: user._id }).lean();
+  assert.equal(+row.nextAvailableDate, +until);
+  assert.equal(row.isAvailable, false);
+  assert.equal(+row.requestRestrictedUntil, +until);
+  assert.equal(String((await Restriction.findOne({ userId: user._id }).lean()).donorId), String(row._id));
+});
+
 test("In-App notifications and history: retries never duplicate a row", async (t) => {
   if (skip(t)) return;
   const inApp = require("../services/requestLifecycle/inApp");

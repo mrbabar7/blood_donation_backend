@@ -8,9 +8,11 @@
 const INTERVAL_MS = 60 * 1000;
 const BATCH = 100;
 const MAX_BATCHES = 10;
+const REPAIR_EVERY = 5;
 
 function createLifecycleWorker({ repo, service, clock = () => new Date(), log = console }) {
   let running = false;
+  let passes = 0;
 
   /** One pass over due cards. Returns how many triggers ran. */
   async function tick() {
@@ -76,7 +78,17 @@ function createLifecycleWorker({ repo, service, clock = () => new Date(), log = 
           log.error("[lifecycle v2] evidence retention failed:", err && err.message);
         }
       }
-      if (ran || sent || purged) log.log(`[lifecycle v2] triggers=${ran} reminders=${sent} evidenceDeleted=${purged}`);
+      // States a stopped server left half done, every fifth pass
+      let repaired = 0;
+      if (typeof service.repairInterrupted === "function" && passes % REPAIR_EVERY === 0) {
+        try {
+          repaired = await service.repairInterrupted();
+        } catch (err) {
+          log.error("[lifecycle v2] repair failed:", err && err.message);
+        }
+      }
+      passes += 1;
+      if (ran || sent || purged || repaired) log.log(`[lifecycle v2] triggers=${ran} reminders=${sent} evidenceDeleted=${purged} repaired=${repaired}`);
       return ran;
     } finally {
       running = false;

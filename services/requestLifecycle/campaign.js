@@ -65,7 +65,7 @@ function finalStatusOf(completed, total) {
   return completed > 0 ? "partially_fulfilled" : "not_fulfilled";
 }
 
-function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp, inApp = null, push = null, view, resolveLocation, BLOOD_GROUPS }) {
+function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp, inApp = null, push = null, view, settleNewCard, resolveLocation, BLOOD_GROUPS }) {
   // ---------------------------------------------------------------- notifications
   // Campaign-level events go to the seeker only (FD 14.3): In-App once, then Push.
   async function notifySeeker(request, event, key) {
@@ -321,15 +321,16 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
         seekerPhone: request.seekerPhone,
         seekerLocation: { province: request.location.province, city: request.location.city, addressLine: request.location.addressLine },
         lc,
-      });
+      }, { oneCardPerUnit: true });
     } catch (e) {
-      if (e && e.code === 11000) return err(409, "ALREADY_REQUESTED");
+      if (e && e.code === 11000) return err(409, e.unitTaken ? "UNIT_HAS_CARD" : "ALREADY_REQUESTED");
       throw e;
     }
     await repo.addUnitAttempt(unit._id, card._id);
     await repo.updateUnit(unit._id, { offerUntil: null });
     await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "streak", unitId: String(unit._id) });
     await notify(card, "request_received", card.lc.version);
+    card = await settleNewCard(card, now);
     return { ok: true, card };
   }
 
@@ -647,13 +648,23 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
     }
     const saved = await saveCampaign(request, c, { unitsTotal: total });
     if (!saved) return changed();
+    const removed = [];
     for (const { unit, open } of plan) {
       for (const card of open) await changeCard(card._id, (lc) => sm.removeForAdjust(lc, now), "v2_campaign_unit_removed", now);
+      // Its donor chose the seeker in this very moment: a committed Unit is never removed
+      if ((await repo.listOpenCardsOfUnit(unit._id, null)).length) continue;
       await repo.updateUnit(unit._id, { state: "removed", removedAt: now, offerUntil: null });
+      removed.push(String(unit._id));
     }
-    await recordCampaign(saved, "v2_campaign_units_removed", actor, now, { removed: removeIds, total });
+    const kept = removeIds.length - removed.length;
+    for (let i = 0; kept && i < 3; i += 1) {
+      const fresh = await repo.getRequest(request._id);
+      if (await repo.casRequest(fresh._id, fresh.version || 0, { unitsTotal: total + kept })) break;
+    }
+    await recordCampaign(saved, "v2_campaign_units_removed", actor, now, { removed, total: total + kept });
     await maybeFinalize(request._id, now);
-    return done({ removedUnitIds: removeIds });
+    if (!removed.length) return changed();
+    return done({ removedUnitIds: removed });
   }
 
   // ---------------------------------------------------------------- worker (T-35, T-37, check-in)

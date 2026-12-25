@@ -1,7 +1,32 @@
 const { Donor } = require("../../models/formModel");
+const User = require("../../models/userMode");
+const UserRestriction = require("../../models/userRestrictionModel");
 const { localize } = require("../../utils/localizedMessages");
 const { sendToUser } = require("../../email-sender/mailer");
 const { createNotification } = require("../notificationController");
+
+/**
+ * A rest period or an Admin restriction that was running when the person deleted an
+ * earlier donor profile still applies to the new one (D-24, FD 13).
+ */
+async function continueLimits(userId, donor) {
+  const now = new Date();
+  const [user, restriction] = await Promise.all([
+    User.findById(userId).select("donorRest").lean(),
+    UserRestriction.findOne({ userId, role: "donor", liftedAt: null, until: { $gt: now } }).lean(),
+  ]);
+  const set = {};
+  const rest = user && user.donorRest;
+  if (rest && rest.until && new Date(rest.until) > now) {
+    Object.assign(set, { isAvailable: false, nextAvailableDate: rest.until, lastDonationDate: rest.lastDonationDate, availabilityReconciled: false });
+  }
+  if (restriction) set.requestRestrictedUntil = restriction.until;
+  if (!Object.keys(set).length) return;
+  await Donor.updateOne({ _id: donor._id }, { $set: set });
+  // A lift by an Admin must reach the new profile
+  if (restriction) await UserRestriction.updateOne({ _id: restriction._id }, { $set: { donorId: donor._id } });
+  Object.assign(donor, set);
+}
 
 exports.registerAsDonor = async (req, res) => {
   try {
@@ -14,9 +39,10 @@ exports.registerAsDonor = async (req, res) => {
         .json({ success: false, message: localize(req, "alreadyRegisteredDonor") });
     }
 
-    const { donorCode, cardIssuedAt, cardVerifiedAt, ...body } = req.body;
+    const { donorCode, cardIssuedAt, cardVerifiedAt, nextAvailableDate, ...body } = req.body;
     const newDonor = new Donor({ ...body, userId: userIdFromToken });
     await newDonor.save();
+    await continueLimits(userIdFromToken, newDonor);
 
     sendToUser(
       userIdFromToken,

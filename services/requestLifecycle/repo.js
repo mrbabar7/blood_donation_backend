@@ -122,15 +122,25 @@ function createMongoRepo() {
       return out;
     },
 
-    /** Creates a card. Throws { code: 11000 } if the pair already has an open card. */
-    createCard: async (doc) =>
-      (
-        await DonationRequest.create({
+    /**
+     * Creates a card. Throws { code: 11000 } if the pair already has an open card or,
+     * with `oneCardPerUnit` (Streak and multi-unit Appointment), if the Unit has one;
+     * the error then carries `unitTaken`.
+     */
+    createCard: async (doc, { oneCardPerUnit = false } = {}) => {
+      try {
+        const card = await DonationRequest.create({
           ...doc,
           ...V2,
           v2OpenPair: `${doc.seekerId}:${doc.donorId}`,
-        })
-      ).toObject(),
+          ...(oneCardPerUnit ? { v2OpenUnit: String(doc.lc.unitId) } : {}),
+        });
+        return card.toObject();
+      } catch (e) {
+        if (e && e.code === 11000 && e.keyPattern && e.keyPattern.v2OpenUnit) e.unitTaken = true;
+        throw e;
+      }
+    },
     getCard: (id) => DonationRequest.findOne({ _id: id, ...V2 }).lean(),
     /**
      * Compare-and-set of a card's state: succeeds only if `lc.version` is still
@@ -138,8 +148,8 @@ function createMongoRepo() {
      */
     casCard: (id, version, lc, extraSet = {}) => {
       const update = { $set: { lc, ...extraSet } };
-      // A final card frees the seeker-donor pair (D-3).
-      if (lc.final && lc.final.status) update.$unset = { v2OpenPair: 1 };
+      // A final card frees the seeker-donor pair (D-3) and its Unit (OC-1).
+      if (lc.final && lc.final.status) update.$unset = { v2OpenPair: 1, v2OpenUnit: 1 };
       return DonationRequest.findOneAndUpdate({ _id: id, ...V2, "lc.version": version }, update, { new: true }).lean();
     },
     /** Location edits reach every open card of the request (RL-77). */
@@ -239,6 +249,11 @@ function createMongoRepo() {
           $inc: { livesSaved: 1 },
         },
       ),
+    hasDonationLog: async (cardId) => !!(await DonationLog.exists({ requestId: cardId })),
+    // ---- states an interrupted run may have left behind (repair.js)
+    listCommittedDonors: (limit) => Donor.find({ commitmentCardId: { $type: "objectId" } }).select("commitmentCardId").limit(limit).lean(),
+    listCardsHeldBefore: (before, limit) =>
+      DonationRequest.find({ ...V2, "lc.heldAt": { $lte: before }, "lc.final.status": null }).limit(limit).lean(),
     logDonation: (donorId, cardId, at) => DonationLog.create({ donorId, requestId: cardId, date: at }),
 
     // ---- Admin outcome effects on the donor (T-32, appeals)
@@ -259,9 +274,11 @@ function createMongoRepo() {
     /** An appeal changed Completed (Admin-verified): the donation record of this card is withdrawn. */
     revertDonation: async (donorId, cardId, now) => {
       const r = await DonationLog.deleteOne({ donorId, requestId: cardId });
+      // The donor's last donation is again the one before it
+      const last = await DonationLog.findOne({ donorId }).sort({ date: -1 }).select("date").lean();
       await Donor.updateOne(
         { _id: donorId },
-        { $set: { nextAvailableDate: now, availabilityReconciled: false }, ...(r.deletedCount ? { $inc: { livesSaved: -1 } } : {}) },
+        { $set: { lastDonationDate: last ? last.date : null, nextAvailableDate: now, availabilityReconciled: false }, ...(r.deletedCount ? { $inc: { livesSaved: -1 } } : {}) },
       );
     },
     fillUnitIfOpen: (unitId, cardId, at) =>

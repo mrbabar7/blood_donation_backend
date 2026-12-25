@@ -74,7 +74,10 @@ function makeWorld() {
       }
       return out;
     },
-    createCard: async (doc) => {
+    createCard: async (doc, { oneCardPerUnit = false } = {}) => {
+      if (oneCardPerUnit && db.cards.some((c) => c.lc.unitId === String(doc.lc.unitId) && !c.lc.final.status)) {
+        throw Object.assign(new Error("dup"), { code: 11000, unitTaken: true });
+      }
       if (repo.failNextCreateWithDuplicate) {
         repo.failNextCreateWithDuplicate = false;
         const e = new Error("dup");
@@ -90,6 +93,9 @@ function makeWorld() {
       const d = db.donors.find((x) => x._id === String(donorId));
       Object.assign(d, { isAvailable: false, lastDonationDate: from, nextAvailableDate: until, availabilityReconciled: false, livesSaved: (d.livesSaved || 0) + 1 });
     },
+    hasDonationLog: async (cardId) => db.donationLogs.some((l) => l.requestId === String(cardId)),
+    listCommittedDonors: async () => copy(db.donors.filter((d) => d.commitmentCardId)),
+    listCardsHeldBefore: async (before) => copy(db.cards.filter((c) => !c.lc.final.status && c.lc.heldAt && new Date(c.lc.heldAt) <= before)),
     logDonation: async (donorId, cardId, at) => db.donationLogs.push({ donorId: String(donorId), requestId: String(cardId), date: at }),
     casCard: async (cid, version, lc, extraSet = {}) => {
       if (repo.loseNextCas) {

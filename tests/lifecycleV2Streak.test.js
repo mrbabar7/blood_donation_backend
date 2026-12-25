@@ -371,6 +371,25 @@ test("Adjust Units: add open Units (not under 12h to the CD); remove open, Pendi
   assert.equal((await campAct(w, id, "adjust_units", { add: 19 })).code, "INVALID_UNITS");
 });
 
+test("Adjust Units: a Unit whose donor commits in the same moment is kept", async () => {
+  const { w, id, ds, cardOf } = await streak({ units: 4, donors: 4 });
+  const [c1, c2] = ds.map((d) => cardOf(d._id));
+  await must(act(w, w.donorUser, c1._id, "accept"));
+  const original = w.repo.casRequest;
+  w.repo.casRequest = async (...args) => {
+    w.repo.casRequest = original;
+    const r = await original(...args);
+    await must(act(w, w.donorUser, c1._id, "choose"));
+    return r;
+  };
+  const r = await must(campAct(w, id, "adjust_units", { remove: [c1.lc.unitId, c2.lc.unitId] }));
+  assert.deepEqual(r.removedUnitIds, [c2.lc.unitId]);
+  assert.equal(r.campaign.unitsTotal, 3);
+  assert.equal(w.db.requests[0].unitsTotal, 3);
+  assert.equal(stored(w, c1._id).lc.stage, STAGE.SEEKER_SELECTED);
+  assert.notEqual(w.db.units.find((u) => u._id === c1.lc.unitId).state, "removed");
+});
+
 // ------------------------------------------------------------------ Unlimited (D-20, Q-STK-13)
 test("Unlimited: no CD, windows A + 24h, T3 C + 48h; check-in every 72h; two unanswered prompts end the campaign", async () => {
   const { w, id, cardOf } = await streak({ units: 2, donors: 2 });

@@ -703,6 +703,11 @@ function clearHold(lc, reason, now) {
   if (isAppt(out) && t(now) >= t(cutoffOf(out))) {
     return ok(finish(out, FINAL.APPOINTMENT_WINDOW_CLOSED, now, "system", "hold_cleared_after_cutoff"), [{ kind: "notify", event: "appointment_window_closed", to: "both" }]);
   }
+  // The Unlimited check-in counts non-Hold time only (Q-SIM-7): the clock, and a question
+  // already asked, move on by the time the card was held.
+  const heldFor = out.heldAt ? Math.max(0, t(now) - t(out.heldAt)) : 0;
+  const later = (d) => (d ? new Date(t(d) + heldFor) : null);
+  if (out.checkIn) out.checkIn = { ...out.checkIn, nextAt: later(out.checkIn.nextAt), promptedAt: later(out.checkIn.promptedAt) };
   out.heldAt = null;
   out.lifetimeSince = new Date(now);
   const d = out.deadline || {};
@@ -725,7 +730,8 @@ function clearHold(lc, reason, now) {
     setDeadline(out, kind, now, new Date(t(now) + T.DECISION_WINDOW));
   } else {
     // Unlimited Pending: no countdown; the check-in clock continues.
-    out.nextDeadlineAt = out.checkIn && out.checkIn.nextAt ? out.checkIn.nextAt : null;
+    const c = out.checkIn || {};
+    out.nextDeadlineAt = c.promptedAt ? new Date(t(c.promptedAt) + T.CHECKIN_ANSWER) : c.nextAt || null;
   }
   return ok(bump(out), [{ kind: "notify", event: "active_again", to: "both" }]);
 }

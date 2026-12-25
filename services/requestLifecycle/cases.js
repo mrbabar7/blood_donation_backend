@@ -110,6 +110,19 @@ function createCaseHandlers({ repo, storage, onDonorChange = () => {}, clock, no
     return { ok: true, card: saved };
   }
 
+  /**
+   * Writes a case after its card has already changed. A contact or a file recorded in the
+   * same moment moves the version on; the outcome must still be stored, so it is retried.
+   */
+  async function saveCase(caseId, setOf) {
+    for (let i = 0; i < 5; i += 1) {
+      const c = await repo.getCase(caseId);
+      const saved = c && (await repo.updateCase(c._id, c.version, setOf(c)));
+      if (saved) return saved;
+    }
+    throw new Error("The case could not be saved");
+  }
+
   // ------------------------------------------------------------ engine side
   /** T-30, T-31: the card entered Needs Attention. Idempotent per card. */
   async function openCase(card, reason, now) {
@@ -380,15 +393,15 @@ function createCaseHandlers({ repo, storage, onDonorChange = () => {}, clock, no
 
     const t = await adminTransition(card._id, admin.id, (lc, at) => sm.adminOutcome(lc, outcome, at, { verifiedDonationDate }), "v2_admin_outcome", { basis });
     if (!t.ok) return t;
-    const closed = await repo.updateCase(c._id, c.version, {
+    const closed = await saveCase(c._id, (latest) => ({
       status: "closed",
       closedAt: now,
       lastActivityAt: now,
       outcome: { status: outcome, basis, verifiedDonationDate, note, decidedBy: admin.id, decidedAt: now },
       restrictedRoles: restrict,
-      retainUntil: c.legalHold ? null : new Date(now.getTime() + RETENTION_MS),
-    });
-    for (const role of restrict) await restrictParty(admin, closed || c, role, now, t.card);
+      retainUntil: latest.legalHold ? null : new Date(now.getTime() + RETENTION_MS),
+    }));
+    for (const role of restrict) await restrictParty(admin, closed, role, now, t.card);
     return { ok: true, status: 200, case: closed, card: t.card };
   }
 
@@ -426,14 +439,15 @@ function createCaseHandlers({ repo, storage, onDonorChange = () => {}, clock, no
         for (const r of await repo.listRestrictionsOfCase(c._id)) if (!r.liftedAt) await lift(admin, r, "appeal_changed_outcome", now);
       }
     } else if (decision !== "uphold") return err(400, "DECISION_REQUIRED");
-    const saved = await repo.decideAppeal(c._id, a._id, { status: decision === "change" ? "changed" : "upheld", decidedBy: admin.id, decidedAt: now, newOutcome, note });
-    const fresh = saved || (await repo.getCase(c._id));
-    const set = { lastActivityAt: now, retainUntil: fresh.legalHold || hasPendingAppeal(fresh) ? null : new Date(now.getTime() + RETENTION_MS) };
-    if (newOutcome) set.outcome = { ...(fresh.outcome || {}), status: newOutcome };
-    const out = await repo.updateCase(fresh._id, fresh.version, set);
+    await repo.decideAppeal(c._id, a._id, { status: decision === "change" ? "changed" : "upheld", decidedBy: admin.id, decidedAt: now, newOutcome, note });
+    const out = await saveCase(c._id, (latest) => ({
+      lastActivityAt: now,
+      retainUntil: latest.legalHold || hasPendingAppeal(latest) ? null : new Date(now.getTime() + RETENTION_MS),
+      ...(newOutcome ? { outcome: { ...(latest.outcome || {}), status: newOutcome } } : {}),
+    }));
     if (decision === "uphold") await notify(await repo.getCard(c.cardId), "appeal_upheld", `a_${a.role}`, { to: a.role });
     await caseEvent(c, "v2_case_appeal_decided", admin.id, now, { decision, newOutcome });
-    return { ok: true, status: 200, case: out || fresh };
+    return { ok: true, status: 200, case: out };
   }
 
   async function lift(admin, r, reason, now) {

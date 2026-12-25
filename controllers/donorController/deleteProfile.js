@@ -1,6 +1,7 @@
 const { Donor } = require("../../models/formModel");
 const userModel = require("../../models/userMode");
 const { langFor, sendTemplate } = require("../../email-sender/mailer");
+const { isResting } = require("../../utils/availabilitySwitch");
 const { localize } = require("../../utils/localizedMessages");
 
 const deleteProfile = async (req, res) => {
@@ -27,7 +28,11 @@ const deleteProfile = async (req, res) => {
       });
     }
 
-    await Donor.findOneAndDelete({ userId });
+    const donor = await Donor.findOneAndDelete({ userId });
+    // The 90 days follow the person, not the profile
+    if (isResting(donor)) {
+      await userModel.updateOne({ _id: userId }, { $set: { donorRest: { until: donor.nextAvailableDate, lastDonationDate: donor.lastDonationDate } } });
+    }
 
     sendTemplate(user.email, "donorRemoved", { name: user.name }, langFor(user, req));
     res.json({ success: true, message: "Donor profile deleted successfully" });
