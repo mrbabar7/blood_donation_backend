@@ -3,6 +3,7 @@
 // Needs Attention) and the request detail timeline. Read-only; contact details
 // are not part of these rows (privacy, VG-1).
 const { fixture, STAGE } = require("./statuses");
+const { isEarlier, statusKeyOf, statusNameOf, endedAt } = require("./earlierRequests");
 const { formatPktClock, pktDateKey } = require("../../utils/pkt");
 
 const NAMES = Object.fromEntries([...fixture.stages, ...fixture.finals, ...fixture.holdReasons, ...fixture.labels].map((x) => [x.key, x.name]));
@@ -10,11 +11,12 @@ const nameOf = (key) => (key ? NAMES[key] || key : null);
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 const pkt = (d) => (d ? { at: iso(d), pktTime: formatPktClock(new Date(d)), pktDate: pktDateKey(new Date(d)) } : null);
 
-// The list filter values the dashboard offers.
-const ADMIN_FILTERS = ["all", "open", "needs_attention", "on_hold", "ended", ...fixture.stages.map((s) => s.key), ...fixture.finals.map((f) => f.key)];
+// The list filter values the dashboard offers. "earlier" = requests made before this lifecycle.
+const ADMIN_FILTERS = ["all", "open", "needs_attention", "on_hold", "ended", "earlier", ...fixture.stages.map((s) => s.key), ...fixture.finals.map((f) => f.key)];
 
-/** Mongo filter for one dashboard filter value (all rows are engine v2). */
+/** Mongo filter for one dashboard filter value. */
 function adminFilter(value, { method } = {}) {
+  if (value === "earlier") return { engine: { $ne: "v2" } };
   const f = { engine: "v2" };
   if (method) f["lc.method"] = method;
   const stages = fixture.stages.map((s) => s.key);
@@ -30,6 +32,7 @@ function adminFilter(value, { method } = {}) {
 
 /** One row of the admin Requests page. */
 function adminRow(card, donor = null) {
+  if (isEarlier(card) && card.status) return earlierRow(card, donor);
   const lc = card.lc || {};
   const final = lc.final && lc.final.status ? lc.final.status : null;
   const held = !final && (lc.holdReasons || []).length > 0;
@@ -62,6 +65,39 @@ function adminRow(card, donor = null) {
   };
 }
 
+/** A request made before this lifecycle: its status as shown in the app, and the stored one. */
+function earlierRow(r, donor) {
+  const status = statusKeyOf(r);
+  const name = statusNameOf(r);
+  return {
+    ...adminRow({ ...r, status: null }, donor),
+    engine: "earlier",
+    status,
+    statusName: name,
+    earlierStatus: r.status,
+    final: { status, name, at: iso(endedAt(r)), by: null },
+    createdAt: iso(r.requestedAt || r.createdAt),
+  };
+}
+
+// Steps recorded on requests made before this lifecycle.
+const EARLIER_STEPS = [
+  ["lockedAt", "Seeker locked the donor"],
+  ["donationStartedAt", "Donor started the donation"],
+  ["seekerAgreedAt", "Seeker agreed to the donation"],
+  ["donorMarkedDonatedAt", "Donor marked the donation as given"],
+  ["donorUnableAt", "Donor could not donate"],
+  ["reportedAt", "Seeker reported a delay"],
+  ["releasedAt", "Donor released"],
+  ["cancelledAt", "Request cancelled"],
+  ["expiredAt", "Request expired"],
+  ["completedAt", "Donation completed"],
+];
+const earlierTimeline = (r) =>
+  [{ at: r.requestedAt || r.createdAt, text: "Request sent" }, ...EARLIER_STEPS.filter(([f]) => r[f]).map(([f, text]) => ({ at: r[f], text }))]
+    .sort((a, b) => new Date(a.at) - new Date(b.at))
+    .map((e) => ({ at: iso(e.at), pkt: pkt(e.at), type: "earlier", text: e.text, actorRole: "system", stage: null, final: null, finalName: null }));
+
 // Timeline texts for the RequestEvent types the engine writes.
 const ACTION_TEXT = {
   // Streak Parent Campaign (FD 11)
@@ -88,6 +124,7 @@ const ACTION_TEXT = {
   v2_appointment_date_changed: "Appointment date changed",
   v2_created: "Request sent",
   v2_request_edited: "Request edited (notes or location)",
+  hidden_from_list: "Hidden from this person's own list",
   v2_problem_report: "Problem reported to Support",
 };
 function eventText(e) {
@@ -133,4 +170,4 @@ function counters(rows) {
   return out;
 }
 
-module.exports = { ADMIN_FILTERS, adminFilter, adminRow, timeline, counters, eventText, nameOf };
+module.exports = { ADMIN_FILTERS, adminFilter, adminRow, timeline, earlierTimeline, counters, eventText, nameOf };

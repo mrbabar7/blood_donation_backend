@@ -1,7 +1,6 @@
 // Real-MongoDB race and concurrency tests of the new Request Lifecycle (Phase 1):
 // the Commitment Lock, the Unit claim, compare-and-set on the card version, the
-// one-open-card-per-pair index, idempotent notifications and history, and
-// cross-engine rules (TB-1, TB-3). Uses mongodb-memory-server (a real mongod).
+// one-open-card-per-pair index, idempotent notifications and history. Uses mongodb-memory-server (a real mongod).
 //
 // Needs the MongoDB binary. When it can't be downloaded (network policy) every
 // test is skipped with the reason, never reported as passed.
@@ -170,74 +169,6 @@ test("In-App notifications and history: retries never duplicate a row", async (t
   const writes = await Promise.all(Array.from({ length: 6 }, () => repo.appendEvent({ ...ev })));
   assert.equal(writes.filter(Boolean).length, 1);
   await assert.rejects(M.RequestEvent.updateOne({ requestId: rid }, { $set: { type: "x" } }), /append-only/);
-});
-
-test("engine separation (TB-1): legacy queries never see new cards; the opt-in does", async (t) => {
-  if (skip(t)) return;
-  const s = await seeker();
-  const d = await donor();
-  await create(s, d.id);
-  assert.equal(await M.DonationRequest.countDocuments({ seekerId: s }), 0);
-  assert.equal((await M.DonationRequest.find({ donorId: d.id }).lean()).length, 0);
-  assert.equal(await M.DonationRequest.countDocuments({ seekerId: s }).setOptions({ includeLifecycleV2: true }), 1);
-  assert.equal(await M.DonationRequest.countDocuments({ engine: "v2", seekerId: s }), 1);
-});
-
-test("legacy History and Active never list or count new-engine cards; the switch does not change that", async (t) => {
-  if (skip(t)) return;
-  const { SEEKER_TABS, DONOR_TABS } = require("../utils/requestPagination");
-  const { getMyRequests } = require("../controllers/seekerController/getMyRequests");
-  const { userHasLifecycleRequests, anyLifecycleRequests } = require("../services/requestLifecycle/existingRequests");
-  const s = await seeker();
-  const d = await donor();
-  await create(s, d.id);
-  const old = { seekerId: s, donorId: d.id, requestedBloodType: "O+", seekerName: "S", seekerPhone: "0300", seekerLocation: { province: "Punjab", city: "Lahore", addressLine: "x" } };
-  await M.DonationRequest.collection.insertOne({ ...old, seekerId: new (require("mongoose").Types.ObjectId)(s), donorId: new (require("mongoose").Types.ObjectId)(d.id), status: "completed", seekerHiddenAt: null, createdAt: new Date(now) });
-  for (const tab of [SEEKER_TABS.history, SEEKER_TABS.active]) {
-    const rows = await M.DonationRequest.find({ seekerId: s, ...tab.count }).lean();
-    assert.ok(rows.every((r) => r.status !== "lifecycle_v2"));
-  }
-  assert.equal(await M.DonationRequest.countDocuments({ donorId: d.id, ...DONOR_TABS.history.count }), 1);
-
-  const prev = process.env.REQUEST_LIFECYCLE_V2;
-  for (const sw of ["on", "off"]) {
-    process.env.REQUEST_LIFECYCLE_V2 = sw;
-    const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
-    await getMyRequests({ user: { id: s }, query: { tab: "history" } }, res);
-    assert.equal(res.code, 200);
-    assert.deepEqual(res.body.requests.map((r) => r.status), ["completed"], `switch ${sw}`);
-    assert.equal(res.body.counts.history, 1);
-  }
-  if (prev === undefined) delete process.env.REQUEST_LIFECYCLE_V2;
-  else process.env.REQUEST_LIFECYCLE_V2 = prev;
-
-  // Both people of the new-engine request are recognised, a stranger is not
-  assert.equal(await userHasLifecycleRequests(s), true);
-  assert.equal(await userHasLifecycleRequests(d.userId), true);
-  assert.equal(await userHasLifecycleRequests(String(oid())), false);
-  assert.equal(await anyLifecycleRequests(), true);
-});
-
-test("cross-engine Lock (TB-3): a legacy commitment blocks Choose; a new-engine Lock blocks the legacy claim", async (t) => {
-  if (skip(t)) return;
-  const s = await seeker();
-  const d = await donor();
-  const a = await create(s, d.id);
-  await act(d.userId, a.card.id, "accept");
-  await M.Donor.updateOne({ _id: d.id }, { $set: { activeDonationRequestId: oid() } });
-  const r = await act(d.userId, a.card.id, "choose");
-  assert.equal(r.ok, false);
-  assert.equal((await card(a.card.id)).lc.stage, "accepted");
-  // the other way: the legacy mutex claim filter refuses a donor with a new-engine Lock
-  await M.Donor.updateOne({ _id: d.id }, { $set: { activeDonationRequestId: null, commitmentCardId: a.card.id } });
-  const legacyClaim = await M.Donor.findOneAndUpdate(
-    { _id: d.id, activeDonationRequestId: null, commitmentCardId: null },
-    { $set: { activeDonationRequestId: oid() } },
-    { new: true },
-  ).lean();
-  assert.equal(legacyClaim, null);
-  const src = require("fs").readFileSync(require.resolve("../services/donationLifecycle/service.js"), "utf8");
-  assert.match(src, /\{ _id: donorId, activeDonationRequestId: null, commitmentCardId: null \}/);
 });
 
 test("Mark as Complete races Cancel Arrangement: one final status; Lock and Unit end consistent", async (t) => {

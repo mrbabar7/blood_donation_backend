@@ -1,23 +1,17 @@
-// Who may read and write a request's chat (and call), for both engines (blocker TB-2).
-//  - Legacy requests keep today's status lists exactly
-//    (services/donationLifecycle/constants.js CHAT_READABLE / CHAT_WRITABLE).
-//  - New-engine cards follow FD 5.3 through the state machine: no chat before
+// Who may read and write a request's chat (and call).
+//  - Requests made before this lifecycle: the conversation can be read, not continued.
+//  - Cards follow FD 5.3 through the state machine: no chat before
 //    Accept or while held Donor Busy; open while active; read-only once final.
 // Calls follow the chat: a call can start only while the chat is writable.
-const C = require("../donationLifecycle/constants");
+const { CHAT_READABLE, isEarlier } = require("./earlierRequests");
 const sm = require("./stateMachine");
 
 function chatAccess(request) {
   if (!request) return { read: false, write: false };
-  if (request.engine === "v2") {
-    if (!request.lc) return { read: false, write: false };
-    const state = sm.chatState(request.lc);
-    return { read: state !== "none", write: state === "open" };
-  }
-  return {
-    read: C.CHAT_READABLE_STATUSES.includes(request.status),
-    write: C.CHAT_WRITABLE_STATUSES.includes(request.status),
-  };
+  if (isEarlier(request)) return { read: CHAT_READABLE.includes(request.status), write: false };
+  if (!request.lc) return { read: false, write: false };
+  const state = sm.chatState(request.lc);
+  return { read: state !== "none", write: state === "open" };
 }
 
 module.exports = { chatAccess };

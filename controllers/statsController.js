@@ -13,6 +13,7 @@ const DonationLog = require("../models/donationLogModel");
 const STATS_CACHE_MS = Number(process.env.STATS_CACHE_MS) || 60 * 1000;
 let statsCache = { at: 0, payload: null };
 
+const { completedFilter, COMPLETED_AT } = require("../services/requestLifecycle/earlierRequests");
 const { PUBLIC_BLOOD_BANK_FILTER } = require("../services/organizations/listing");
 
 exports.getPlatformStats = async (req, res) => {
@@ -22,7 +23,7 @@ exports.getPlatformStats = async (req, res) => {
     }
     const [totalDonors, completedRequests, hospitals, banks, ambulances, avgMatchAgg] = await Promise.all([
       Donor.countDocuments(),
-      DonationRequest.countDocuments({ status: "completed" }),
+      DonationRequest.countDocuments(completedFilter()),
       Hospital.countDocuments(),
       // Only blood banks that are public (passed the blood bank review).
       BloodBank.countDocuments({ ...PUBLIC_BLOOD_BANK_FILTER }),
@@ -31,11 +32,13 @@ exports.getPlatformStats = async (req, res) => {
       // in minutes — powers the guest home's "Avg. match time" stat. Only
       // considers completed requests that actually have both timestamps.
       DonationRequest.aggregate([
-        { $match: { status: "completed", completedAt: { $ne: null } } },
+        { $match: completedFilter() },
+        { $addFields: { doneAt: COMPLETED_AT } },
+        { $match: { doneAt: { $ne: null } } },
         {
           $project: {
             matchMinutes: {
-              $divide: [{ $subtract: ["$completedAt", "$createdAt"] }, 1000 * 60],
+              $divide: [{ $subtract: ["$doneAt", "$createdAt"] }, 1000 * 60],
             },
           },
         },

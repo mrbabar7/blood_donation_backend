@@ -29,29 +29,8 @@ const {
 // Only identifiers go in the push, never names, phones or addresses. The client
 // treats it purely as a routing hint: it re-fetches the request from the API,
 // which enforces access.
+// Request Lifecycle notifications have their own envelope (services/requestLifecycle/notifications.js).
 const NOTIFICATION_TYPES = [
-  "request_received", // donor: a seeker sent you a direct request
-  "request_reminder", // donor: admin reminder on a pending request
-  "request_cancelled", // donor: the seeker cancelled
-  "request_accepted", // seeker: a donor accepted
-  "request_rejected", // seeker: a donor declined
-  "request_expired", // seeker: no response within 12 hours
-  "donor_locked", // donor: the seeker locked you for donation
-  "donor_released", // donor: the seeker released you
-  "donation_started", // seeker: the donor started the donation, do you agree?
-  "donation_agreed", // donor: the seeker agreed, you may mark the donation
-  "donation_not_agreed", // donor: the seeker has not agreed yet
-  "donor_nudge", // seeker: the donor is waiting for your confirmation (reminder)
-  "donation_on_hold", // seeker: the donor is busy with another seeker
-  "donor_available_again", // seeker: the donor is free again (hold lifted)
-  "donor_auto_released", // seeker: the donor donated elsewhere (permanent)
-  "donor_unable", // seeker: the donor can't donate at this time
-  "donor_reported", // donor: a seeker reported a delay (temporary restriction)
-  "request_renotified", // donor: the seeker needs your help again
-  "donation_marked", // seeker: donor says they donated, please confirm
-  "donation_reminder", // seeker: confirm the donation soon
-  "donation_completed", // donor: seeker confirmed + rated
-  "chat_history_deleted", // either: chat purged
   "reservation_update", // seeker: blood-bank reservation answered
 ];
 const NOTIFICATION_ROLES = ["donor", "seeker"];

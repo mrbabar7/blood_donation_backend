@@ -10,7 +10,7 @@ const { chatAccess } = require("../services/requestLifecycle/chatAccess");
 const { plan, EVENTS } = require("../services/requestLifecycle/notifications");
 const { createLifecycleWorker } = require("../services/requestLifecycle/worker");
 const { createCallAuth } = require("../services/callAuthService");
-const C = require("../services/donationLifecycle/constants");
+const { CHAT_READABLE } = require("../services/requestLifecycle/earlierRequests");
 const { makeWorld, H } = require("./helpers/lifecycleWorld");
 
 const act = (w, userId, cardId, action, body) => w.svc.act({ userId, cardId, action, body });
@@ -21,7 +21,7 @@ async function must(p) {
   return r;
 }
 const quiet = { log() {}, error() {} };
-const workerFor = (w) => createLifecycleWorker({ repo: w.repo, service: w.svc, isEnabled: async () => true, clock: () => new Date(w.clock.now), log: quiet });
+const workerFor = (w) => createLifecycleWorker({ repo: w.repo, service: w.svc, clock: () => new Date(w.clock.now), log: quiet });
 const notesOf = (w, event) => w.db.notes.filter((n) => n.eventKey.split(":")[2] === event);
 const pushesOf = (w, event) => w.db.pushes.filter((p) => p.data && p.data.event === event);
 const access = (w, id) => chatAccess(stored(w, id));
@@ -31,10 +31,9 @@ async function sent(w, validity = { hours: 72 }) {
 }
 
 // ------------------------------------------------------------------ chat access
-test("chatAccess legacy: today's status lists, unchanged", () => {
-  for (const status of C.CHAT_READABLE_STATUSES) assert.equal(chatAccess({ status }).read, true, status);
-  for (const status of C.CHAT_WRITABLE_STATUSES) assert.equal(chatAccess({ status }).write, true, status);
-  assert.deepEqual(chatAccess({ status: "pending" }), { read: C.CHAT_READABLE_STATUSES.includes("pending"), write: C.CHAT_WRITABLE_STATUSES.includes("pending") });
+test("chatAccess: a request made earlier can be read, never written", () => {
+  for (const status of CHAT_READABLE) assert.deepEqual(chatAccess({ status }), { read: true, write: false }, status);
+  for (const status of ["pending", "rejected", "expired", "cancelled_by_seeker"]) assert.deepEqual(chatAccess({ status }), { read: false, write: false }, status);
   assert.deepEqual(chatAccess(null), { read: false, write: false });
 });
 
@@ -89,8 +88,10 @@ test("calls follow the chat: invite only while writable, join while readable (bo
   assert.equal((await invite()).reason, "request_not_open");
   assert.equal(await join(), true);
 
-  row = { ...base, status: C.CHAT_WRITABLE_STATUSES[0] };
-  assert.equal((await invite()).ok, true);
+  // made before this lifecycle: the conversation can be read, no new calls
+  row = { ...base, status: "accepted" };
+  assert.equal((await invite()).reason, "request_not_open");
+  assert.equal(await join(), true);
 });
 
 // ------------------------------------------------------------------ notification matrix

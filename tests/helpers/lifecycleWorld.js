@@ -12,16 +12,14 @@ const id = (p) => `${p}${(++seq).toString().padStart(4, "0")}`;
 const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
 function makeWorld() {
-  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], legacyOpen: [], completionBlocked: new Set(), donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [] };
+  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], earlier: [], donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [] };
   const clock = { now: T0 };
   const repo = {
     getDonor: async (donorId) => copy(db.donors.find((d) => d._id === String(donorId))) || null,
     getDonorByUserId: async (userId) => copy(db.donors.find((d) => d.userId === String(userId))) || null,
     isBlockedBetween: async (a, b) => db.blocks.some(([x, y]) => (x === a && y === b) || (x === b && y === a)),
-    seekerCompletionBlock: async (s) => (db.completionBlocked.has(s) ? "legacy1" : null),
     getAddress: async (aid, uid) => copy(db.addresses.find((a) => a._id === aid && a.user === uid)) || null,
     getPrimaryAddress: async (uid) => copy(db.addresses.find((a) => a.user === uid && a.isPrimary)) || null,
-    findOpenLegacyRequest: async (s, d) => db.legacyOpen.find((r) => r.seekerId === s && r.donorId === String(d)) || null,
     findOpenV2Card: async (s, d) => db.cards.find((c) => c.seekerId === s && c.donorId === String(d) && !c.lc.final.status) || null,
     lastRejectionAt: async (s, d, since) => {
       const hits = db.cards
@@ -56,7 +54,7 @@ function makeWorld() {
     listCandidateDonors: async ({ seekerUserId, bloodGroup, limit, now }) =>
       copy(
         db.donors
-          .filter((d) => d.userId !== String(seekerUserId) && d.bloodType === bloodGroup && !d.isSuspended && !d.commitmentCardId && !d.activeDonationRequestId)
+          .filter((d) => d.userId !== String(seekerUserId) && d.bloodType === bloodGroup && !d.isSuspended && !d.commitmentCardId)
           .filter((d) => !(d.nextAvailableDate && new Date(d.nextAvailableDate) > now) && d.availabilitySwitch !== false)
           .slice(0, limit),
       ),
@@ -67,14 +65,6 @@ function makeWorld() {
         const x = out.get(c.donorId) || { pending: 0, accepted: 0 };
         x[c.lc.stage] += 1;
         out.set(c.donorId, x);
-      }
-      return out;
-    },
-    countLegacyOpenOfDonors: async (donorIds) => {
-      const out = new Map();
-      for (const r of db.legacyOpen) {
-        if (!donorIds.map(String).includes(String(r.donorId)) || !["pending", "accepted", "on_hold", undefined].includes(r.status)) continue;
-        out.set(String(r.donorId), (out.get(String(r.donorId)) || 0) + 1);
       }
       return out;
     },
@@ -126,9 +116,18 @@ function makeWorld() {
       c.lc.nextReminderAt = nextAt;
       return true;
     },
-    listCampaignsOfSeeker: async (uid, limit) => copy(db.requests.filter((r) => String(r.seekerId) === String(uid) && r.campaign).slice(-limit).reverse()),
-    listCardsOfSeeker: async (uid, limit) => copy(db.cards.filter((c) => c.seekerId === String(uid) && c.lc.method !== "streak").slice(-limit).reverse()),
-    listCardsOfDonor: async (did, limit) => copy(db.cards.filter((c) => c.donorId === String(did)).slice(-limit).reverse()),
+    listCampaignsOfSeeker: async (uid, limit) => copy(db.requests.filter((r) => String(r.seekerId) === String(uid) && r.campaign && !r.seekerHiddenAt).slice(-limit).reverse()),
+    listCardsOfSeeker: async (uid, limit) => copy(db.cards.filter((c) => c.seekerId === String(uid) && c.lc.method !== "streak" && !c.seekerHiddenAt).slice(-limit).reverse()),
+    listCardsOfDonor: async (did, limit) => copy(db.cards.filter((c) => c.donorId === String(did) && !c.donorDismissedAt).slice(-limit).reverse()),
+    getEarlier: async (rid) => copy(db.earlier.find((r) => r._id === String(rid))) || null,
+    listEarlierOfSeeker: async (uid, limit) => copy(db.earlier.filter((r) => r.seekerId === String(uid) && !r.seekerHiddenAt).slice(0, limit)),
+    listEarlierOfDonor: async (did, limit) => copy(db.earlier.filter((r) => r.donorId === String(did) && !r.donorDismissedAt).slice(0, limit)),
+    listDonors: async (ids) => copy(db.donors.filter((d) => ids.includes(d._id))),
+    hideCard: async (cid, role, at) => {
+      const c = [...db.cards, ...db.earlier].find((x) => x._id === String(cid));
+      c[role === "seeker" ? "seekerHiddenAt" : "donorDismissedAt"] = at;
+    },
+    hideCampaign: async (rid, at) => Object.assign(db.requests.find((r) => r._id === String(rid)), { seekerHiddenAt: at }),
     listOpenCardsOfSeeker: async (uid) => copy(db.cards.filter((c) => c.seekerId === String(uid) && !c.lc.final.status)),
     listOpenCardsOfDonor: async (donorId, except) =>
       copy(db.cards.filter((c) => c.donorId === String(donorId) && !c.lc.final.status && c._id !== String(except))),
@@ -136,7 +135,7 @@ function makeWorld() {
       copy(db.cards.filter((c) => c.lc.unitId === String(unitId) && !c.lc.final.status && c._id !== String(except))),
     claimLock: async (donorId, cardId) => {
       const d = db.donors.find((x) => x._id === String(donorId));
-      if (!d || d.commitmentCardId || d.activeDonationRequestId) return false;
+      if (!d || d.commitmentCardId) return false;
       d.commitmentCardId = String(cardId);
       return true;
     },

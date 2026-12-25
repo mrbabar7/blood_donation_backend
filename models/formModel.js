@@ -91,19 +91,16 @@ const donorSchema = new mongoose.Schema(
     isBlacklisted: { type: Boolean, default: false },
     blacklistedAt: { type: Date, default: null },
 
-    // ---- Donation lifecycle (services/donationLifecycle) ----
-    // One-active-donation mutex. Holds the DonationRequest the donor is currently
-    // donating for (status donation_started / donation_agreed). It is claimed with a
-    // conditional update ({ activeDonationRequestId: null } -> id), so two seekers
-    // racing for the same donor can never both start. Server-managed.
+    // ---- Blood requests ----
+    // Written only by the previous request flow; nothing reads it any more. Kept so
+    // stored donor documents stay valid and clients still can't set it.
     activeDonationRequestId: { type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest", default: null },
     // Temporary "cannot accept new requests" restriction, set when a seeker reports an
     // unreasonable delay. Server-managed.
     acceptBlockedUntil: { type: Date, default: null },
-    // New Request Lifecycle Commitment Lock (FD 8, D-22): the engine-"v2" card the
-    // donor is committed to, from Choose the Seeker until the commitment ends. Claimed
-    // with the same conditional update as activeDonationRequestId (null -> id), so a
-    // donor can never hold two Locks. Requestability checks both fields (TB-3).
+    // Commitment Lock (FD 8, D-22): the card the donor is committed to, from Choose the
+    // Seeker until the commitment ends. Claimed with a conditional update (null -> id),
+    // so a donor can never hold two Locks.
     // Server-managed.
     commitmentCardId: { type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest", default: null },
     // Non-cooperation restriction (FD 13, Q-ADM-4): until this time the donor gets no
@@ -155,11 +152,11 @@ donorSchema.pre("save", function () {
 });
 
 // ---------------------------------------------------------------------------
-// Server-managed guard. badge / blacklist / fraud counters, the active-donation mutex
+// Server-managed guard. badge / blacklist / fraud counters, the Commitment Lock
 // and the temporary accept restriction are owned by the backend (which writes them
 // with atomic updateOne / findOneAndUpdate calls that bypass this hook). Registration
 // and edit-profile both go through save(), so without this guard a client could send
-// {activeDonationRequestId: null} or {acceptBlockedUntil: null} in the body and wipe
+// {commitmentCardId: null} or {acceptBlockedUntil: null} in the body and wipe
 // its own restriction. The hook restores the stored value for any such field, then
 // re-derives `badge` and keeps compensationRange consistent.
 // ---------------------------------------------------------------------------
@@ -228,9 +225,9 @@ const requestSchema = new mongoose.Schema(
       city: { type: String, required: true },
       addressLine: { type: String, required: true },
     },
-    // Canonical request/donation state. The ONLY place the lifecycle state lives; every
-    // transition is a conditional (atomic) write made by services/donationLifecycle, and
-    // the app only ever renders this value (no frontend-only statuses).
+    // The status of a request made BEFORE the Request Lifecycle; history only, never
+    // changed (services/requestLifecycle/earlierRequests.js shows it). Every card has
+    // "lifecycle_v2" here and its real state in `lc`. What the old values meant:
     //   pending           notified, waiting for the donor (expires 12 h after requestedAt)
     //   accepted          donor accepted; seeker can message / lock / release
     //   locked            seeker locked the donor for donation ("Locked by Seeker")
@@ -265,8 +262,7 @@ const requestSchema = new mongoose.Schema(
         "donor_unable",
         "reported",
         "cancelled_by_seeker",
-        // Every card of the new Request Lifecycle engine (engine "v2") carries this
-        // single value here; its real state lives in `lc`. No legacy query matches it.
+        // Every card of the Request Lifecycle; its real state is in `lc`.
         "lifecycle_v2",
       ],
       default: "pending",
@@ -356,7 +352,7 @@ const requestSchema = new mongoose.Schema(
     // request (donorController/markDonated.js). `status` stays donation_agreed until
     // the seeker confirms via completeDonation.js. This timestamp starts the 6-hour
     // "Mark Complete" reminders, the seeker's temporary new-request block, and the
-    // 3-day countdown services/chatCleanupCron.js uses.
+    // 3-day confirmation countdown.
     donorMarkedDonatedAt: { type: Date, default: null },
     // Set once the "confirm within 3 days or the chat gets deleted" reminder
     // has actually been sent, so the cron never sends it twice.
@@ -498,8 +494,9 @@ const requestSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-// or keep TTL index if auto-deletion on expireAt is desired.
-requestSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
+// Requests are never deleted automatically (owner decision D-3), so there is no TTL
+// index. Databases created earlier may still have one on `expireAt`; the worker clears
+// that date at startup (services/requestLifecycle/earlierRequests.js keepForever).
 
 // --- Speed/scale indexes (additive only — no query behavior changes) ---
 // These mirror exactly what seekerSearchDonor.js, etc.
@@ -526,28 +523,12 @@ donorSchema.index({ bloodType: 1, donorType: 1, isAvailable: 1, isBlacklisted: 1
 requestSchema.index({ seekerId: 1, donorId: 1 });
 requestSchema.index({ donorId: 1, status: 1 });
 requestSchema.index({ seekerId: 1, status: 1 });
-// 12-hour expiry sweep: only pending rows carry the deadline, so the partial index stays tiny
-// and the worker (services/donationLifecycle/jobs.js) never scans the whole collection.
-requestSchema.index({ expiresAt: 1 }, { partialFilterExpression: { status: "pending" } });
-// 6-hourly "Mark Complete" reminder sweep.
-requestSchema.index({ nextReminderAt: 1 }, { partialFilterExpression: { status: "donation_agreed" } });
-// Bulk re-notify eligibility / one-active-donation lookups per donor.
-requestSchema.index({ seekerId: 1, status: 1, releasedAt: -1 });
-requestSchema.index({ donorId: 1, status: 1, onHoldByRequestId: 1 });
 // Seeker list queries skip rows the seeker hid from their own list.
 requestSchema.index({ seekerId: 1, seekerHiddenAt: 1, createdAt: -1 });
 // Donor / seeker history + request lists sort newest-first per user; without these
 // MongoDB had to sort every one of a user's requests in memory on each load.
 requestSchema.index({ donorId: 1, createdAt: -1 });
 requestSchema.index({ seekerId: 1, createdAt: -1 });
-// Paginated Requests tab (utils/requestPagination.js): one tab = a status filter + newest first with
-// an _id tie-breaker. The status-prefixed pair serves the "in progress" / "waiting" / "accepted" tabs
-// ($in over a few statuses merge-sorts straight from the index); the plain pair serves the "history"
-// tabs, whose status filter is a $nin and so walks the newest rows of the owner.
-requestSchema.index({ seekerId: 1, createdAt: -1, _id: -1 });
-requestSchema.index({ seekerId: 1, status: 1, createdAt: -1, _id: -1 });
-requestSchema.index({ donorId: 1, createdAt: -1, _id: -1 });
-requestSchema.index({ donorId: 1, status: 1, createdAt: -1, _id: -1 });
 // Admin dashboard: "latest requests" feed / monthly outcomes (createdAt), the Blood requests tabs and live
 // counters (status + time), "fulfilled today" and the recent-completed feed (status + completedAt).
 requestSchema.index({ createdAt: -1 });
@@ -555,47 +536,7 @@ requestSchema.index({ status: 1, createdAt: -1 });
 requestSchema.index({ status: 1, requestedAt: 1 });
 requestSchema.index({ status: 1, completedAt: -1 });
 
-// ---- New-engine cards are invisible to legacy code (Phase 1, blocker TB-1) ----
-// Every query on DonationRequest gets `status != "lifecycle_v2"` added, unless it names
-// a specific `_id`, filters on `engine`, asks for exact statuses (a value or `$in`), or
-// opts in with the query option { includeLifecycleV2: true }. A status filter that only
-// says what NOT to return (`$nin`, `$ne`, a pattern) is guarded too: it is how the
-// legacy History tab let new-engine cards through as "Unknown". Legacy controllers, the
-// legacy worker and the admin pages therefore keep seeing exactly the requests they see
-// today, whether the new engine is on or off.
-const V2_STATUS = "lifecycle_v2";
-const LEGACY_GUARDED_QUERIES = [
-  "find", "findOne", "countDocuments", "count", "distinct",
-  "updateOne", "updateMany", "findOneAndUpdate", "replaceOne",
-  "deleteOne", "deleteMany", "findOneAndDelete", "findOneAndReplace",
-];
-/** True when the status filter lists exact statuses, so nothing else can match it. */
-const listsExactStatuses = (cond) => {
-  if (cond === null || typeof cond === "string") return true;
-  if (typeof cond !== "object" || cond instanceof RegExp) return false;
-  return "$eq" in cond || "$in" in cond;
-};
-const needsLegacyGuard = (filter, options) => {
-  if (options && options.includeLifecycleV2) return false;
-  if (!filter || typeof filter !== "object") return true;
-  const named = (k) => k in filter && filter[k] !== undefined;
-  if (named("_id") || named("engine")) return false;
-  return !(named("status") && listsExactStatuses(filter.status));
-};
-requestSchema.pre(LEGACY_GUARDED_QUERIES, function legacyGuard() {
-  if (needsLegacyGuard(this.getFilter(), this.getOptions())) {
-    const notV2 = { status: { $ne: V2_STATUS } };
-    if (this.getFilter().status === undefined) this.where(notV2);
-    else this.and([notV2]); // keep the status filter already in the query
-  }
-});
-requestSchema.pre("aggregate", function legacyAggregateGuard() {
-  if (this.options && this.options.includeLifecycleV2) return;
-  this.pipeline().unshift({ $match: { status: { $ne: V2_STATUS } } });
-});
-requestSchema.statics.needsLegacyGuard = needsLegacyGuard;
-
-// New-engine indexes (partial: legacy rows are not indexed).
+// Card indexes (partial: requests made before the Request Lifecycle are not in them).
 requestSchema.index(
   { "lc.nextDeadlineAt": 1 },
   { partialFilterExpression: { engine: "v2", "lc.nextDeadlineAt": { $type: "date" } } },

@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const { DonationRequest } = require("../../models/formModel");
+const { statusKeyOf } = require("../../services/requestLifecycle/earlierRequests");
 
 // GET /donors/requests/:requestId/context
 //
@@ -25,7 +26,7 @@ exports.getRequestContext = async (req, res) => {
 
     const userId = String(req.user.id || req.user._id);
     const request = await DonationRequest.findById(requestId)
-      .select("seekerId donorId status requestedBloodType")
+      .select("seekerId donorId status engine lc.stage lc.final.status")
       .populate({ path: "donorId", select: "userId" })
       .lean();
     if (!request) return notFound();
@@ -44,7 +45,7 @@ exports.getRequestContext = async (req, res) => {
       requestId: String(request._id),
       role,
       requestType: "direct",
-      status: request.status,
+      status: statusKeyOf(request),
     });
   } catch (error) {
     console.error("Get request context error:", error);

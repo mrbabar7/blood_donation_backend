@@ -1,12 +1,12 @@
 const mongoose = require("mongoose");
-const { CHAT_READABLE_STATUSES } = require("../services/donationLifecycle/constants");
 
 // Final lifecycle statuses keep the conversation readable but closed for new
 // messages (Request Lifecycle baseline §5.3). Old app builds show `message`;
 // new builds switch to a read-only view on `code`.
 const CHAT_READ_ONLY = "CHAT_READ_ONLY";
-// One rule for both engines (TB-2): legacy status lists, or the new card's stage.
+// One rule for every request (TB-2): the card's stage decides.
 const { chatAccess } = require("../services/requestLifecycle/chatAccess");
+const { CHAT_READABLE } = require("../services/requestLifecycle/earlierRequests");
 const isWritable = (row) => chatAccess(row).write;
 const readOnlyResponse = (res) =>
   res.status(403).json({
@@ -596,8 +596,8 @@ exports.sendMessage = async (req, res) => {
   }
 };
 
-// New-engine cards share one status value; chatAccess() decides per row.
-const CHAT_ROW_STATUSES = [...CHAT_READABLE_STATUSES, "lifecycle_v2"];
+// Cards share one status value; chatAccess() decides per row.
+const CHAT_ROW_STATUSES = [...CHAT_READABLE, "lifecycle_v2"];
 
 const getRequestRows = async (userId) => {
   // Seeker-side requests and the donor-profile lookup don't depend on each

@@ -439,9 +439,9 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
       if (requestability.evaluate(facts, now).ok) checked.push(d);
     }
     const ids = checked.map((d) => d._id);
-    const [workload, legacy] = await Promise.all([repo.countOpenCardsOfDonors(ids), repo.countLegacyOpenOfDonors ? repo.countLegacyOpenOfDonors(ids) : new Map()]);
+    const workload = await repo.countOpenCardsOfDonors(ids);
     const load = (d) => workload.get(String(d._id)) || { pending: 0, accepted: 0 };
-    const openOf = (d) => load(d).pending + load(d).accepted + (legacy.get(String(d._id)) || 0);
+    const openOf = (d) => load(d).pending + load(d).accepted;
     // Highest Seekability first (= fewest open requests), then name
     checked.sort((a, b) => openOf(a) - openOf(b) || String(a.fullName || "").localeCompare(String(b.fullName || "")));
     const page = checked.slice(skip, skip + count);

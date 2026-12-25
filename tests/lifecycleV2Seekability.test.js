@@ -15,7 +15,6 @@ test("percentage: 100 minus 10 per open request, never below 10", () => {
 test("hidden, not 0%, for committed, resting, restricted and switch-off donors", () => {
   assert.equal(sk.hiddenReason(free, NOW), null);
   assert.equal(sk.hiddenReason({ ...free, commitmentCardId: "c" }, NOW), "committed");
-  assert.equal(sk.hiddenReason({ ...free, activeDonationRequestId: "r" }, NOW), "committed");
   assert.equal(sk.hiddenReason({ ...free, nextAvailableDate: new Date(NOW.getTime() + 86400e3) }, NOW), "resting");
   assert.equal(sk.hiddenReason({ ...free, requestRestrictedUntil: new Date(NOW.getTime() + 3600e3) }, NOW), "restricted");
   assert.equal(sk.hiddenReason({ ...free, availabilitySwitch: false }, NOW), "unavailable");
@@ -23,7 +22,7 @@ test("hidden, not 0%, for committed, resting, restricted and switch-off donors",
   assert.equal(sk.seekabilityOf(free, 2, NOW).percent, 80);
 });
 
-test("discovery: Pending + Accepted (held included) + legacy open requests count", () => {
+test("discovery: Pending + Accepted cards count, held ones included", () => {
   const donors = [{ ...free, _id: "d1" }, { ...free, _id: "d2", commitmentCardId: "x" }];
   const map = lifecycleFor(
     ["d1", "d2"],
@@ -32,12 +31,11 @@ test("discovery: Pending + Accepted (held included) + legacy open requests count
         { _id: { donorId: "d1", stage: "pending" }, n: 2 },
         { _id: { donorId: "d1", stage: "accepted" }, n: 1 },
       ],
-      legacy: [{ _id: "d1", n: 1 }],
     },
     donors,
     NOW,
   );
-  assert.equal(map.get("d1").open, 4);
-  assert.equal(map.get("d1").seekability, 60);
+  assert.equal(map.get("d1").open, 3);
+  assert.equal(map.get("d1").seekability, 70);
   assert.equal(map.get("d2").seekability, null);
 });

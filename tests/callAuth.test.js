@@ -9,14 +9,16 @@ const SEEKER = "s1";
 const DONOR_DOC = "d1";
 const DONOR_USER = "u-d1";
 
-function harness({ status = "accepted", donor = { userId: DONOR_USER }, blocked = false } = {}) {
+const lc = (stage, final = null) => ({ stage, acceptedAt: stage === "pending" ? null : new Date(), holdReasons: [], final: { status: final } });
+
+function harness({ status = "lifecycle_v2", card = lc("accepted"), donor = { userId: DONOR_USER }, blocked = false } = {}) {
   const reads = { request: 0 };
   const DonationRequest = {
     findById: (id) => ({
       select: () => ({
         lean: async () => {
           reads.request += 1;
-          return String(id) === RID ? { seekerId: SEEKER, donorId: DONOR_DOC, status } : null;
+          return String(id) === RID ? { seekerId: SEEKER, donorId: DONOR_DOC, status, ...(status === "lifecycle_v2" ? { engine: "v2", lc: card } : {}) } : null;
         },
       }),
     }),
@@ -61,16 +63,17 @@ test("isCallPair: donor without a user account is denied", async () => {
   assert.equal(await auth.isCallPair({ requestId: RID, userA: SEEKER, userB: DONOR_USER }), false);
 });
 
-test("canInvite: participants + chat-WRITABLE status only (final statuses are read-only)", async () => {
-  for (const status of ["accepted", "locked", "on_hold", "donation_started", "seeker_not_yet", "donation_agreed"]) {
-    const { auth } = harness({ status });
-    assert.equal((await auth.canInvite({ requestId: RID, callerId: SEEKER, calleeId: DONOR_USER })).ok, true, status);
-    assert.equal((await auth.canInvite({ requestId: RID, callerId: DONOR_USER, calleeId: SEEKER })).ok, true, status);
+test("canInvite: participants, and only while the request is open after Accept", async () => {
+  for (const stage of ["accepted", "seeker_selected", "arrangement_confirmed", "donation_started", "needs_attention"]) {
+    const { auth } = harness({ card: lc(stage) });
+    assert.equal((await auth.canInvite({ requestId: RID, callerId: SEEKER, calleeId: DONOR_USER })).ok, true, stage);
+    assert.equal((await auth.canInvite({ requestId: RID, callerId: DONOR_USER, calleeId: SEEKER })).ok, true, stage);
   }
-  for (const status of ["pending", "rejected", "expired", "completed", "released", "auto_released", "donor_unable", "reported"]) {
-    const { auth } = harness({ status });
+  // not accepted yet, ended, and requests made before the Request Lifecycle
+  for (const over of [{ card: lc("pending") }, { card: lc("accepted", "withdrawn") }, { status: "accepted" }, { status: "donation_agreed" }, { status: "completed" }]) {
+    const { auth } = harness(over);
     const r = await auth.canInvite({ requestId: RID, callerId: SEEKER, calleeId: DONOR_USER });
-    assert.deepEqual([r.ok, r.reason], [false, "request_not_open"], status);
+    assert.deepEqual([r.ok, r.reason], [false, "request_not_open"], JSON.stringify(over));
   }
 });
 

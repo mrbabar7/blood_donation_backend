@@ -22,9 +22,9 @@ const FINAL = Object.freeze(Object.fromEntries(FINALS.map((k) => [k.toUpperCase(
 const HOLD = Object.freeze(Object.fromEntries(HOLD_REASONS.map((k) => [k.toUpperCase(), k])));
 const LABEL = Object.freeze(Object.fromEntries(LABELS.map((k) => [k.toUpperCase(), k])));
 
-// Stored in the legacy `status` field of every new-engine card. No legacy query
-// matches it, so the old engine, its worker and old app builds never see new cards.
-const LEGACY_STATUS_FOR_V2 = "lifecycle_v2";
+// Stored in the plain `status` field of every card. The card's real state is in `lc`;
+// only requests made before this lifecycle have another value there.
+const STATUS_FIELD_VALUE = "lifecycle_v2";
 const ENGINE_V2 = "v2";
 
 const fixtureSha256 = () => crypto.createHash("sha256").update(fs.readFileSync(FIXTURE_PATH)).digest("hex");
@@ -39,7 +39,7 @@ module.exports = {
   FINAL,
   HOLD,
   LABEL,
-  LEGACY_STATUS_FOR_V2,
+  STATUS_FIELD_VALUE,
   ENGINE_V2,
   STATUS_FIXTURE_SHA256,
   fixtureSha256,

@@ -1,17 +1,16 @@
-// Admin monitoring of the new Request Lifecycle (Phase 1, Step 9). Read-only:
+// Admin monitoring of the Request Lifecycle. Read-only:
 // the Requests page (method, exact status names, stage, PKT deadline, Needs
 // Attention filter), request detail with the parent request, its Units, every
 // card on the Unit and the full RequestEvent timeline, and dashboard counters.
-// Not behind the REQUEST_LIFECYCLE_V2 switch: with the switch off it lists nothing.
+// Requests made before the lifecycle are listed under the "earlier" filter.
 const mongoose = require("mongoose");
 const { DonationRequest, Donor } = require("../../models/formModel");
 const BloodRequest = require("../../models/bloodRequestModel");
 const RequestUnit = require("../../models/requestUnitModel");
 const RequestEvent = require("../../models/requestEventModel");
 const AdminCase = require("../../models/adminCaseModel");
-const { ADMIN_FILTERS, adminFilter, adminRow, timeline, counters } = require("../../services/requestLifecycle/adminView");
+const { ADMIN_FILTERS, adminFilter, adminRow, timeline, earlierTimeline, counters } = require("../../services/requestLifecycle/adminView");
 
-const V2 = { includeLifecycleV2: true };
 const donorsById = async (ids) => {
   const list = await Donor.find({ _id: { $in: [...new Set(ids.map(String))] } }).select("fullName").lean();
   return new Map(list.map((d) => [String(d._id), d]));
@@ -28,8 +27,8 @@ exports.listV2Requests = async (req, res) => {
     // Needs Attention first (oldest case first), then newest.
     const sort = filterKey === "needs_attention" ? { "lc.needsAttentionAt": 1 } : { createdAt: -1 };
     const [cards, total] = await Promise.all([
-      DonationRequest.find(filter).setOptions(V2).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
-      DonationRequest.countDocuments(filter).setOptions(V2),
+      DonationRequest.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
+      DonationRequest.countDocuments(filter),
     ]);
     const donors = await donorsById(cards.map((c) => c.donorId));
     res.status(200).json({
@@ -48,8 +47,13 @@ exports.listV2Requests = async (req, res) => {
 exports.getV2RequestDetail = async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(String(req.params.id))) return res.status(404).json({ success: false, message: "Request not found." });
-    const card = await DonationRequest.findOne({ _id: req.params.id, engine: "v2" }).lean();
+    const card = await DonationRequest.findById(req.params.id).lean();
     if (!card) return res.status(404).json({ success: false, message: "Request not found." });
+    if (card.engine !== "v2") {
+      const row = adminRow(card, (await donorsById([card.donorId])).get(String(card.donorId)));
+      const steps = earlierTimeline(card);
+      return res.status(200).json({ success: true, request: row, case: null, parent: null, campaign: null, appointment: null, units: [], cards: [{ ...row, timeline: steps }], timeline: steps });
+    }
     const lc = card.lc || {};
     const [parent, units, siblings] = await Promise.all([
       lc.parentRequestId ? BloodRequest.findById(lc.parentRequestId).lean() : null,

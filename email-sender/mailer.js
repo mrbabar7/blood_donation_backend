@@ -91,9 +91,7 @@ const sendLoginAlert = (user, req, method = "password") => {
 
 // ---------------------------------------------------------------------------
 // Activity emails — mirror every in-app notification to the user's inbox.
-// Called from the two notification choke points:
-//   controllers/notificationController.createNotification
-//   services/donationLifecycle/notify.notifyUser
+// Called from controllers/notificationController.createNotification.
 // ---------------------------------------------------------------------------
 // Chatty / ephemeral categories & events that should stay in-app only.
 const SKIP_CATEGORIES = new Set(["chat", "calls"]);

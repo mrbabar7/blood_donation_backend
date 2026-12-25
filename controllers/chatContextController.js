@@ -4,18 +4,11 @@
 // one has blocked the other. Contact details are not repeated here.
 const mongoose = require("mongoose");
 const { DonationRequest } = require("../models/formModel");
-const { CHAT_READABLE_STATUSES, CHAT_WRITABLE_STATUSES } = require("../services/donationLifecycle/constants");
+const { chatAccess } = require("../services/requestLifecycle/chatAccess");
+const { statusKeyOf, statusNameOf } = require("../services/requestLifecycle/earlierRequests");
 const { isBlockedBetween } = require("../utils/blocks");
 
-// Who may read and write. After the Request Lifecycle (PR 3) is merged its chatAccess
-// decides for both engines; until then the legacy status lists apply.
-let chatAccess;
-try {
-  chatAccess = require("../services/requestLifecycle/chatAccess").chatAccess;
-} catch (_) {
-  chatAccess = (r) => ({ read: CHAT_READABLE_STATUSES.includes(r.status), write: CHAT_WRITABLE_STATUSES.includes(r.status) });
-}
-
+// Steps recorded on requests made before the Request Lifecycle.
 const STEPS = [
   ["requestedAt", "pending"],
   ["lockedAt", "locked"],
@@ -32,19 +25,19 @@ const STEPS = [
 ];
 
 function contextView(r, side) {
-  // New-engine cards (Request Lifecycle) show their own status in the app; only the
-  // engine is returned so the chat can leave the card to them.
+  // The app reads the card itself (GET /v2/cards/:id) for its status and actions.
   if (r.engine === "v2") return { requestId: String(r._id), side, engine: "v2", canWrite: chatAccess(r).write };
   const history = STEPS.filter(([f]) => r[f]).map(([f, status]) => ({ status, at: new Date(r[f]).toISOString() }));
   history.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return {
     requestId: String(r._id),
     side,
-    status: r.status,
+    status: statusKeyOf(r),
+    statusName: statusNameOf(r),
     bloodGroup: r.requestedBloodType,
     city: (r.seekerLocation && r.seekerLocation.city) || "",
     requestedAt: r.requestedAt || r.createdAt || null,
-    engine: "legacy",
+    engine: "earlier",
     canWrite: chatAccess(r).write,
     history,
   };

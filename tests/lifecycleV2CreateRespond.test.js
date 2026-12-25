@@ -16,7 +16,7 @@ const act = (w, userId, cardId, action, body) => w.svc.act({ userId, cardId, act
 const names = (card) => card.allowedActions.map((a) => a.action);
 
 // ------------------------------------------------------------------ requestability (pure)
-test("requestability: each refusal, in order, across both engines", () => {
+test("requestability: each refusal, in order", () => {
   const now = new Date(T0);
   const donor = { _id: "d", userId: "du", isAvailable: true, availabilitySwitch: null };
   const base = { donor, seekerUserId: "su" };
@@ -25,9 +25,8 @@ test("requestability: each refusal, in order, across both engines", () => {
   assert.equal(ev({ seekerUserId: "du" }).code, "SELF_REQUEST");
   assert.equal(ev({ blocked: true }).code, "BLOCKED");
   assert.equal(ev({}, { isSuspended: true }).code, "DONOR_SUSPENDED");
-  assert.equal(ev({ seekerCompletionBlock: "x" }).code, "SEEKER_BLOCKED");
-  assert.equal(ev({}, { activeDonationRequestId: "legacy" }).code, "DONOR_COMMITTED"); // legacy mutex
-  assert.equal(ev({}, { commitmentCardId: "v2" }).code, "DONOR_COMMITTED"); // new Lock
+  assert.equal(ev({}, { activeDonationRequestId: "old" }).ok, true, "a request made before the lifecycle never blocks");
+  assert.equal(ev({}, { commitmentCardId: "v2" }).code, "DONOR_COMMITTED");
   const resting = ev({}, { isAvailable: false, nextAvailableDate: new Date(T0 + 5 * 24 * H) });
   assert.equal(resting.code, "DONOR_RESTING");
   assert.equal(resting.until.toISOString(), new Date(T0 + 5 * 24 * H).toISOString());
@@ -35,7 +34,6 @@ test("requestability: each refusal, in order, across both engines", () => {
   assert.equal(ev({}, { availabilitySwitch: null, isAvailable: false }).code, "DONOR_UNAVAILABLE");
   assert.equal(ev({}, { acceptBlockedUntil: new Date(T0 + H) }).code, "DONOR_RESTRICTED");
   assert.equal(ev({}, { acceptBlockedUntil: new Date(T0 - H) }).ok, true);
-  assert.equal(ev({ openLegacyRequest: { _id: "l" } }).code, "ALREADY_REQUESTED");
   assert.equal(ev({ openV2Card: { _id: "c" } }).code, "ALREADY_REQUESTED");
   const blocked = ev({ lastRejectionAt: new Date(T0 - 23 * H) });
   assert.equal(blocked.code, "REJECTION_BLOCK");
@@ -102,7 +100,7 @@ test("create: input refusals", async () => {
   assert.equal((await create(makeWorld(), { donorId: "ghost" })).code, "DONOR_NOT_FOUND");
 });
 
-test("create: duplicate refused for an open card of either engine (D-3); a race gives 409", async () => {
+test("create: duplicate refused while a card is open (D-3), never for an earlier request; a race gives 409", async () => {
   const w = makeWorld();
   assert.equal((await create(w)).ok, true);
   const dup = await create(w);
@@ -111,8 +109,8 @@ test("create: duplicate refused for an open card of either engine (D-3); a race 
   assert.equal(w.db.cards.length, 1);
 
   const w2 = makeWorld();
-  w2.db.legacyOpen.push({ seekerId: w2.seeker, donorId: "donor1", _id: "legacy" });
-  assert.equal((await create(w2)).code, "ALREADY_REQUESTED");
+  w2.db.earlier.push({ seekerId: w2.seeker, donorId: "donor1", _id: "old", status: "pending" });
+  assert.equal((await create(w2)).ok, true);
 
   const w3 = makeWorld();
   w3.repo.failNextCreateWithDuplicate = true;
@@ -121,11 +119,8 @@ test("create: duplicate refused for an open card of either engine (D-3); a race 
   assert.equal(raced.code, "ALREADY_REQUESTED");
 });
 
-test("create: committed donor refused for either engine's Lock (TB-3)", async () => {
+test("create: a committed donor is refused", async () => {
   const w = makeWorld();
-  w.db.donors[0].activeDonationRequestId = "legacy-req";
-  assert.equal((await create(w)).code, "DONOR_COMMITTED");
-  w.db.donors[0].activeDonationRequestId = null;
   w.db.donors[0].commitmentCardId = "v2-card";
   assert.equal((await create(w)).code, "DONOR_COMMITTED");
 });
@@ -300,17 +295,16 @@ test("controller maps service answers to HTTP", async () => {
   controller.__setService(null);
 });
 
-test("every new route sits behind sign-in and the switch; mutations need an Idempotency-Key", () => {
+test("every route needs sign-in; mutations check the app version and need an Idempotency-Key", () => {
   const router = require("../routes/requestLifecycleRouter");
   const routes = router.stack.filter((l) => l.route).map((l) => ({ path: l.route.path, methods: Object.keys(l.route.methods), names: l.route.stack.map((s) => s.name) }));
   for (const r of routes) {
     if (r.path === "/engine") continue;
     assert.equal(r.names[0], "protect", r.path);
-    // Only creating a request needs the switch on; the rest also serves existing requests
-    assert.equal(r.names[1], r.path === "/requests" ? "requireLifecycleV2" : "requireLifecycleAccess", r.path);
+    assert.equal(r.names.includes("requireSupportedAppVersion"), !r.methods.includes("get"), r.path);
     if (r.methods.includes("post")) assert.equal(r.names[2], "idempotency", r.path);
   }
-  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/problem-report", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal", "/campaigns/:id", "/campaigns/:id/actions/:action", "/campaigns/:id/units/:unitId/donor", "/suggestions", "/appointments/:id", "/appointments/:id/date", "/appointments/:id/units/:unitId/donor"].sort());
+  assert.deepEqual(routes.map((r) => r.path).sort(), ["/cards", "/cards/:id", "/cards/:id/actions/:action", "/cards/:id/appeal", "/cards/:id/evidence", "/cards/:id/hide", "/cards/:id/problem-report", "/donor/release-all", "/engine", "/home", "/requests", "/requests/:id", "/requests/:id/donors", "/restrictions", "/restrictions/:id/appeal", "/campaigns/:id", "/campaigns/:id/actions/:action", "/campaigns/:id/units/:unitId/donor", "/suggestions", "/appointments/:id", "/appointments/:id/date", "/appointments/:id/units/:unitId/donor"].sort());
 });
 
 test("a card built by the service validates against the DonationRequest model", () => {

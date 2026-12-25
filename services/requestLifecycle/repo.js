@@ -3,8 +3,9 @@
 // in-memory repository of the same shape (tests/lifecycleV2*.test.js).
 //
 // Every card write is a compare-and-set on `lc.version` (no multi-document
-// transactions needed). Every query on DonationRequest names `engine: "v2"` or
-// a legacy `status`, so the legacy-guard hook in models/formModel.js is explicit.
+// transactions needed). Every query on DonationRequest names its `engine`,
+// because requests made before this lifecycle live in the same collection
+// (earlierRequests.js) and must never be read or changed as cards.
 const { DonationRequest, Donor } = require("../../models/formModel");
 const BloodRequest = require("../../models/bloodRequestModel");
 const RequestUnit = require("../../models/requestUnitModel");
@@ -15,13 +16,10 @@ const AdminCase = require("../../models/adminCaseModel");
 const { CaseEvidence, CaseEvidenceAccess } = require("../../models/caseEvidenceModel");
 const UserRestriction = require("../../models/userRestrictionModel");
 const { isBlockedBetween } = require("../../utils/blocks");
-const legacy = require("../donationLifecycle");
-// Straight from the constants module: the legacy service export is a lazy Proxy
-// that does not expose properties attached to it (found by the real-MongoDB tests).
-const { ACTIVE_STATUSES: LEGACY_ACTIVE_STATUSES } = require("../donationLifecycle/constants");
-const { ENGINE_V2, LEGACY_STATUS_FOR_V2, FINAL } = require("./statuses");
+const { ENGINE_V2, STATUS_FIELD_VALUE, FINAL } = require("./statuses");
 
 const V2 = { engine: ENGINE_V2 };
+const EARLIER = { engine: { $ne: ENGINE_V2 } };
 
 function createMongoRepo() {
   return {
@@ -29,15 +27,10 @@ function createMongoRepo() {
     getDonor: (donorId) => Donor.findById(donorId).lean(),
     getDonorByUserId: (userId) => Donor.findOne({ userId }).lean(),
     isBlockedBetween,
-    seekerCompletionBlock: (seekerUserId, now) => legacy.seekerCompletionBlock(seekerUserId, now),
     getAddress: (addressId, userId) => Address.findOne({ _id: addressId, user: userId }).lean(),
     getPrimaryAddress: (userId) => Address.findOne({ user: userId, isPrimary: true }).lean(),
 
     // ---- requestability facts (TB-3)
-    findOpenLegacyRequest: (seekerUserId, donorId) =>
-      DonationRequest.findOne({ seekerId: seekerUserId, donorId, status: { $in: LEGACY_ACTIVE_STATUSES } })
-        .select("_id status")
-        .lean(),
     findOpenV2Card: (seekerUserId, donorId) =>
       DonationRequest.findOne({ ...V2, seekerId: seekerUserId, donorId, "lc.final.status": null }).select("_id").lean(),
     lastRejectionAt: async (seekerUserId, donorId, since) => {
@@ -85,7 +78,6 @@ function createMongoRepo() {
         visibilityScope: { $ne: "hidden" },
         donorType: { $ne: "COMPENSATION" },
         commitmentCardId: null,
-        activeDonationRequestId: null,
         requestRestrictedUntil: { $not: { $gt: now } },
         nextAvailableDate: { $not: { $gt: now } },
         availabilitySwitch: { $ne: false },
@@ -117,22 +109,13 @@ function createMongoRepo() {
       return out;
     },
 
-    /** Seekability: legacy requests still Pending, Accepted or On Hold, per donor (Map id -> n). */
-    countLegacyOpenOfDonors: async (donorIds) => {
-      const rows = await DonationRequest.aggregate([
-        { $match: { engine: { $ne: ENGINE_V2 }, donorId: { $in: donorIds }, status: { $in: ["pending", "accepted", "on_hold"] } } },
-        { $group: { _id: "$donorId", n: { $sum: 1 } } },
-      ]);
-      return new Map(rows.map((r) => [String(r._id), r.n]));
-    },
-
     /** Creates a card. Throws { code: 11000 } if the pair already has an open card. */
     createCard: async (doc) =>
       (
         await DonationRequest.create({
           ...doc,
           ...V2,
-          status: LEGACY_STATUS_FOR_V2,
+          status: STATUS_FIELD_VALUE,
           v2OpenPair: `${doc.seekerId}:${doc.donorId}`,
         })
       ).toObject(),
@@ -179,10 +162,21 @@ function createMongoRepo() {
     // ---- Requests screens and Home (Step 8). Newest first, capped: a user's own cards.
     // A Streak card is listed inside its campaign, never on its own (N-6).
     listCampaignsOfSeeker: (seekerUserId, limit) =>
-      BloodRequest.find({ seekerId: seekerUserId, method: "streak", campaign: { $ne: null } }).sort({ createdAt: -1 }).limit(limit).lean(),
+      BloodRequest.find({ seekerId: seekerUserId, method: "streak", campaign: { $ne: null }, seekerHiddenAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
     listCardsOfSeeker: (seekerUserId, limit) =>
-      DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.method": { $ne: "streak" } }).sort({ createdAt: -1 }).limit(limit).lean(),
-    listCardsOfDonor: (donorId, limit) => DonationRequest.find({ ...V2, donorId }).sort({ createdAt: -1 }).limit(limit).lean(),
+      DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.method": { $ne: "streak" }, seekerHiddenAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
+    listCardsOfDonor: (donorId, limit) => DonationRequest.find({ ...V2, donorId, donorDismissedAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
+    /** "Hide from My List" (D-3): one person's own list only. Never deletes anything. */
+    hideCard: (id, role, at) =>
+      DonationRequest.updateOne({ _id: id }, { $set: { [role === "seeker" ? "seekerHiddenAt" : "donorDismissedAt"]: at } }),
+    hideCampaign: (id, at) => BloodRequest.updateOne({ _id: id }, { $set: { seekerHiddenAt: at } }),
+    // Requests made before this lifecycle: History only.
+    getEarlier: (id) => DonationRequest.findOne({ _id: id, ...EARLIER }).lean(),
+    listEarlierOfSeeker: (seekerUserId, limit) =>
+      DonationRequest.find({ ...EARLIER, seekerId: seekerUserId, seekerHiddenAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
+    listEarlierOfDonor: (donorId, limit) =>
+      DonationRequest.find({ ...EARLIER, donorId, donorDismissedAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
+    listDonors: (ids) => Donor.find({ _id: { $in: ids } }).select("fullName bloodType mobileNumber userId").lean(),
     listOpenCardsOfSeeker: (seekerUserId) => DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.final.status": null }).lean(),
     listOpenCardsOfDonor: (donorId, exceptCardId) =>
       DonationRequest.find({ ...V2, donorId, "lc.final.status": null, _id: { $ne: exceptCardId } }).lean(),
@@ -190,11 +184,10 @@ function createMongoRepo() {
       DonationRequest.find({ ...V2, "lc.unitId": unitId, "lc.final.status": null, _id: { $ne: exceptCardId } }).lean(),
 
     // ---- Commitment Lock (FD 8, D-22) and Unit claim (one candidate per Unit past Choose)
-    // Single-document compare-and-set, like the legacy activeDonationRequestId mutex.
-    // The Lock is refused while the donor holds a commitment in EITHER engine (TB-3).
+    // Single-document compare-and-set, so a donor can never hold two Locks.
     claimLock: async (donorId, cardId) => {
       const r = await Donor.updateOne(
-        { _id: donorId, commitmentCardId: null, activeDonationRequestId: null },
+        { _id: donorId, commitmentCardId: null },
         { $set: { commitmentCardId: cardId } },
       );
       return r.modifiedCount === 1;
@@ -220,8 +213,7 @@ function createMongoRepo() {
       ),
 
     // ---- completion (Mark as Complete, D-24): 90 days Not Eligible from the donation.
-    // The same fields the legacy completion writes, so discovery, the rest-window
-    // job and the stats keep working for both engines.
+    // Discovery, the rest-window job and the stats read these fields.
     setDonorEligibility: (donorId, from, until) =>
       Donor.updateOne(
         { _id: donorId },

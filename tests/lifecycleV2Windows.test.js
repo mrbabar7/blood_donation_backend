@@ -22,23 +22,7 @@ async function must(p) {
 const send = (w, validity = { hours: 24 }, seeker = w.seeker, donorId = "donor1") =>
   must(w.svc.createSimpleRequest({ seekerUserId: seeker, body: { donorId, bloodGroup: "O+", validity } }));
 const quiet = { log() {}, error() {} };
-const workerFor = (w, on = true, extra = {}) => createLifecycleWorker({ repo: w.repo, service: w.svc, isEnabled: async () => on, clock: () => new Date(w.clock.now), log: quiet, ...extra });
-
-test("worker: after the switch goes off, requests that already exist keep their deadlines", async () => {
-  const w = makeWorld();
-  const { card } = await send(w);
-  w.advance(24);
-  assert.equal(await workerFor(w, false, { hasRequests: async () => w.db.requests.length > 0 }).tick(), 1);
-  assert.equal(stored(w, card.id).lc.label, LABEL.WAITING_FOR_SEEKER_DECISION);
-});
-
-test("worker: does nothing while the switch is off", async () => {
-  const w = makeWorld();
-  const { card } = await send(w);
-  w.advance(30);
-  assert.equal(await workerFor(w, false).tick(), 0);
-  assert.equal(stored(w, card.id).lc.label, null);
-});
+const workerFor = (w, extra = {}) => createLifecycleWorker({ repo: w.repo, service: w.svc, clock: () => new Date(w.clock.now), log: quiet, ...extra });
 
 test("Pending: T1 lapse opens the 12h decision window; +24 hours returns to Pending (T-05, T-06)", async () => {
   const w = makeWorld();
@@ -204,7 +188,7 @@ test("worker on several instances: a card is moved once", async () => {
 
 test("worker is wired in server.js and only scans due new-engine cards", () => {
   const server = fs.readFileSync(path.join(__dirname, "../server.js"), "utf8");
-  assert.match(server, /requestLifecycle\/worker"\)\.initLifecycleV2Worker\(\)/);
+  assert.match(server, /requestLifecycle\/worker"\)\.initLifecycleWorker\(\)/);
   const repo = fs.readFileSync(path.join(__dirname, "../services/requestLifecycle/repo.js"), "utf8");
   assert.match(repo, /listDueCards: \(now, limit\) =>\s+DonationRequest\.find\(\{ \.\.\.V2, "lc\.nextDeadlineAt": \{ \$lte: now \} \}\)/);
   const { DonationRequest } = require("../models/formModel");

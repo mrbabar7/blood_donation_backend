@@ -1,4 +1,4 @@
-> **Historical notes.** The emergency broadcast described below (Broadcast model, post-request, broadcast status/list/cancel endpoints and the later /flow wave engine) has since been removed. The manual donor-notification flow and its lifecycle are documented in `DONATION_LIFECYCLE.md`.
+> **Historical notes.** The emergency broadcast described below (Broadcast model, post-request, broadcast status/list/cancel endpoints and the later /flow wave engine) has since been removed.
 
 # Backend — Phase 1 status
 

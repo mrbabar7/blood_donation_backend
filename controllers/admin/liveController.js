@@ -34,8 +34,8 @@ async function computeLive() {
         BloodBank.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
         Ambulance.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
       ]).then((c) => c.reduce((a, b) => a + b, 0)),
-      DonationRequest.countDocuments({ status: "pending" }),
-      DonationRequest.countDocuments({ status: "pending", requestedAt: { $lt: alertCutoff } }),
+      DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending" }),
+      DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending", createdAt: { $lt: alertCutoff } }),
       User.countDocuments({ createdAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) } }),
     ]);
 

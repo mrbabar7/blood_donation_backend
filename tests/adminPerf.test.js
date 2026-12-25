@@ -57,8 +57,8 @@ function setupDashboardFakes(over = {}) {
     Donor: { estimatedDocumentCount: async () => { calls.push("donor.estimated"); return 1200; }, countDocuments: async () => { calls.push("DONOR.COUNT"); return 0; }, find: () => lean([{ fullName: "Ali", createdAt: new Date("2026-11-21T09:00:00Z") }]) },
     DonationRequest: {
       countDocuments: async () => { calls.push("req.count"); return 7; },
-      aggregate: (p) => { calls.push("req.aggregate"); const g = JSON.stringify(p); if (g.includes("avgMs")) return Promise.resolve(over.avg ?? [{ _id: null, avgMs: 90000 }]); return Promise.resolve([{ _id: "completed", n: 6 }, { _id: "pending", n: 2 }, { _id: "accepted", n: 1 }, { _id: "rejected", n: 1 }]); },
-      find: (f) => { calls.push(f && f.status === "completed" ? "req.find.completed" : "req.find.recent"); return lean(f && f.status === "completed" ? reqs : [{ requestedBloodType: "B+", seekerLocation: { city: "Lahore" }, createdAt: new Date("2026-11-21T10:00:00Z") }]); },
+      aggregate: (p) => { calls.push("req.aggregate"); const g = JSON.stringify(p); if (g.includes("requestedBloodType")) { calls.push("req.find.completed"); return Promise.resolve(reqs); } if (g.includes("avgMs")) return Promise.resolve(over.avg ?? [{ _id: null, avgMs: 90000 }]); return Promise.resolve([{ _id: "completed_seeker_confirmed", n: 5 }, { _id: "completed_admin_verified", n: 1 }, { _id: "pending", n: 2 }, { _id: "accepted", n: 1 }, { _id: "rejected", n: 1 }]); },
+      find: () => { calls.push("req.find.recent"); return lean([{ requestedBloodType: "B+", seekerLocation: { city: "Lahore" }, createdAt: new Date("2026-11-21T10:00:00Z") }]); },
     },
   });
   inject("models/donationLogModel.js", { countDocuments: async () => 40, aggregate: () => Promise.resolve([{ _id: "2026-11-20", count: 3 }, { _id: "2026-11-21", count: 5 }]) });

@@ -3,11 +3,10 @@
 // devices. This replaces a platform-wide broadcast that let any signed-in user watch
 // everyone's online status (security report: "presence broadcast").
 // Service conversations with organizations show no personal online status at all.
-const { CHAT_READABLE_STATUSES } = require("./donationLifecycle/constants");
+const { CHAT_READABLE } = require("./requestLifecycle/earlierRequests");
 
-// New-engine requests (Request Lifecycle v2) keep one status value; include it so their
-// chats keep presence once that work lands.
-const STATUSES = [...CHAT_READABLE_STATUSES, "lifecycle_v2"];
+// Every card of the Request Lifecycle has one value here.
+const STATUSES = [...CHAT_READABLE, "lifecycle_v2"];
 const MAX = 300;
 
 async function presenceAudience(userId) {

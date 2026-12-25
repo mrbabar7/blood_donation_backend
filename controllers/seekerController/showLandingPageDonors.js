@@ -1,5 +1,4 @@
-const { Donor, DonationRequest } = require("../../models/formModel");
-const { donorPhoneForSeeker } = require("../../services/requestPrivacy");
+const { Donor } = require("../../models/formModel");
 
 exports.showLandingPageDonors = async (req, res) => {
   try {
@@ -39,52 +38,15 @@ exports.showLandingPageDonors = async (req, res) => {
     const HERO_MAX = Number(process.env.HERO_SEARCH_MAX) || 1000;
     const donors = await Donor.find(query).limit(HERO_MAX);
 
-    // One query for this seeker's requests to ALL of these donors (newest
-    // first, so the first hit per donor is their latest) instead of one
-    // findOne per donor — that loop was N database round trips per request.
-    const latestRequestByDonor = new Map();
-    if (currentUserId && donors.length > 0) {
-      const myRequests = await DonationRequest.find({
-        seekerId: currentUserId,
-        donorId: { $in: donors.map((d) => d._id) },
-      })
-        .sort({ createdAt: -1 })
-        .select("status donorId contactRevealedAt")
-        .lean();
-      for (const r of myRequests) {
-        const key = String(r.donorId);
-        if (!latestRequestByDonor.has(key)) latestRequestByDonor.set(key, r);
-      }
-    }
-
-    const donorsWithStatus = await Promise.all(
-      donors.map(async (donor) => {
-        let request = null;
-        if (currentUserId) {
-          request = latestRequestByDonor.get(String(donor._id)) || null;
-          // Legacy cancelled request -> back to the normal "Notify" state.
-          if (request && request.status === "cancelled_by_seeker") request = null;
-        }
-
-        let daysRemaining = 0;
-        if (donor.nextAvailableDate) {
-          const nextDate = new Date(donor.nextAvailableDate);
-          if (nextDate > today) {
-            const diffTime = nextDate - today;
-            daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-          }
-        }
-
-        return {
-          ...donor.toObject(),
-          daysRemaining: daysRemaining,
-          // Hidden until Arrangement Confirmed (both directions).
-          mobileNumber: donorPhoneForSeeker(request, donor),
-          requestStatus: request ? request.status : null,
-          requestId: request ? request._id : null,
-        };
-      }),
-    );
+    const donorsWithStatus = donors.map((donor) => {
+      const next = donor.nextAvailableDate ? new Date(donor.nextAvailableDate) : null;
+      return {
+        ...donor.toObject(),
+        daysRemaining: next && next > today ? Math.ceil((next - today) / (1000 * 60 * 60 * 24)) : 0,
+        // Only ever on the request card, from Arrangement Confirmed.
+        mobileNumber: null,
+      };
+    });
 
     res.status(200).json(donorsWithStatus);
   } catch (error) {
