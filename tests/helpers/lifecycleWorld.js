@@ -12,7 +12,7 @@ const id = (p) => `${p}${(++seq).toString().padStart(4, "0")}`;
 const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
 function makeWorld() {
-  const db = { urdu: new Set(), donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [] };
+  const db = { urdu: new Set(), donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [], sendLimits: new Map() };
   const clock = { now: T0 };
   const repo = {
     getUserLanguage: async (userId) => (db.urdu.has(String(userId)) ? "ur" : "en"),
@@ -280,6 +280,28 @@ function makeWorld() {
     },
     setDonorRestriction: async (donorId, until) => (db.donors.find((d) => d._id === String(donorId)).requestRestrictedUntil = until),
     clearDonorRestriction: async (donorId) => (db.donors.find((d) => d._id === String(donorId)).requestRestrictedUntil = null),
+    // ---- donor contact limit
+    listSends: async (uid, since) => ((db.sendLimits.get(String(uid)) || {}).sends || []).map((s) => s.at).filter((at) => at > since),
+    reserveSends: async (uid, { tokens, now, since, limit }) => {
+      const doc = db.sendLimits.get(String(uid)) || { sends: [], notifyAt: null };
+      db.sendLimits.set(String(uid), doc);
+      doc.sends = doc.sends.filter((s) => s.at > since);
+      if (doc.sends.length + tokens.length > limit) return false;
+      doc.sends.push(...tokens.map((token) => ({ at: now, token })));
+      return true;
+    },
+    releaseSends: async (uid, tokens) => {
+      const doc = db.sendLimits.get(String(uid));
+      doc.sends = doc.sends.filter((s) => !tokens.includes(s.token));
+    },
+    setSendNotifyAt: async (uid, at) => void (db.sendLimits.get(String(uid)).notifyAt = at),
+    listDueSendNotices: async (now) => [...db.sendLimits].filter(([, d]) => d.notifyAt && d.notifyAt <= now).map(([userId, d]) => ({ userId, notifyAt: d.notifyAt })),
+    clearSendNotice: async (uid, at) => {
+      const doc = db.sendLimits.get(String(uid));
+      if (!doc.notifyAt || +doc.notifyAt !== +at) return false;
+      doc.notifyAt = null;
+      return true;
+    },
     appendEvent: async (ev) => {
       if (db.events.some((e) => e.eventKey === ev.eventKey)) return false;
       db.events.push(copy(ev));

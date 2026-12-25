@@ -38,9 +38,9 @@ function createIdempotency({ Store } = {}) {
     const send = res.json.bind(res);
     res.json = (body) => {
       const statusCode = res.statusCode || 200;
-      // A 5xx is not stored: the client may retry with the same key.
+      // A 5xx or a 429 (try later) is not stored: the client may retry with the same key.
       const save =
-        statusCode >= 500
+        statusCode >= 500 || statusCode === 429
           ? S.deleteOne({ userId, key })
           : S.updateOne({ userId, key }, { $set: { state: "done", statusCode, body } });
       Promise.resolve(save).catch(() => {});

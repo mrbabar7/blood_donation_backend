@@ -76,7 +76,7 @@ function createRateLimiter({ getRedisClient = getLimiterClient, memory = memoryS
 
         if (result.count > max) {
           res.set("Retry-After", String(Math.max(1, Math.ceil(result.ttlMs / 1000))));
-          return res.status(429).json({ success: false, message: message || "Too many requests — please slow down." });
+          return res.status(429).json({ success: false, code: "RATE_LIMITED", message: message || "Too many requests — please slow down." });
         }
         return next();
       } catch (err) {

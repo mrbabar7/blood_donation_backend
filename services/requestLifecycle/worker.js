@@ -78,6 +78,14 @@ function createLifecycleWorker({ repo, service, clock = () => new Date(), log = 
           log.error("[lifecycle v2] evidence retention failed:", err && err.message);
         }
       }
+      // Users refused by the donor contact limit who can send again now
+      if (typeof service.notifySendLimitOpen === "function") {
+        try {
+          sent += await service.notifySendLimitOpen();
+        } catch (err) {
+          log.error("[lifecycle v2] send limit notices failed:", err && err.message);
+        }
+      }
       // States a stopped server left half done, every fifth pass
       let repaired = 0;
       if (typeof service.repairInterrupted === "function" && passes % REPAIR_EVERY === 0) {

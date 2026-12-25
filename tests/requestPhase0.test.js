@@ -180,7 +180,7 @@ const codeOnly = (f) =>
 
 test("no code anywhere in the server deletes request rows or the requests collection", () => {
   const bad = /(DonationRequest|collection\(\s*["']donationrequests["']\s*\))\s*\.\s*(findByIdAndDelete|findOneAndDelete|deleteMany|deleteOne|remove|drop|bulkWrite)\s*\(/;
-  for (const f of walkJs(root).filter((x) => path.basename(x) !== "removeOldData.js")) assert.ok(!bad.test(codeOnly(f)), `${path.relative(root, f)} deletes request rows`);
+  for (const f of walkJs(root)) assert.ok(!bad.test(codeOnly(f)), `${path.relative(root, f)} deletes request rows`);
 });
 
 test("no code gives a request a TTL deletion date; the model declares no TTL index", () => {

@@ -12,7 +12,7 @@ const sm = require("./stateMachine");
 const timers = require("./timers");
 const requestability = require("./requestability");
 const { STAGE } = require("./statuses");
-const { finalView } = require("./view");
+const { finalView, placeOf } = require("./view");
 
 // One or more Units (C2 p.23, FD 2); the approved specification sets no maximum.
 const MIN_UNITS = 1;
@@ -22,7 +22,7 @@ const iso = (d) => (d ? new Date(d).toISOString() : null);
 const ms = (d) => (d == null ? null : new Date(d).getTime());
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
-function createAppointmentHandlers({ repo, clock, notify, record, changeCard, stamp, view, settleNewCard, resolveLocation, settleCard, BLOOD_GROUPS }) {
+function createAppointmentHandlers({ repo, clock, notify, record, changeCard, stamp, view, settleNewCard, resolveLocation, settleCard, sendLimit, BLOOD_GROUPS }) {
   async function getOwnAppointment(seekerUserId, requestId) {
     const request = await repo.getRequest(requestId);
     if (!request || request.method !== "appointment" || !request.appointment || !sameId(request.seekerId, seekerUserId)) return null;
@@ -44,7 +44,7 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
   }
 
   // ---------------------------------------------------------------- send one card
-  async function sendCard({ request, unit, donorId, seekerUserId, now, holdForUnit = false }) {
+  async function sendCard({ request, unit, donorId, seekerUserId, now, quota, holdForUnit = false }) {
     const verdict = await requestability.check(repo, { seekerUserId, donorId, now });
     if (!verdict.ok) return verdict;
     const multiUnit = (request.unitsTotal || 1) > 1;
@@ -60,13 +60,14 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
         requestedBloodType: request.bloodGroup,
         seekerName: request.seekerName,
         seekerPhone: request.seekerPhone,
-        seekerLocation: { province: request.location.province, city: request.location.city, addressLine: request.location.addressLine },
+        seekerLocation: placeOf(request.location),
         lc,
       }, { oneCardPerUnit: multiUnit });
     } catch (e) {
       if (e && e.code === 11000) return err(409, e.unitTaken ? "UNIT_HAS_CARD" : "ALREADY_REQUESTED");
       throw e;
     }
+    quota.sent();
     await repo.addUnitAttempt(unit._id, card._id);
     await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "appointment", unitId: String(unit._id), date: request.appointment.date });
     await notify(card, "request_received", card.lc.version);
@@ -110,39 +111,46 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
     // One donor and they can't take a request: refuse with their reason, as Simple does
     if (!okIds.length) return donorIds.length === 1 ? verdicts[0] : err(409, "NO_DONOR_AVAILABLE", { skipped });
 
-    const request = await repo.createRequest({
-      seekerId: seekerUserId,
-      method: "appointment",
-      bloodGroup,
-      location: { addressId: loc.addressId, province: loc.province, city: loc.city, addressLine: loc.addressLine },
-      seekerName: loc.seekerName,
-      seekerPhone: loc.seekerPhone,
-      notes,
-      validity: { hours: null, unlimited: false },
-      unitsTotal: units,
-      appointment: times.appt,
-    });
-    const unitDocs = [];
-    for (let i = 0; i < units; i += 1) unitDocs.push(await repo.createUnit({ requestId: request._id, index: i }));
-    const sent = [];
-    let first = null;
-    for (const [i, donorId] of okIds.entries()) {
-      const r = await sendCard({ request, unit: unitDocs[i], donorId, seekerUserId, now });
-      if (r.ok) {
-        sent.push(String(r.card._id));
-        first = first || r.card;
-      } else skipped.push({ donorId, code: r.code });
+    // Every donor who can be asked needs a place; without enough places nothing is sent
+    const quota = await sendLimit.reserve(seekerUserId, okIds.length);
+    if (!quota.ok) return quota;
+    try {
+      const request = await repo.createRequest({
+        seekerId: seekerUserId,
+        method: "appointment",
+        bloodGroup,
+        location: { addressId: loc.addressId, ...placeOf(loc) },
+        seekerName: loc.seekerName,
+        seekerPhone: loc.seekerPhone,
+        notes,
+        validity: { hours: null, unlimited: false },
+        unitsTotal: units,
+        appointment: times.appt,
+      });
+      const unitDocs = [];
+      for (let i = 0; i < units; i += 1) unitDocs.push(await repo.createUnit({ requestId: request._id, index: i }));
+      const sent = [];
+      let first = null;
+      for (const [i, donorId] of okIds.entries()) {
+        const r = await sendCard({ request, unit: unitDocs[i], donorId, seekerUserId, now, quota });
+        if (r.ok) {
+          sent.push(String(r.card._id));
+          first = first || r.card;
+        } else skipped.push({ donorId, code: r.code });
+      }
+      if (!first) return err(409, "NO_DONOR_AVAILABLE", { skipped });
+      return {
+        ok: true,
+        status: 201,
+        request: { id: String(request._id), unitId: String(unitDocs[0]._id) },
+        card: await view(first, "seeker", now),
+        sent,
+        skipped,
+        appointment: await appointmentView(await repo.getRequest(request._id), now),
+      };
+    } finally {
+      await quota.done();
     }
-    if (!first) return err(409, "NO_DONOR_AVAILABLE", { skipped });
-    return {
-      ok: true,
-      status: 201,
-      request: { id: String(request._id), unitId: String(unitDocs[0]._id) },
-      card: await view(first, "seeker", now),
-      sent,
-      skipped,
-      appointment: await appointmentView(await repo.getRequest(request._id), now),
-    };
   }
 
   // ---------------------------------------------------------------- reading (I.2, I.3)
@@ -272,7 +280,9 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
     const open = await repo.listOpenCardsOfUnit(unit._id, null);
     // Multi-unit: one card per Unit at a time (Q-APT-6)
     if (multiUnit && open.length) return err(409, "UNIT_HAS_CARD");
-    const r = await sendCard({ request, unit, donorId: body.donorId, seekerUserId, now, holdForUnit: !multiUnit && unit.state === "in_progress" });
+    const quota = await sendLimit.reserve(seekerUserId, 1);
+    if (!quota.ok) return quota;
+    const r = await sendCard({ request, unit, donorId: body.donorId, seekerUserId, now, quota, holdForUnit: !multiUnit && unit.state === "in_progress" }).finally(quota.done);
     if (!r.ok) return r;
     return { ok: true, status: 201, card: await view(r.card, "seeker", now) };
   }

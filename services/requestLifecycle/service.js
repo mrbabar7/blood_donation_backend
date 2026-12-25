@@ -7,7 +7,7 @@
 // and the actions Accept, Can't Help Now and Cancel Request.
 const sm = require("./stateMachine");
 const requestability = require("./requestability");
-const { cardView, COMPLETED, SERVED_ACTIONS } = require("./view");
+const { cardView, placeOf, COMPLETED, SERVED_ACTIONS } = require("./view");
 const timersLib = require("./timers");
 
 const { T } = timersLib;
@@ -17,6 +17,7 @@ const { createCaseHandlers } = require("./cases");
 const { createCampaignHandlers } = require("./campaign");
 const { createAppointmentHandlers } = require("./appointment");
 const { createRepair } = require("./repair");
+const { createSendLimit } = require("./sendLimit");
 
 const BLOOD_GROUPS = Object.freeze(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
 // Simple validity: 24 hours, or 2 to 7 days (C2 p.19, Q-SIM-1), or Unlimited (D-20).
@@ -65,6 +66,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     province: str(a.province),
     city: str(a.city),
     addressLine: str(a.addressLine),
+    coords: a.coords || null,
     seekerName: str(a.fullName),
     seekerPhone: str(a.phone),
   });
@@ -156,6 +158,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     return v;
   }
 
+  const sendLimit = createSendLimit({ repo, clock });
   const cases = createCaseHandlers({ repo, storage, onDonorChange, clock, notify, record, applyEffects: (...a) => applyEffects(...a), stamp, roleOf });
   const campaign = createCampaignHandlers({
     repo,
@@ -169,6 +172,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     view: (...a) => view(...a),
     settleNewCard: (...a) => settleNewCard(...a),
     resolveLocation: (...a) => resolveLocation(...a),
+    sendLimit,
     BLOOD_GROUPS,
   });
   const appointment = createAppointmentHandlers({
@@ -182,6 +186,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     settleNewCard: (...a) => settleNewCard(...a),
     resolveLocation: (...a) => resolveLocation(...a),
     settleCard: (...a) => settleCard(...a),
+    sendLimit,
     BLOOD_GROUPS,
   });
   const repair = createRepair({ repo, clock, applyEffects: (...a) => applyEffects(...a), changeCard: (...a) => changeCard(...a) });
@@ -216,41 +221,48 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     const loc = await resolveLocation(seekerUserId, body);
     if (!loc) return err(400, "ADDRESS_REQUIRED", { requiresAddress: true });
 
-    const request = await repo.createRequest({
-      seekerId: seekerUserId,
-      method: "simple",
-      bloodGroup,
-      location: { addressId: loc.addressId, province: loc.province, city: loc.city, addressLine: loc.addressLine },
-      seekerName: loc.seekerName,
-      seekerPhone: loc.seekerPhone,
-      notes,
-      validity: validity.unlimited ? { hours: null, unlimited: true } : validity,
-      unitsTotal: 1,
-    });
-    // Every new Simple Request has its own Unit (D-18 A, D-19)
-    const unit = await repo.createUnit({ requestId: request._id, index: 0 });
-    const lc = stamp(sm.newSimpleCard({ parentRequestId: request._id, unitId: unit._id, validity, now }));
-    let card;
+    const quota = await sendLimit.reserve(seekerUserId, 1);
+    if (!quota.ok) return quota;
     try {
-      card = await repo.createCard({
+      const request = await repo.createRequest({
         seekerId: seekerUserId,
-        donorId: body.donorId,
-        requestedBloodType: bloodGroup,
+        method: "simple",
+        bloodGroup,
+        location: { addressId: loc.addressId, ...placeOf(loc) },
         seekerName: loc.seekerName,
         seekerPhone: loc.seekerPhone,
-        seekerLocation: { province: loc.province, city: loc.city, addressLine: loc.addressLine },
-        lc,
+        notes,
+        validity: validity.unlimited ? { hours: null, unlimited: true } : validity,
+        unitsTotal: 1,
       });
-    } catch (e) {
-      // A concurrent send for the same pair won (D-3)
-      if (e && e.code === 11000) return err(409, "ALREADY_REQUESTED");
-      throw e;
+      // Every new Simple Request has its own Unit (D-18 A, D-19)
+      const unit = await repo.createUnit({ requestId: request._id, index: 0 });
+      const lc = stamp(sm.newSimpleCard({ parentRequestId: request._id, unitId: unit._id, validity, now }));
+      let card;
+      try {
+        card = await repo.createCard({
+          seekerId: seekerUserId,
+          donorId: body.donorId,
+          requestedBloodType: bloodGroup,
+          seekerName: loc.seekerName,
+          seekerPhone: loc.seekerPhone,
+          seekerLocation: placeOf(loc),
+          lc,
+        });
+      } catch (e) {
+        // A concurrent send for the same pair won (D-3)
+        if (e && e.code === 11000) return err(409, "ALREADY_REQUESTED");
+        throw e;
+      }
+      quota.sent();
+      await repo.addUnitAttempt(unit._id, card._id);
+      await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "simple", validity });
+      await notify(card, "request_received", 0);
+      card = await settleNewCard(card, now);
+      return { ok: true, status: 201, request: { id: String(request._id), unitId: String(unit._id) }, card: await view(card, "seeker", now) };
+    } finally {
+      await quota.done();
     }
-    await repo.addUnitAttempt(unit._id, card._id);
-    await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "simple", validity });
-    await notify(card, "request_received", 0);
-    card = await settleNewCard(card, now);
-    return { ok: true, status: 201, request: { id: String(request._id), unitId: String(unit._id) }, card: await view(card, "seeker", now) };
   }
 
   // ---------------------------------------------------------------- edit (RL-77)
@@ -277,8 +289,8 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     if (body.addressId !== undefined || body.location !== undefined) {
       const loc = await resolveLocation(seekerUserId, body);
       if (!loc) return err(400, "ADDRESS_REQUIRED", { requiresAddress: true });
-      set.location = { addressId: loc.addressId, province: loc.province, city: loc.city, addressLine: loc.addressLine };
-      seekerLocation = { province: loc.province, city: loc.city, addressLine: loc.addressLine };
+      set.location = { addressId: loc.addressId, ...placeOf(loc) };
+      seekerLocation = placeOf(loc);
     }
     if (!Object.keys(set).length) return err(400, "NOTHING_TO_EDIT");
 
@@ -808,29 +820,66 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     const verdict = await requestability.check(repo, { seekerUserId, donorId: body.donorId, now });
     if (!verdict.ok) return verdict;
 
-    let lc = sm.newSimpleCard({ parentRequestId: request._id, unitId: unit._id, validity: request.validity || {}, now });
-    if (unit.state === "in_progress") lc = sm.addHold(lc, "unit_being_arranged", now).lc;
-    stamp(lc);
-    let card;
+    const quota = await sendLimit.reserve(seekerUserId, 1);
+    if (!quota.ok) return quota;
     try {
-      card = await repo.createCard({
-        seekerId: seekerUserId,
-        donorId: body.donorId,
-        requestedBloodType: request.bloodGroup,
-        seekerName: request.seekerName,
-        seekerPhone: request.seekerPhone,
-        seekerLocation: { province: request.location.province, city: request.location.city, addressLine: request.location.addressLine },
-        lc,
-      });
-    } catch (e) {
-      if (e && e.code === 11000) return err(409, "ALREADY_REQUESTED");
-      throw e;
+      let lc = sm.newSimpleCard({ parentRequestId: request._id, unitId: unit._id, validity: request.validity || {}, now });
+      if (unit.state === "in_progress") lc = sm.addHold(lc, "unit_being_arranged", now).lc;
+      stamp(lc);
+      let card;
+      try {
+        card = await repo.createCard({
+          seekerId: seekerUserId,
+          donorId: body.donorId,
+          requestedBloodType: request.bloodGroup,
+          seekerName: request.seekerName,
+          seekerPhone: request.seekerPhone,
+          seekerLocation: placeOf(request.location),
+          lc,
+        });
+      } catch (e) {
+        if (e && e.code === 11000) return err(409, "ALREADY_REQUESTED");
+        throw e;
+      }
+      quota.sent();
+      await repo.addUnitAttempt(unit._id, card._id);
+      await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "simple", addedToUnit: String(unit._id) });
+      await notify(card, "request_received", card.lc.version);
+      card = await settleNewCard(card, now);
+      return { ok: true, status: 201, card: await view(card, "seeker", now) };
+    } finally {
+      await quota.done();
     }
-    await repo.addUnitAttempt(unit._id, card._id);
-    await record(card, "v2_created", { userId: seekerUserId, role: "seeker" }, now, { method: "simple", addedToUnit: String(unit._id) });
-    await notify(card, "request_received", card.lc.version);
-    card = await settleNewCard(card, now);
-    return { ok: true, status: 201, card: await view(card, "seeker", now) };
+  }
+
+  // ---------------------------------------------------------------- donor contact limit
+  /**
+   * How many donors this user can still contact this hour, and when places free up.
+   * `donors`: how many they want to ask now, for the time when all of them can be asked.
+   */
+  async function getSendLimit({ userId, donors = 1 }) {
+    const wanted = Math.min(Math.max(parseInt(donors, 10) || 1, 1), 1000);
+    return { ok: true, status: 200, sendLimit: await sendLimit.status(userId, wanted) };
+  }
+
+  /** Tells users who were refused by the limit that they can send again. Returns how many. */
+  async function notifySendLimitOpen() {
+    let told = 0;
+    for (const n of await repo.listDueSendNotices(clock(), 100)) {
+      if (!(await repo.clearSendNotice(n.userId, n.notifyAt))) continue; // another server took it
+      if (!inApp || !(await sendLimit.status(n.userId)).remaining) continue;
+      const [title, message] = notifications.limitText(await repo.getUserLanguage(n.userId));
+      const link = "/(tabs)/requests";
+      const data = { engine: "v2", event: "send_limit_open", link, role: "seeker" };
+      const eventKey = `v2limit:${n.userId}:${new Date(n.notifyAt).getTime()}`;
+      const { created, id } = await inApp.recordOnce({ userId: n.userId, eventKey, title, message, data, link });
+      if (!created) continue;
+      told += 1;
+      if (!push) continue;
+      push.emitInApp(n.userId, { _id: id, userId: String(n.userId), eventKey, category: "lifecycle", link, isRead: false, createdAt: new Date(), title, message, data });
+      await push.pushTo(n.userId, { title, message, category: "requests", data });
+    }
+    return told;
   }
 
   return {
@@ -842,6 +891,8 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     act,
     releaseAll,
     addDonor,
+    getSendLimit,
+    notifySendLimitOpen,
     runDueTrigger,
     sendDueReminders,
     listCards,

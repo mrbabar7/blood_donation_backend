@@ -15,6 +15,7 @@ const bloodRequestSchema = new mongoose.Schema(
       province: { type: String, default: "", trim: true },
       city: { type: String, default: "", trim: true },
       addressLine: { type: String, default: "", trim: true },
+      coords: { latitude: { type: Number, default: null, min: -90, max: 90 }, longitude: { type: Number, default: null, min: -180, max: 180 } },
     },
     seekerName: { type: String, default: "", trim: true },
     seekerPhone: { type: String, default: "", trim: true },

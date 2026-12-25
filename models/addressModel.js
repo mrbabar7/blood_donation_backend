@@ -32,6 +32,8 @@ const AddressSchema = new mongoose.Schema(
       required: [true, "Detailed street address is required"],
       trim: true,
     },
+    // The map pin or the place found for this address; only a distance made from it is ever shown
+    coords: { latitude: { type: Number, default: null, min: -90, max: 90 }, longitude: { type: Number, default: null, min: -180, max: 180 } },
     isPrimary: {
       type: Boolean,
       default: false,

@@ -1,5 +1,13 @@
 const mongoose = require("mongoose");
 const Address = require("../../models/addressModel");
+const { validCoord } = require("../../utils/geo");
+
+/** The place of the address on the map, or empty: it is never kept from another address. */
+const coordsOf = (body) => {
+  const { latitude, longitude } = (body && body.coords) || {};
+  return validCoord(latitude, longitude) ? { latitude, longitude } : { latitude: null, longitude: null };
+};
+const EDITABLE = ["fullName", "phone", "province", "city", "addressLine"];
 
 // 1. Add New Address
 // Automatically makes the newly added address the Primary / Selected address
@@ -29,6 +37,7 @@ exports.addAddress = async (req, res) => {
       province,
       city,
       addressLine,
+      coords: coordsOf(req.body),
       isPrimary: true,
     });
 
@@ -45,8 +54,7 @@ exports.addAddress = async (req, res) => {
 };
 
 // 2. Get Addresses of Authenticated User
-// - Without `limit`: unchanged legacy behaviour (full list) so every existing caller
-//   (profile count, directories city, donor-profile picker, ...) keeps working.
+// - Without `limit`: the full list (profile count, directories city, request address, ...).
 // - With `limit` (1-50): stable cursor pagination, primary first then newest first,
 //   `_id` as the deterministic tie-breaker. Ownership always comes from the token.
 const MAX_ADDRESS_PAGE = 50;
@@ -159,10 +167,13 @@ exports.setPrimaryAddress = async (req, res) => {
 exports.updateAddress = async (req, res) => {
   try {
     const { id } = req.params;
+    const body = req.body || {};
+    const set = Object.fromEntries(EDITABLE.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+    if (body.coords !== undefined || ["province", "city", "addressLine"].some((k) => k in set)) set.coords = coordsOf(body);
 
     const updatedAddress = await Address.findOneAndUpdate(
       { _id: id, user: req.user.id },
-      { $set: req.body },
+      { $set: set },
       { new: true, runValidators: true },
     );
 

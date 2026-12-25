@@ -13,6 +13,7 @@ const DonationLog = require("../../models/donationLogModel");
 const AdminCase = require("../../models/adminCaseModel");
 const { CaseEvidence, CaseEvidenceAccess } = require("../../models/caseEvidenceModel");
 const UserRestriction = require("../../models/userRestrictionModel");
+const SendLimit = require("../../models/sendLimitModel");
 const User = require("../../models/userMode");
 const Notification = require("../../models/notificationModel");
 const { isBlockedBetween } = require("../../utils/blocks");
@@ -346,6 +347,44 @@ function createMongoRepo() {
     setDonorRestriction: (donorId, until) => Donor.updateOne({ _id: donorId }, { $set: { requestRestrictedUntil: until } }),
     clearDonorRestriction: (donorId, now) =>
       Donor.updateOne({ _id: donorId, requestRestrictedUntil: { $gt: now } }, { $set: { requestRestrictedUntil: null } }),
+
+    // ---- donor contact limit (sendLimit.js). One atomic update decides, so parallel
+    // sends from several devices or servers never pass the limit together.
+    listSends: async (userId, since) => {
+      const doc = await SendLimit.findOne({ userId }).select("sends").lean();
+      return ((doc && doc.sends) || []).map((s) => s.at).filter((at) => at > since);
+    },
+    /** Adds all the tokens, or none. True when they were added. */
+    reserveSends: async (userId, { tokens, now, since, limit, keepUntil }) => {
+      const live = { $filter: { input: { $ifNull: ["$sends", []] }, cond: { $gt: ["$$this.at", since] } } };
+      const update = [
+        { $set: { sends: live } },
+        {
+          $set: {
+            sends: {
+              $cond: [
+                { $lte: [{ $add: [{ $size: "$sends" }, tokens.length] }, limit] },
+                { $concatArrays: ["$sends", { $literal: tokens.map((token) => ({ at: now, token })) }] },
+                "$sends",
+              ],
+            },
+            expiresAt: keepUntil,
+          },
+        },
+      ];
+      const run = () => SendLimit.findOneAndUpdate({ userId }, update, { upsert: true, new: true, updatePipeline: true }).lean();
+      const doc = await run().catch((e) => {
+        // Two first sends created the document at once: it exists now
+        if (e && e.code === 11000) return run();
+        throw e;
+      });
+      return doc.sends.some((s) => s.token === tokens[0]);
+    },
+    releaseSends: (userId, tokens) => SendLimit.updateOne({ userId }, { $pull: { sends: { token: { $in: tokens } } } }),
+    setSendNotifyAt: (userId, at) => SendLimit.updateOne({ userId }, { $set: { notifyAt: at } }),
+    listDueSendNotices: (now, limit) => SendLimit.find({ notifyAt: { $lte: now } }).limit(limit).select("userId notifyAt").lean(),
+    /** True only for the caller that took this notice. */
+    clearSendNotice: async (userId, notifyAt) => (await SendLimit.updateOne({ userId, notifyAt }, { $set: { notifyAt: null } })).modifiedCount === 1,
 
     // ---- history (append-only; eventKey makes a retry write nothing)
     appendEvent: async (ev) => {

@@ -35,6 +35,7 @@ test.before(async () => {
     BloodRequest: require("../models/bloodRequestModel"),
     RequestEvent: require("../models/requestEventModel"),
     Notification: require("../models/notificationModel"),
+    SendLimit: require("../models/sendLimitModel"),
   };
   for (const m of Object.values(M)) await m.syncIndexes();
   const { createRequestLifecycleService } = require("../services/requestLifecycle/service");
@@ -273,4 +274,56 @@ test("Seekability sort (real aggregation): fewest open requests first, hidden (r
   const ids = [busy.id, free.id, resting.id].map((x) => new (require("mongoose").Types.ObjectId)(x));
   const rows = await M.Donor.aggregate([{ $match: { _id: { $in: ids } } }, ...seekabilityStages()]);
   assert.deepEqual(rows.map((r) => [String(r._id), r._seek]), [[free.id, 100], [busy.id, 80], [resting.id, -1]]);
+});
+
+// ------------------------------------------------------------------ 100 donors per hour
+const { createMongoRepo: limitRepo } = require("../services/requestLifecycle/repo");
+const { createSendLimit } = require("../services/requestLifecycle/sendLimit");
+const limiter = () => createSendLimit({ repo: limitRepo(), clock: () => new Date(now) }); // one per "server"
+
+test("send limit: parallel sends from several servers never pass 100 together", async (t) => {
+  if (skip(t)) return;
+  const user = String(oid());
+  const servers = [limiter(), limiter(), limiter()];
+  // 8 sends of 20 donors at the same instant, the very first ones of this user included
+  const r = await Promise.all(Array.from({ length: 8 }, (_, i) => servers[i % 3].reserve(user, 20)));
+  assert.equal(r.filter((x) => x.ok).length, 5);
+  assert.equal((await servers[0].status(user)).used, 100);
+  assert.equal(await M.SendLimit.countDocuments({ userId: user }), 1);
+  // Two of the five campaigns could not be sent: their places come back
+  const won = r.filter((x) => x.ok);
+  await won[0].done();
+  await won[1].done();
+  assert.equal((await servers[1].status(user)).remaining, 40);
+  // An hour later every place is free, exactly on time
+  now += 3600 * 1000 - 1;
+  assert.equal((await servers[2].status(user)).used, 60);
+  now += 1;
+  assert.equal((await servers[2].status(user)).used, 0);
+  assert.equal((await servers[2].reserve(user, 100)).ok, true);
+});
+
+test("send limit: the same tap from two devices sends once and counts once", async (t) => {
+  if (skip(t)) return;
+  const s = await seeker();
+  const d = await donor();
+  const r = await Promise.all([create(s, d.id), create(s, d.id), create(s, d.id)]);
+  assert.equal(r.filter((x) => x.ok).length, 1);
+  assert.equal((await svc.getSendLimit({ userId: s })).sendLimit.used, 1);
+});
+
+test("send limit: a refused user is told once when they can send again", async (t) => {
+  if (skip(t)) return;
+  const s = await seeker();
+  const l = limiter();
+  const full = await l.reserve(s, 100);
+  for (let i = 0; i < 100; i += 1) full.sent();
+  await full.done();
+  const no = await create(s, (await donor()).id);
+  assert.deepEqual([no.ok, no.status, no.code, no.sendLimit.remaining], [false, 429, "SEND_LIMIT_REACHED", 0]);
+  assert.equal(await svc.notifySendLimitOpen(), 0);
+  now += 3600 * 1000;
+  const told = await Promise.all([svc.notifySendLimitOpen(), svc.notifySendLimitOpen()]);
+  assert.equal(told[0] + told[1], 1);
+  assert.equal(await M.Notification.countDocuments({ userId: s, "data.event": "send_limit_open" }), 1);
 });

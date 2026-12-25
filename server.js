@@ -45,7 +45,6 @@ const BIG_BODY_PREFIXES = [
   "/forms",
   "/user",
   "/chat",
-  "/upload",
   "/admin",
   "/support",
   "/our-heroes",
@@ -150,10 +149,8 @@ app.use("/donors", donorRoutes);
 app.use("/seeker", seekerRouter);
 // Request Lifecycle: the blood requests of every seeker and donor.
 app.use("/v2", requestLifecycleRouter);
-app.use("/notifications", donorRoutes);
 app.use("/forms", formRoutes);
 app.use("/chat", require("./routes/chatRouter"));
-app.use("/upload", require("./routes/uploadRouter"));
 app.use("/calls", require("./routes/callRouter"));
 app.use("/reviews", require("./routes/reviewRouter"));
 app.use("/stats", require("./routes/statsRouter"));

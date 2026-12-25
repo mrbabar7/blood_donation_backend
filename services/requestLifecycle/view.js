@@ -7,6 +7,8 @@ const sm = require("./stateMachine");
 const { FINAL } = require("./statuses");
 const { T } = require("./timers");
 const { formatPktClock, pktDateKey } = require("../../utils/pkt");
+const { haversineKm, validCoord } = require("../../utils/geo");
+const { distanceBand } = require("../../utils/nearbyDonors");
 
 // Actions the API serves so far. Later Phase 1 steps add to this list; an action
 // not on it is never offered, so the app never shows a button the server refuses.
@@ -44,6 +46,22 @@ const SERVED_ACTIONS = new Set([
 const COMPLETED = [FINAL.COMPLETED_SEEKER_CONFIRMED, FINAL.COMPLETED_ADMIN_VERIFIED];
 /** The donor's public area, the one shown in donor search. */
 const areaOf = (donor) => [donor.district, donor.province].filter(Boolean).join(", ");
+
+/** The part of a location that is copied to the request and its cards. */
+const placeOf = (l) => ({ province: l.province, city: l.city, addressLine: l.addressLine, ...(l.coords && l.coords.latitude != null ? { coords: { latitude: l.coords.latitude, longitude: l.coords.longitude } } : {}) });
+
+/**
+ * How far the donor is from the request's location, on both sides of a live card (UI/UX
+ * G.5): km with one decimal, or a band when the donor hides the exact distance. Null when
+ * either place is unknown. The coordinates themselves never leave the server.
+ */
+function distanceOf(loc, donor) {
+  const a = loc.coords || {};
+  const b = (donor && donor.location) || {};
+  if (!validCoord(a.latitude, a.longitude) || !validCoord(b.latitude, b.longitude)) return null;
+  const km = Math.round(haversineKm(a.latitude, a.longitude, b.latitude, b.longitude) * 10) / 10;
+  return donor.showExactDistance === false ? { km: null, band: distanceBand(km) } : { km, band: null };
+}
 
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 
@@ -142,6 +160,7 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
       city: loc.city || "",
       addressLine: seekerSees || revealed ? loc.addressLine || "" : "",
     },
+    distance: final ? null : distanceOf(loc, donor),
     donor: donor
       ? {
           id: String(donor._id),
@@ -154,4 +173,4 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
   };
 }
 
-module.exports = { areaOf, COMPLETED, cardView, finalView, deadlineView, SERVED_ACTIONS };
+module.exports = { areaOf, placeOf, COMPLETED, cardView, finalView, deadlineView, SERVED_ACTIONS };

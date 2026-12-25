@@ -10,9 +10,6 @@ const IMAGES_ROOT = path.join(__dirname, "..", "public", "images");
 const ALLOWED_FOLDERS = [
   "chat",
   "profile",
-  "hospital",
-  "bloodbank",
-  "ambulance",
   "hero", // Our Heroes photos — admin-only (see controllers/ourHeroesController.js)
 ];
 

@@ -230,6 +230,7 @@ const requestSchema = new mongoose.Schema(
       province: { type: String, required: true },
       city: { type: String, required: true },
       addressLine: { type: String, required: true },
+      coords: { latitude: { type: Number, default: null, min: -90, max: 90 }, longitude: { type: Number, default: null, min: -180, max: 180 } },
     },
     // "Hide from My List" (owner decision D-3, 20 Dec 2026). Request history is never
     // deleted by users: hiding only removes the card from that user's own list.
