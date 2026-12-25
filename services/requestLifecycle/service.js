@@ -144,6 +144,15 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     v.campaign = card.lc.method === "streak" ? await campaign.cardCampaignInfo(card, request) : null;
     // Appointment: "Unit n of N" on a multi-unit request, and the request to open (I.3)
     if (v.appointment) Object.assign(v.appointment, await appointment.cardAppointmentInfo(card, request));
+    // K.1: in Needs Attention the donor is asked to release the requests held behind it
+    if (role === "donor" && !v.final && v.stage === "needs_attention") {
+      v.heldRequests = (await repo.listOpenCardsOfDonor(card.donorId, card._id)).filter((c) => (c.lc.holdReasons || []).includes("donor_busy")).length;
+    }
+    // K.3: Find Another Donor is offered on an ended card while its Unit still needs one
+    if (role === "seeker" && v.final) {
+      const unit = await repo.getUnit(card.lc.unitId);
+      v.unitOpen = !!unit && !["filled", "removed"].includes(unit.state);
+    }
     return v;
   }
 

@@ -157,6 +157,15 @@ test("T-32 the outcome needs the assigned Admin and an allowed basis; one party'
   assert.equal(stored(w, id).lc.stage, STAGE.NEEDS_ATTENTION);
 });
 
+test("K.1 the donor in Needs Attention is asked to release the requests held behind it", async () => {
+  const { w, id, otherId } = await needsAttention();
+  assert.equal((await view(w, w.donorUser, id)).heldRequests, 1);
+  assert.equal((await view(w, w.seeker, id)).heldRequests, undefined);
+  await must(w.svc.releaseAll({ userId: w.donorUser }));
+  assert.equal(stored(w, otherId).lc.final.status, FINAL.RELEASED);
+  assert.equal((await view(w, w.donorUser, id)).heldRequests, 0);
+});
+
 test("T-32 Completed (Admin-verified): 90 days from the verified date, held cards end, the Unit fills", async () => {
   const { w, id, otherId, candId, caseId } = await needsAttention();
   await must(act(w, w.seeker, id, "mark_complete"));

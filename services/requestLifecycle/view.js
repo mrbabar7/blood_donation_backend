@@ -60,6 +60,14 @@ function deadlineView(lc, now) {
   };
 }
 
+/** The final status, who ended it, and the optional reason given with Can't Help Now (D-21 (4)). */
+function finalView(lc) {
+  const f = lc.final;
+  if (!f || !f.status) return null;
+  const declined = f.byKind === "donor" && [FINAL.REJECTED, FINAL.WITHDRAWN].includes(f.status);
+  return { status: f.status, at: iso(f.at), by: f.byKind, reason: declined ? f.cause || null : null };
+}
+
 function cardView(card, role, now = new Date(), { donor = null } = {}) {
   const lc = card.lc || {};
   const revealed = !!card.contactRevealedAt;
@@ -78,7 +86,7 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     // The seeker of a card held as Donor Busy sees "Committed Elsewhere" (FD 5.2, K.2).
     label: lc.label || (role === "seeker" && (lc.holdReasons || []).includes("donor_busy") ? "committed_elsewhere" : null),
     holdReasons: lc.holdReasons || [],
-    final: lc.final && lc.final.status ? { status: lc.final.status, at: iso(lc.final.at), by: lc.final.byKind } : null,
+    final: finalView(lc),
     deadline: deadlineView(lc, now),
     // While held the countdown is paused: "Paused · [time] kept" (UI/UX C).
     paused:
@@ -119,9 +127,9 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     // Footer: Help on every card; Report a Problem from Accepted onward (RL-95).
     canReportProblem: !!lc.acceptedAt,
     // K.3 final cards: until when this donor can't be asked again, and when a donor who
-    // donated can receive requests again.
+    // donated, or may have (Closed – Unverified), can receive requests again.
     requestAgainAt: seekerSees && final === FINAL.REJECTED && lc.final.at ? iso(new Date(new Date(lc.final.at).getTime() + T.REJECTION_BLOCK)) : null,
-    availableAgainAt: !seekerSees && COMPLETED.includes(final) && donor ? iso(donor.nextAvailableDate) : null,
+    availableAgainAt: !seekerSees && [...COMPLETED, FINAL.CLOSED_UNVERIFIED].includes(final) && donor ? iso(donor.nextAvailableDate) : null,
     // The seeker may rate the donor once, after a completed donation.
     rating: seekerSees && COMPLETED.includes(final) ? { stars: card.isRated ? card.rating : null } : null,
     seeker: {
@@ -146,4 +154,4 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
   };
 }
 
-module.exports = { areaOf, COMPLETED, cardView, deadlineView, SERVED_ACTIONS };
+module.exports = { areaOf, COMPLETED, cardView, finalView, deadlineView, SERVED_ACTIONS };

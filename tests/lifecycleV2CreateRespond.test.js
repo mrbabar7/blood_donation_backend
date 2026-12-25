@@ -191,7 +191,10 @@ test("Can't Help Now on Pending: Rejected with a 24h block, then requestable aga
   const r = await act(w, w.donorUser, card.id, "cant_help_now", { reason: "Travelling" });
   assert.equal(r.card.final.status, FINAL.REJECTED);
   assert.deepEqual(r.next, ["find_another_donor"]);
-  assert.equal(w.db.cards[0].lc.final.cause, "Travelling"); // reason kept in history only
+  assert.equal(w.db.cards[0].lc.final.cause, "Travelling"); // kept in history; changes nothing else
+  const seen = (await w.svc.getCard({ userId: w.seeker, cardId: card.id })).card;
+  assert.equal(seen.final.reason, "Travelling");
+  assert.equal(seen.unitOpen, true); // Find Another Donor is offered while the Unit needs one
   assert.equal(w.db.cards[0].lc.final.byUserId, w.donorUser);
   w.advance(23);
   const blocked = await create(w);

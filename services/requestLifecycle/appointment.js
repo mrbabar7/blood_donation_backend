@@ -12,6 +12,7 @@ const sm = require("./stateMachine");
 const timers = require("./timers");
 const requestability = require("./requestability");
 const { STAGE } = require("./statuses");
+const { finalView } = require("./view");
 
 // One or more Units (C2 p.23, FD 2); the approved specification sets no maximum.
 const MIN_UNITS = 1;
@@ -174,7 +175,7 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
             donorName: (donors.get(String(x.donorId)) || {}).fullName || "",
             createdAt: iso(x.createdAt),
             stage: x.lc.stage,
-            final: x.lc.final && x.lc.final.status ? { status: x.lc.final.status, at: iso(x.lc.final.at) } : null,
+            final: finalView(x.lc),
           }))
           .reverse(),
       });

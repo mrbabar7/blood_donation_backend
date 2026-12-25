@@ -15,6 +15,7 @@ const requestability = require("./requestability");
 const notifications = require("./notifications");
 const seekability = require("./seekability");
 const { STAGE, FINAL } = require("./statuses");
+const { finalView } = require("./view");
 const { needsYouAction } = require("./lists");
 const { formatPktClock, pktDateKey } = require("../../utils/pkt");
 
@@ -131,7 +132,7 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
           donorName: (donors.get(String(a.donorId)) || {}).fullName || "",
           createdAt: iso(a.createdAt),
           stage: a.lc.stage,
-          final: a.lc.final && a.lc.final.status ? { status: a.lc.final.status, at: iso(a.lc.final.at) } : null,
+          final: finalView(a.lc),
         }))
         .reverse();
     const unitViews = [];
