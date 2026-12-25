@@ -6,34 +6,6 @@
 // The mobile app sends the current language on every request as the "X-Lang"
 // header (see src/api/client.ts), so req.getLang(req) below just reads that.
 const messages = {
-  addressRequired: {
-    en: "You must save and select a primary contact address before requesting blood.",
-    ur: "خون کی درخواست دینے سے پہلے آپ کو ایک بنیادی رابطہ پتہ محفوظ اور منتخب کرنا ہوگا۔",
-  },
-  alreadyRequested: {
-    en: "Already requested",
-    ur: "پہلے ہی درخواست دی جا چکی ہے",
-  },
-  donorNotFound: {
-    en: "Donor not found",
-    ur: "عطیہ دہندہ نہیں ملا",
-  },
-  donorNotAccepting: {
-    en: "This donor is not currently accepting requests.",
-    ur: "یہ عطیہ دہندہ فی الحال درخواستیں قبول نہیں کر رہا۔",
-  },
-  donorResting: {
-    en: "This donor is currently resting (recent donation) and isn't taking new requests.",
-    ur: "یہ عطیہ دہندہ فی الحال آرام کر رہا ہے (حالیہ عطیہ) اور نئی درخواستیں قبول نہیں کر رہا۔",
-  },
-  requestSent: {
-    en: "Request sent! Donor notified via Push & Email.",
-    ur: "درخواست بھیج دی گئی! عطیہ دہندہ کو پش اور ای میل کے ذریعے مطلع کر دیا گیا ہے۔",
-  },
-  requestFailed: {
-    en: "Request failed",
-    ur: "درخواست ناکام ہو گئی",
-  },
 
   // Signup (controllers/authController/signUp.js)
   userAlreadyExists: {
