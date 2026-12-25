@@ -126,9 +126,24 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
       byUnit.get(k).push(card);
     }
     const live = units.filter((u) => u.state !== "removed").sort((a, b) => a.index - b.index);
+    const donors = new Map((cards.length ? await repo.listDonors([...new Set(cards.map((x) => String(x.donorId)))]) : []).map((x) => [String(x._id), x]));
+    const ofUnit = (u) => (byUnit.get(String(u._id)) || []).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
+    // Newest first (H.4)
+    const attemptViews = (attempts) =>
+      attempts
+        .map((a, n) => ({
+          number: n + 1,
+          cardId: String(a._id),
+          donorId: String(a.donorId),
+          donorName: (donors.get(String(a.donorId)) || {}).fullName || "",
+          createdAt: iso(a.createdAt),
+          stage: a.lc.stage,
+          final: a.lc.final && a.lc.final.status ? { status: a.lc.final.status, at: iso(a.lc.final.at) } : null,
+        }))
+        .reverse();
     const unitViews = [];
     for (const [i, u] of live.entries()) {
-      const attempts = (byUnit.get(String(u._id)) || []).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
+      const attempts = ofUnit(u);
       const current = attempts.find((x) => !sm.isFinal(x.lc)) || null;
       const state = unitStateOf(u, current);
       const removable = state === "open" || (current && [STAGE.PENDING, STAGE.ACCEPTED].includes(current.lc.stage));
@@ -138,16 +153,9 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
         state,
         offerUntil: state === "open" && u.offerUntil && ms(u.offerUntil) > ms(now) ? iso(u.offerUntil) : null,
         current: current ? await view(current, "seeker", now) : null,
-        attempts: attempts
-          .map((a, n) => ({
-            number: n + 1,
-            cardId: String(a._id),
-            donorId: String(a.donorId),
-            createdAt: iso(a.createdAt),
-            stage: a.lc.stage,
-            final: a.lc.final && a.lc.final.status ? { status: a.lc.final.status, at: iso(a.lc.final.at) } : null,
-          }))
-          .reverse(), // newest first (H.4)
+        attempts: attemptViews(attempts),
+        // The Campaign Deadline cuts this donor's choose window short, so an extension lengthens it (H.5)
+        windowCapped: !!(current && c.status === "active" && current.lc.stage === STAGE.ACCEPTED && !sm.isHeld(current.lc) && current.lc.deadline && current.lc.deadline.capped),
         removable: !!removable,
       });
     }
@@ -166,13 +174,19 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
       cd: c.unlimited ? null : iso(c.cd),
       unlimited: !!c.unlimited,
       decisionDueAt: decisionPending ? iso(c.decisionDueAt) : null,
-      checkIn: c.unlimited ? { nextAt: iso(c.checkIn && c.checkIn.nextAt), promptedAt: iso(c.checkIn && c.checkIn.promptedAt), prompts: (c.checkIn && c.checkIn.prompts) || 0 } : null,
+      checkIn: c.unlimited ? { nextAt: iso(c.checkIn && c.checkIn.nextAt), promptedAt: iso(c.checkIn && c.checkIn.promptedAt), prompts: (c.checkIn && c.checkIn.prompts) || 0, answerBy: c.checkIn && c.checkIn.promptedAt ? iso(new Date(ms(c.checkIn.promptedAt) + T.CHECKIN_ANSWER)) : null } : null,
+      endedBy: c.endedBy || null,
       endedAt: iso(c.endedAt),
       finalAt: iso(c.finalAt),
       location: request.location ? { city: request.location.city || "", province: request.location.province || "" } : null,
       notes: request.notes || "",
       createdAt: iso(request.createdAt),
       units: unitViews,
+      // Units taken out with Adjust Units keep their attempts in the campaign's history (H.6)
+      removedUnits: units
+        .filter((u) => u.state === "removed")
+        .map((u) => ({ id: String(u._id), removedAt: iso(u.removedAt), attempts: attemptViews(ofUnit(u)) }))
+        .filter((u) => u.attempts.length),
       version: request.version || 0,
       // What the seeker can do now; the app shows exactly this (D-22)
       allowed: {

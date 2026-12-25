@@ -507,3 +507,22 @@ test("a Streak card and a campaign validate against the models; capped, cd and f
   assert.equal(req.validateSync(), undefined);
   assert.equal(req.campaign.status, "active");
 });
+
+test("unit history names each donor; an extension says which choose windows grow; removed Units keep their attempts", async () => {
+  const { w, id, ds, cardOf } = await streak({ units: 3, date: "2026-01-06" }); // CD = 7 Jan 00:00 PKT, 39h away
+  const card = cardOf(ds[0]._id);
+  await must(act(w, ds[1].userId, cardOf(ds[1]._id)._id, "accept"));
+  let c = await camp(w, id);
+  assert.deepEqual(c.units.map((u) => u.windowCapped), [false, false, false]); // 24h still fit
+  assert.equal(c.units[0].attempts[0].donorName, ds[0].fullName);
+  w.clock.now = T0 + 20 * H;
+  await must(act(w, ds[0].userId, card._id, "accept")); // 19h to the CD
+  c = await camp(w, id);
+  assert.deepEqual(c.units.map((u) => u.windowCapped), [true, false, false]);
+  await must(campAct(w, id, "adjust_units", { remove: [c.units[2].id] }));
+  c = await camp(w, id);
+  assert.equal(c.unitsTotal, 2);
+  assert.deepEqual(c.removedUnits.map((u) => u.attempts.map((a) => [a.donorName, a.final.status])), [[[ds[2].fullName, FINAL.CANCELLED_BY_SEEKER]]]);
+  await must(campAct(w, id, "end_campaign"));
+  assert.equal((await camp(w, id)).endedBy, "seeker");
+});
