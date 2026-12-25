@@ -3,26 +3,22 @@ const mongoose = require("mongoose");
 const AmbulanceSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    formType: { type: String, default: "ambulance" },
     name: { type: String, required: true, trim: true },
     orgType: { type: String, required: true },
     timing: { type: String, required: true }, // e.g., "09:00 AM - 05:00 PM"
-    startTime: { type: Date, required: true }, // ISO Date object from picker
-    endTime: { type: Date, required: true }, // ISO Date object from picker
     phone: { type: String, required: true },
     category: { type: [String], required: true },
     operatingDays: { type: [String], required: true },
     website: { type: String, default: "" },
     address: { type: String, required: true },
     // Normalized address (Province + City + Full Address). `address` above stays as
-    // the composed display string ("Street, City, Province") so older clients and
-    // search keep working. Coordinates live in `location` below, not here.
-    // Legacy records only have `address`; migrate with scripts/migrateDirectoryRefactor.js.
+    // the composed display string ("Street, City, Province") so the
+    // search keeps working. Coordinates live in `location` below, not here.
     addressDetails: {
       province: { type: String, trim: true, default: "" },
       city: { type: String, trim: true, default: "" },
       fullAddress: { type: String, trim: true, default: "" },
-      source: { type: String, enum: ["manual", "gps", "legacy"], default: "manual" },
+      source: { type: String, enum: ["manual", "gps"], default: "manual" },
     },
     // Base64 data-URI image uploaded from the registration form (no S3/multer setup in this project, so store inline).
     image: { type: String, default: "" },
@@ -45,8 +41,7 @@ const AmbulanceSchema = new mongoose.Schema(
     openMinutes: { type: Number, default: null, min: 0, max: 1439 },
     closeMinutes: { type: Number, default: null, min: 0, max: 1439 },
 
-    // Set only on listings published by the ambulance service review: the verified
-    // organization and station (branch) behind the listing. Older listings have neither.
+    // The verified ambulance service and station (branch) behind the listing.
     organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", default: null },
     branchId: { type: mongoose.Schema.Types.ObjectId, default: null },
   },

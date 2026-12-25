@@ -16,7 +16,7 @@ const User = require("../../models/userMode");
 const activity = require("./activity");
 const v = require("./validation");
 const { ApplicationError } = require("./applications");
-const { isPublicBloodBank } = require("./listing");
+const { isPublicListing } = require("./listing");
 
 const DAY = 24 * 3600 * 1000;
 const LIMITS = Object.freeze({ licenceSoonDays: 30, staleStockDays: 3, slowAnswerMinutes: 120, reportMaxDays: 366 });
@@ -63,7 +63,7 @@ async function factsFor(orgIds, { now = Date.now() } = {}) {
     const count = (s) => (openRes.find((r) => String(r._id.o) === key && r._id.s === s) || {}).n || 0;
     out.set(key, {
       branches: bs.length,
-      listed: ls.filter(isPublicBloodBank).length,
+      listed: ls.filter(isPublicListing).length,
       team: (members.find((m) => String(m._id) === key) || {}).n || 0,
       licenceDaysLeft: licenceDays.length ? Math.min(...licenceDays) : null,
       oldestStockAt: stockTimes.length ? (Math.min(...stockTimes) || null) : null,
@@ -194,8 +194,8 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
         phone: b.phone,
         location: b.location,
         licence: { number: b.licence.number, expiryDate: b.licence.expiryDate, daysLeft: daysBetween(today, b.licence.expiryDate) },
-        listed: !!(l && isPublicBloodBank(l)),
-        hiddenReason: l && !isPublicBloodBank(l) ? l.suspendReason || "" : b.status === "closed" ? "Branch closed" : "",
+        listed: !!(l && isPublicListing(l)),
+        hiddenReason: l && !isPublicListing(l) ? l.suspendReason || "" : b.status === "closed" ? "Branch closed" : "",
         listingId: l ? String(l._id) : null,
         stock: l ? l.stock : [],
         stockUpdatedAt: l ? l.stockUpdatedAt : null,

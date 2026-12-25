@@ -88,13 +88,9 @@ test("receiving, issuing, discarding and counting keep stock, history and public
   r = await h.call(user, "GET", W(orgId, "/inventory/lots?status=depleted"));
   assert.equal(r.body.total, 1);
 
-  // Activity feed has the changes; the old stock screen can't overwrite counted levels.
+  // Activity feed has the changes; levels can't be set by hand while units are counted.
   const feed = (await h.call(user, "GET", W(orgId, "/activity"))).body.items.map((x) => x.type);
   assert.ok(feed.includes("inventory_received") && feed.includes("inventory_issued"));
-  const listing = await h.M.BloodBank.findOne({ branchId: branch._id }).lean();
-  r = await h.call(user, "PUT", `/forms/update-bloodbank/${listing._id}`, { stock: [{ bloodGroup: "O+", level: "high" }] });
-  assert.equal(r.status, 409);
-  assert.equal(r.body.code, "USES_INVENTORY");
   r = await h.call(user, "PUT", W(orgId, "/inventory/levels"), { branchId: String(branch._id), stock: [] });
   assert.equal(r.body.code, "USES_INVENTORY");
 });
@@ -132,14 +128,6 @@ test("manual levels for branches that don't count units, and who may change stoc
   assert.equal(await levelOf(branch._id, "O+"), "none", "groups not sent are out");
   r = await h.call(officer, "PUT", W(orgId, "/inventory/levels"), { branchId: String(branch._id), stock: [{ bloodGroup: "B-", level: "lots" }] });
   assert.equal(r.status, 400);
-  // The retired owner stock screen's PUT follows the same rules (older app versions).
-  const listing = await h.M.BloodBank.findOne({ branchId: branch._id }).lean();
-  r = await h.call(user, "PUT", `/forms/update-bloodbank/${listing._id}`, {});
-  assert.equal(r.status, 400, "no stock sent, nothing changes");
-  assert.equal(await levelOf(branch._id, "B-"), "high");
-  r = await h.call(user, "PUT", `/forms/update-bloodbank/${listing._id}`, { stock: [{ bloodGroup: "B-", level: "low" }] });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(await levelOf(branch._id, "B-"), "low");
 
   // Front desk can look but not change; outsiders can't look.
   r = await h.call(desk, "GET", W(orgId, "/inventory"));

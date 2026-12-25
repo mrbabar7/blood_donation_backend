@@ -22,10 +22,7 @@ function withDistance(list, query) {
   const lng = parseFloat(query.lng);
   if (!validCoord(lat, lng)) return list;
   const out = list.map((item) => {
-    // `currentLocation` is the removed ambulance live-tracking field. It is only read as a
-    // fallback for legacy ambulances that have not been through
-    // scripts/migrateDirectoryRefactor.js yet (which copies it into `location`).
-    const loc = [item.location, item.currentLocation].find((l) => l && validCoord(l.latitude, l.longitude));
+    const loc = item.location && validCoord(item.location.latitude, item.location.longitude) ? item.location : null;
     const km = loc ? haversineKm(lat, lng, loc.latitude, loc.longitude) : null;
     return { ...item, distanceKm: km == null ? null : Math.round(km * 10) / 10 };
   });

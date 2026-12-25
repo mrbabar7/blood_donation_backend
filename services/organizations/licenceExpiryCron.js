@@ -11,9 +11,6 @@ async function run() {
   try {
     const r = await runLicenceExpiry();
     if (r.suspended || r.warned) console.log(`[licence-expiry] suspended ${r.suspended}, warned ${r.warned}`);
-    // Pending reservations at old (unverified) blood bank listings are closed with a notice.
-    const l = await require("./listing").closeLegacyReservations();
-    if (l.closed) console.log(`[legacy-listings] closed ${l.closed} pending reservation(s)`);
     // Blood batches past their expiry date leave stock, and public levels follow (F6).
     const e = await require("./inventory").expireLots();
     if (e.expired) console.log(`[inventory] expired ${e.expired} batch(es) at ${e.branches} branch(es)`);

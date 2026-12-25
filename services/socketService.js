@@ -530,17 +530,6 @@ const initSocket = (server) => {
             });
             console.log("[call] incoming-call push result for", String(toUserId), JSON.stringify(pushRes));
           }
-        } else {
-          // DB unavailable: keep the legacy notification so the call still rings.
-          const token = callee?.fcmToken || callee?.pushToken;
-          if (token) {
-            await sendPushNotification(
-              token,
-              fromName ? `${fromName} is calling…` : "Incoming call",
-              "Tap to answer",
-              { link: "/call/[requestId]", params: { requestId, toUserId: socket.userId, toUserName: fromName || "" } }
-            );
-          }
         }
       } catch (err) {
         console.error("Error sending call push notification:", err.message);
@@ -565,7 +554,7 @@ const initSocket = (server) => {
           // A repeat accept of a call this user already answered is harmless.
           else if (!(res.call && res.call.status === "accepted")) invalidReason = res.reason || "not_ringing";
         }
-        // No record at all (legacy / DB hiccup): fail open — behave as before.
+        // The record could not be written (database hiccup): let the live call go on.
       } catch (err) {
         console.error("Error recording call:accept:", err.message);
       }

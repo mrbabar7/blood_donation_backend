@@ -313,9 +313,9 @@ function makeWorld() {
   const donorUser = "user-donor";
   db.addresses.push({ _id: "addr1", user: seeker, isPrimary: true, fullName: "Ali", phone: "0300-1111111", province: "Punjab", city: "Lahore", addressLine: "12 Mall Road" });
   db.addresses.push({ _id: "addr2", user: seeker, isPrimary: false, fullName: "Ali", phone: "0300-1111111", province: "Sindh", city: "Karachi", addressLine: "5 Clifton" });
-  db.donors.push({ _id: "donor1", userId: donorUser, fullName: "Bilal", bloodType: "O+", mobileNumber: "0311-2222222", isAvailable: true, availabilitySwitch: null, nextAvailableDate: null, isSuspended: false, activeDonationRequestId: null, commitmentCardId: null, acceptBlockedUntil: null });
+  db.donors.push({ _id: "donor1", userId: donorUser, fullName: "Bilal", bloodType: "O+", mobileNumber: "0311-2222222", isAvailable: true, availabilitySwitch: null, nextAvailableDate: null, isSuspended: false, commitmentCardId: null });
   const addDonor = (n) => {
-    const d = { _id: `donor${n}`, userId: `user-donor${n}`, fullName: `Donor ${n}`, bloodType: "O+", mobileNumber: `0311-00000${n}`, isAvailable: true, availabilitySwitch: null, nextAvailableDate: null, isSuspended: false, activeDonationRequestId: null, commitmentCardId: null, acceptBlockedUntil: null };
+    const d = { _id: `donor${n}`, userId: `user-donor${n}`, fullName: `Donor ${n}`, bloodType: "O+", mobileNumber: `0311-00000${n}`, isAvailable: true, availabilitySwitch: null, nextAvailableDate: null, isSuspended: false, commitmentCardId: null };
     db.donors.push(d);
     return d;
   };

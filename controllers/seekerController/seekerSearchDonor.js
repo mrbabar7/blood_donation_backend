@@ -19,7 +19,6 @@ function presentDonorType(donor) {
   const extra = donorTypeFields(donor);
   const {
     confirmedFraudStrikes, isBlacklisted, blacklistedAt,
-    activeDonationRequestId, acceptBlockedUntil,
     ...rest
   } = donor;
   return { ...rest, ...extra };

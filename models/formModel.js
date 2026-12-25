@@ -92,12 +92,6 @@ const donorSchema = new mongoose.Schema(
     blacklistedAt: { type: Date, default: null },
 
     // ---- Blood requests ----
-    // Written only by the previous request flow; nothing reads it any more. Kept so
-    // stored donor documents stay valid and clients still can't set it.
-    activeDonationRequestId: { type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest", default: null },
-    // Temporary "cannot accept new requests" restriction, set when a seeker reports an
-    // unreasonable delay. Server-managed.
-    acceptBlockedUntil: { type: Date, default: null },
     // Commitment Lock (FD 8, D-22): the card the donor is committed to, from Choose the
     // Seeker until the commitment ends. Claimed with a conditional update (null -> id),
     // so a donor can never hold two Locks.
@@ -153,10 +147,10 @@ donorSchema.pre("save", function () {
 
 // ---------------------------------------------------------------------------
 // Server-managed guard. badge / blacklist / fraud counters, the Commitment Lock
-// and the temporary accept restriction are owned by the backend (which writes them
+// and the request restriction are owned by the backend (which writes them
 // with atomic updateOne / findOneAndUpdate calls that bypass this hook). Registration
 // and edit-profile both go through save(), so without this guard a client could send
-// {commitmentCardId: null} or {acceptBlockedUntil: null} in the body and wipe
+// {commitmentCardId: null} or {requestRestrictedUntil: null} in the body and wipe
 // its own restriction. The hook restores the stored value for any such field, then
 // re-derives `badge` and keeps compensationRange consistent.
 // ---------------------------------------------------------------------------
@@ -165,8 +159,6 @@ const SERVER_MANAGED_DONOR_FIELDS = [
   "confirmedFraudStrikes",
   "isBlacklisted",
   "blacklistedAt",
-  "activeDonationRequestId",
-  "acceptBlockedUntil",
   "commitmentCardId",
   "requestRestrictedUntil",
   "presumedRestCardId",
@@ -176,8 +168,6 @@ const SERVER_MANAGED_DEFAULTS = {
   confirmedFraudStrikes: 0,
   isBlacklisted: false,
   blacklistedAt: null,
-  activeDonationRequestId: null,
-  acceptBlockedUntil: null,
   commitmentCardId: null,
   requestRestrictedUntil: null,
   presumedRestCardId: null,

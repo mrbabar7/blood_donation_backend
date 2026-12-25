@@ -14,7 +14,7 @@ const STATS_CACHE_MS = Number(process.env.STATS_CACHE_MS) || 60 * 1000;
 let statsCache = { at: 0, payload: null };
 
 const { COMPLETED_CARDS } = require("../services/requestLifecycle/queries");
-const { PUBLIC_BLOOD_BANK_FILTER } = require("../services/organizations/listing");
+const { PUBLIC_LISTING_FILTER } = require("../services/organizations/listing");
 
 exports.getPlatformStats = async (req, res) => {
   try {
@@ -24,10 +24,9 @@ exports.getPlatformStats = async (req, res) => {
     const [totalDonors, completedRequests, hospitals, banks, ambulances, avgMatchAgg] = await Promise.all([
       Donor.countDocuments(),
       DonationRequest.countDocuments(COMPLETED_CARDS),
-      Hospital.countDocuments(),
-      // Only blood banks that are public (passed the blood bank review).
-      BloodBank.countDocuments({ ...PUBLIC_BLOOD_BANK_FILTER }),
-      Ambulance.countDocuments(),
+      Hospital.countDocuments({ ...PUBLIC_LISTING_FILTER }),
+      BloodBank.countDocuments({ ...PUBLIC_LISTING_FILTER }),
+      Ambulance.countDocuments({ ...PUBLIC_LISTING_FILTER }),
       // Average time from a request being created to being marked completed,
       // in minutes — powers the guest home's "Avg. match time" stat. Only
       // considers completed requests that actually have both timestamps.

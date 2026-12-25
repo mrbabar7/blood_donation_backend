@@ -25,15 +25,14 @@ test("requestability: each refusal, in order", () => {
   assert.equal(ev({ seekerUserId: "du" }).code, "SELF_REQUEST");
   assert.equal(ev({ blocked: true }).code, "BLOCKED");
   assert.equal(ev({}, { isSuspended: true }).code, "DONOR_SUSPENDED");
-  assert.equal(ev({}, { activeDonationRequestId: "old" }).ok, true, "a request made before the lifecycle never blocks");
   assert.equal(ev({}, { commitmentCardId: "v2" }).code, "DONOR_COMMITTED");
   const resting = ev({}, { isAvailable: false, nextAvailableDate: new Date(T0 + 5 * 24 * H) });
   assert.equal(resting.code, "DONOR_RESTING");
   assert.equal(resting.until.toISOString(), new Date(T0 + 5 * 24 * H).toISOString());
   assert.equal(ev({}, { availabilitySwitch: false }).code, "DONOR_UNAVAILABLE");
   assert.equal(ev({}, { availabilitySwitch: null, isAvailable: false }).code, "DONOR_UNAVAILABLE");
-  assert.equal(ev({}, { acceptBlockedUntil: new Date(T0 + H) }).code, "DONOR_RESTRICTED");
-  assert.equal(ev({}, { acceptBlockedUntil: new Date(T0 - H) }).ok, true);
+  assert.equal(ev({}, { requestRestrictedUntil: new Date(T0 + H) }).code, "DONOR_RESTRICTED");
+  assert.equal(ev({}, { requestRestrictedUntil: new Date(T0 - H) }).ok, true);
   assert.equal(ev({ openV2Card: { _id: "c" } }).code, "ALREADY_REQUESTED");
   const blocked = ev({ lastRejectionAt: new Date(T0 - 23 * H) });
   assert.equal(blocked.code, "REJECTION_BLOCK");
@@ -178,12 +177,9 @@ test("authorization: role and stage decide; outsiders get 404", async () => {
   assert.equal((await act(w, w.donorUser, "missing", "accept")).status, 404);
 });
 
-test("Accept refused for a suspended or restricted donor", async () => {
+test("Accept refused for a suspended donor", async () => {
   const w = makeWorld();
   const { card } = await create(w);
-  w.db.donors[0].acceptBlockedUntil = new Date(T0 + 2 * H);
-  assert.equal((await act(w, w.donorUser, card.id, "accept")).code, "DONOR_RESTRICTED");
-  w.db.donors[0].acceptBlockedUntil = null;
   w.db.donors[0].isSuspended = true;
   assert.equal((await act(w, w.donorUser, card.id, "accept")).code, "DONOR_SUSPENDED");
 });

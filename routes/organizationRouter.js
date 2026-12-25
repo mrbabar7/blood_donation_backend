@@ -37,8 +37,6 @@ router.put("/applications/:id/sections/:section", protect, perUser("org:save", 1
 router.put("/applications/:id/documents/:kind", protect, perUser("org:upload", 30, 10 * 60 * 1000), singleFile, c.uploadDocument);
 router.delete("/applications/:id/documents/:documentId", protect, c.removeDocument);
 router.get("/applications/:id/documents/:documentId/link", protect, perUser("org:link", 60, 10 * 60 * 1000), c.documentLink);
-router.get("/applications/:id/legacy-listings", protect, c.legacyListings);
-router.put("/applications/:id/legacy-listing", protect, c.setLegacyListing);
 router.post("/applications/:id/submit", protect, perUser("org:submit", 10, 60 * 60 * 1000), c.submit);
 router.post("/applications/:id/withdraw", protect, c.withdraw);
 router.delete("/applications/:id", protect, c.discard);

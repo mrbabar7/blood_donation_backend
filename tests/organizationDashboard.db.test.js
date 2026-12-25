@@ -51,9 +51,9 @@ test("reservations and stock changes reach the dashboard and the feed", async (t
   const waiting = d.alerts.find((a) => a.code === "RESERVATIONS_WAITING");
   assert.equal(waiting.severity, "critical");
 
-  r = await h.call(user, "PUT", `/reservations/${resId}/respond`, { action: "confirm" });
+  r = await h.call(user, "POST", `/organizations/workspace/${orgId}/reservations/${resId}/confirm`, { confirmAnyway: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  r = await h.call(user, "PUT", `/forms/update-bloodbank/${listing._id}`, { stock: [{ bloodGroup: "O-", level: "none" }, { bloodGroup: "A+", level: "high" }] });
+  r = await h.call(user, "PUT", `/organizations/workspace/${orgId}/inventory/levels`, { branchId: String(listing.branchId), stock: [{ bloodGroup: "O-", level: "none" }, { bloodGroup: "A+", level: "high" }] });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 
   d = (await h.call(user, "GET", D(orgId))).body.dashboard;

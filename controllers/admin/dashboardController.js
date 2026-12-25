@@ -1,8 +1,6 @@
 const { Donor, DonationRequest } = require("../../models/formModel");
 const DonationLog = require("../../models/donationLogModel");
-const Hospital = require("../../models/hospitalModel");
-const BloodBank = require("../../models/bankModel");
-const Ambulance = require("../../models/ambulanceModel");
+const OrganizationApplication = require("../../models/organizationApplicationModel");
 const PlatformSettings = require("../../models/platformSettingsModel");
 
 // GET /admin/dashboard — every number here is a real query against your actual
@@ -34,11 +32,7 @@ async function computeDashboard() {
     // Unanswered (still pending) requests older than the admin's own configured alert window.
     DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending", createdAt: { $lt: alertCutoff } }),
     DonationLog.countDocuments({ date: { $gte: startOfMonth } }),
-    Promise.all([
-      Hospital.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
-      BloodBank.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
-      Ambulance.countDocuments({ isVerified: false, isSuspended: { $ne: true } }),
-    ]).then((counts) => counts.reduce((a, b) => a + b, 0)),
+    OrganizationApplication.countDocuments({ status: "submitted" }),
     // Avg response time: sent -> accepted, or sent -> rejected.
     DonationRequest.aggregate([
       { $match: { engine: "v2", createdAt: { $gte: sevenDaysAgo }, $or: [{ "lc.acceptedAt": { $ne: null } }, { "lc.final.status": "rejected" }] } },

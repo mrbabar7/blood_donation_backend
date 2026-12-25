@@ -8,9 +8,15 @@ const { Donor } = require("../../models/formModel");
 const Hospital = require("../../models/hospitalModel");
 const BloodBank = require("../../models/bankModel");
 const Ambulance = require("../../models/ambulanceModel");
+const OrganizationApplication = require("../../models/organizationApplicationModel");
 const PlatformSettings = require("../../models/platformSettingsModel");
 
-const ORGS = { hospitals: Hospital, bloodbanks: BloodBank, ambulances: Ambulance };
+const ORGS = {
+  bloodbanks: { Model: BloodBank, type: "bloodbank", link: "/blood-banks" },
+  hospitals: { Model: Hospital, type: "hospital", link: "/hospital-services" },
+  ambulances: { Model: Ambulance, type: "ambulance", link: "/ambulance-services" },
+};
+const LISTED = { organizationId: { $ne: null } };
 const day = 24 * 3600 * 1000;
 
 exports.getOverview = async (req, res) => {
@@ -40,24 +46,24 @@ exports.getOverview = async (req, res) => {
         { $group: { _id: { $dateToString: { format: "%G-W%V", date: "$createdAt" } }, count: { $sum: 1 } } },
         { $sort: { _id: 1 } },
       ]),
-      Promise.all(Object.entries(ORGS).map(async ([type, M]) => {
+      Promise.all(Object.entries(ORGS).map(async ([key, { Model, type }]) => {
         const [total, pending, verified] = await Promise.all([
-          M.countDocuments({ archived: { $ne: true } }),
-          M.countDocuments({ isVerified: false, isSuspended: { $ne: true }, archived: { $ne: true } }),
-          M.countDocuments({ isVerified: true, archived: { $ne: true } }),
+          Model.countDocuments(LISTED),
+          OrganizationApplication.countDocuments({ type, status: "submitted" }),
+          Model.countDocuments({ ...LISTED, isVerified: true }),
         ]);
-        return [type, { total, pending, verified }];
+        return [key, { total, pending, verified }];
       })),
       Review.find().sort({ createdAt: -1 }).limit(5).select("name rating comment moderationStatus isPublished createdAt").lean(),
       OurHero.find().sort({ createdAt: -1 }).limit(3).select("name isActive isFeatured createdAt").lean(),
-      Promise.all(Object.entries(ORGS).map(([type, M]) => M.find({ archived: { $ne: true } }).sort({ createdAt: -1 }).limit(3).select("name isVerified createdAt").lean().then((rows) => rows.map((r) => ({ ...r, type }))))),
+      Promise.all(Object.entries(ORGS).map(([key, { Model, link }]) => Model.find(LISTED).sort({ createdAt: -1 }).limit(3).select("name isVerified createdAt").lean().then((rows) => rows.map((r) => ({ ...r, kind: key, link }))))),
     ]);
 
     const r = reviewAgg[0] || {}, h = heroAgg[0] || {};
     const activity = [
       ...recentReviews.map((x) => ({ kind: "review", title: `${x.name} left a ${x.rating}★ review`, sub: String(x.comment || "").slice(0, 90), status: x.moderationStatus || "approved", at: x.createdAt, link: "/content?tab=reviews" })),
       ...recentHeroes.map((x) => ({ kind: "hero", title: `Hero added: ${x.name}`, sub: x.isFeatured ? "Featured" : x.isActive ? "Visible" : "Hidden", at: x.createdAt, link: "/content?tab=heroes" })),
-      ...recentOrgs.flat().map((x) => ({ kind: "org", title: `${x.name} registered`, sub: `${x.type} · ${x.isVerified ? "verified" : "awaiting verification"}`, at: x.createdAt, link: x.isVerified ? `/directories/${x.type}` : "/verification" })),
+      ...recentOrgs.flat().map((x) => ({ kind: "org", title: `${x.name} is listed`, sub: `${x.kind} · ${x.isVerified ? "verified" : "hidden"}`, at: x.createdAt, link: x.link })),
     ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 12);
 
     res.status(200).json({

@@ -210,10 +210,6 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
   h.submittedApp = async (over = {}, user = null) => {
     const u = user || (await h.makeUser());
     const app = await h.readyApp(u, over);
-    if (over.legacyListingId) {
-      const l = await h.call(u, "PUT", `/organizations/applications/${app.id}/legacy-listing`, { listingId: String(over.legacyListingId) });
-      assert.equal(l.status, 200, JSON.stringify(l.body));
-    }
     const fresh = (await h.call(u, "GET", `/organizations/applications/${app.id}`)).body.application;
     const r = await h.call(u, "POST", `/organizations/applications/${app.id}/submit`, { declarationAccepted: true, revision: fresh.revision });
     assert.equal(r.status, 200, JSON.stringify(r.body));

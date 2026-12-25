@@ -496,12 +496,9 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     card = settled.card;
     const reason = str(body.reason).slice(0, REASON_MAX) || null;
     if (action === "accept") {
-      // Existing donor restrictions apply to accepting in both engines
+      // A suspended donor can't accept
       const donor = await repo.getDonor(card.donorId);
       if (!donor || donor.isSuspended) return err(403, "DONOR_SUSPENDED");
-      if (donor.acceptBlockedUntil && new Date(donor.acceptBlockedUntil) > now) {
-        return err(403, "DONOR_RESTRICTED", { until: new Date(donor.acceptBlockedUntil) });
-      }
     }
 
     const result = sm.applyAction(card.lc, role, action, now, { reason, details: str(body.details).slice(0, 2000) });

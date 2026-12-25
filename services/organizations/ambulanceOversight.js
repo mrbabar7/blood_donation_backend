@@ -17,7 +17,7 @@ const fleet = require("./fleet");
 const activity = require("./activity");
 const v = require("./validation");
 const { ApplicationError } = require("./applications");
-const { isPublicBloodBank: isPublicListing } = require("./listing");
+const { isPublicListing } = require("./listing");
 
 const DAY = 24 * 3600 * 1000;
 const LIMITS = Object.freeze({ licenceSoonDays: 30, windowDays: 30, slowAnswerMinutes: 5, missedShare: 0.3, missedMin: 3 });

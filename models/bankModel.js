@@ -3,7 +3,6 @@ const mongoose = require("mongoose");
 const BloodBankSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    formType: { type: String, default: "bloodbank" },
     name: { type: String, required: true },
     orgType: { type: String, required: true },
     timing: { type: String, required: true },
@@ -13,14 +12,13 @@ const BloodBankSchema = new mongoose.Schema(
     website: { type: String, default: "" },
     address: { type: String, required: true },
     // Normalized address (Province + City + Full Address). `address` stays as the
-    // composed display string ("Street, City, Province") so older clients and
-    // search keep working. Coordinates live in `location` below, not here.
-    // Legacy records only have `address`; migrate with scripts/migrateDirectoryRefactor.js.
+    // composed display string ("Street, City, Province") so the
+    // search keeps working. Coordinates live in `location` below, not here.
     addressDetails: {
       province: { type: String, trim: true, default: "" },
       city: { type: String, trim: true, default: "" },
       fullAddress: { type: String, trim: true, default: "" },
-      source: { type: String, enum: ["manual", "gps", "legacy"], default: "manual" },
+      source: { type: String, enum: ["manual", "gps"], default: "manual" },
     },
     // Admin-controlled trust badge (PDF's "Verified" pill). Defaults false — there's
     // no admin panel in this build, so flipping this to true currently means a direct
@@ -53,10 +51,7 @@ const BloodBankSchema = new mongoose.Schema(
     // When the stock levels last changed (F3 dashboard shows stale stock).
     stockUpdatedAt: { type: Date, default: null },
 
-    // Set only on listings published by the blood bank review (F2): the verified
-    // organization and branch this listing shows. Listings without it are legacy
-    // listings from the old form; they are never public and must re-register
-    // (services/organizations/listing.js). Existing records are not changed.
+    // The verified blood bank and branch behind the listing.
     organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", default: null },
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationBranch", default: null },
   },

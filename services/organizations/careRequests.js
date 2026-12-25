@@ -22,7 +22,7 @@ const care = require("./hospitalCare");
 const cat = require("./hospitalCatalogue");
 const v = require("./validation");
 const { ApplicationError } = require("./applications");
-const { validatePhone } = require("../../utils/directoryValidation");
+const { validatePhone } = require("../../utils/phone");
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -188,8 +188,7 @@ function adminView(r, branchName = "") {
 async function requestable(body) {
   if (!isId(body.listingId)) throw new ApplicationError(404, "NOT_FOUND", "Hospital not found.");
   const l = await Hospital.findById(body.listingId).lean();
-  if (!l) throw new ApplicationError(404, "NOT_FOUND", "Hospital not found.");
-  if (!l.organizationId || !l.branchId) throw new ApplicationError(409, "NOT_BOOKABLE", "This hospital takes requests by phone or in person only.");
+  if (!l || !l.organizationId || !l.branchId) throw new ApplicationError(404, "NOT_FOUND", "Hospital not found.");
   if (l.isVerified !== true || l.isSuspended === true) throw new ApplicationError(409, "NOT_AVAILABLE", "This hospital isn't taking requests right now.");
   const [org, branch] = await Promise.all([Organization.findById(l.organizationId).lean(), Branch.findById(l.branchId).lean()]);
   if (!org || org.status !== "verified" || org.type !== "hospital" || !branch || branch.status !== "active") {

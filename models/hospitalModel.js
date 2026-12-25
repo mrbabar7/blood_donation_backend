@@ -1,21 +1,9 @@
 const mongoose = require("mongoose");
 
 const HospitalSchema = new mongoose.Schema({
-  formType: {
-    type: String,
-    default: "Hospital",
-  },
   name: {
     type: String,
     required: [true, "Hospital name is required"],
-    trim: true,
-  },
-  email: {
-    type: String,
-    // The older form always sets it from the account (controllers/emergency/hospital.js)
-    // and uses it as the owner key. Listings of verified hospitals have none.
-    default: "",
-    lowercase: true,
     trim: true,
   },
   orgType: {
@@ -53,14 +41,13 @@ const HospitalSchema = new mongoose.Schema({
     trim: true,
   },
   // Normalized address (Province + City + Full Address). `address` above stays as
-  // the composed display string ("Street, City, Province") so older clients and
-  // search keep working. Coordinates live in `location` below, not here.
-  // Legacy records only have `address`; migrate with scripts/migrateDirectoryRefactor.js.
+  // the composed display string ("Street, City, Province") so the
+  // search keeps working. Coordinates live in `location` below, not here.
   addressDetails: {
     province: { type: String, trim: true, default: "" },
     city: { type: String, trim: true, default: "" },
     fullAddress: { type: String, trim: true, default: "" },
-    source: { type: String, enum: ["manual", "gps", "legacy"], default: "manual" },
+    source: { type: String, enum: ["manual", "gps"], default: "manual" },
   },
   // Base64 data-URI image uploaded from the registration form.
   image: { type: String, default: "" },
@@ -86,15 +73,12 @@ const HospitalSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
-  // Set when the listing belongs to a verified hospital (Other Services); older listings
-  // have none and stay as call-or-visit entries.
+  // The verified hospital and branch behind the listing (Other Services).
   organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", default: null },
   branchId: { type: mongoose.Schema.Types.ObjectId, default: null },
   // What the public search filters on, kept current by services/organizations/hospitalCare.js.
   departmentKeys: { type: [String], default: [] },
   serviceKeys: { type: [String], default: [] },
-  // Services currently taking requests in the app.
-  requestableServiceKeys: { type: [String], default: [] },
   bedsFree: { type: mongoose.Schema.Types.Mixed, default: {} },
   availabilityUpdatedAt: { type: Date, default: null },
 });

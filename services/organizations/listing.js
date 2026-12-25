@@ -1,15 +1,6 @@
-// Public blood bank listings (F2 legacy policy).
-//
-// Only blood banks that passed the blood bank review are public. Approval publishes a
-// listing (a BloodBank record linked to the verified organization and branch), and the
-// listing follows the organization: hidden while suspended, shown again when reinstated.
-//
-// Listings created with the old form have no organizationId. They stay in the database
-// untouched, but are never shown in Find Services, never counted publicly and never take
-// reservations. Their owners re-register through Other Services.
-//
-// Only blood banks are affected; older hospital and ambulance listings stay public as
-// directory entries (call or visit), and only verified organizations take requests.
+// Public listings (F2). Approval publishes a listing linked to the verified organization
+// and branch, and the listing follows the organization: hidden while suspended or while a
+// licence is out of date, shown again when reinstated.
 const BloodBank = require("../../models/bankModel");
 const Organization = require("../../models/organizationModel");
 const Branch = require("../../models/organizationBranchModel");
@@ -19,7 +10,7 @@ const { invalidate } = require("../../utils/ttlCache");
 // Public directory caches (utils/directoryList.js, DirectoryCounts.js), cleared whenever
 // a listing's visibility changes so a suspension takes effect at once on this server.
 function clearDirectoryCaches() {
-  for (const key of ["directory:bloodbanks", "directory:bloodbanks:geo", "directory:ambulances", "directory:ambulances:geo", "directory:ambulances:bookable", "directory:ambulances:bookable:geo", "directory:hospitals", "directory:hospitals:geo", "directory:hospitals:bookable", "directory:hospitals:bookable:geo", "directory:counts"]) invalidate(key);
+  for (const key of ["directory:bloodbanks:geo", "directory:ambulances:geo", "directory:hospitals:geo", "directory:counts"]) invalidate(key);
 }
 
 // Where each organization type's public listings live.
@@ -31,58 +22,28 @@ const LISTING_MODELS = {
 /** The listing model of an organization type (blood banks when unknown, as before). */
 const listingModelFor = (type) => (LISTING_MODELS[type] || LISTING_MODELS.bloodbank)();
 
-/**
- * Mongo filter for the listings a person created with the old forms. Blood bank and
- * ambulance listings record the account; hospital listings were tied to its email.
- */
-async function legacyOwnerFilter(type, userId) {
-  if (type !== "hospital") return { user: userId };
-  const User = require("../../models/userMode");
-  const u = await User.findById(userId).select("email").lean();
-  return u && u.email ? { email: String(u.email).toLowerCase() } : { _id: null };
-}
-
-/** Mongo filter every public blood bank query uses. */
-const PUBLIC_BLOOD_BANK_FILTER = Object.freeze({
+/** Mongo filter every public directory query uses. */
+const PUBLIC_LISTING_FILTER = Object.freeze({
   isVerified: true,
   isSuspended: { $ne: true },
   organizationId: { $type: "objectId" },
 });
 
-const isLegacyBloodBank = (bank) => !!bank && !bank.organizationId;
-
 // Fields of a stored listing the public never sees: who owns it and internal state.
 const PRIVATE_LISTING_FIELDS = ["user", "suspendReason", "isSuspended", "__v"];
 
-/** A blood bank listing as shown to people searching (F7). */
-function publicBloodBank(doc) {
+/** A listing as shown to people searching (F7). */
+function publicListing(doc) {
   if (!doc) return doc;
   const out = { ...doc };
   for (const k of PRIVATE_LISTING_FIELDS) delete out[k];
   return out;
 }
 
-/**
- * An ambulance listing as shown to the public. Listings of verified ambulance services
- * take emergency requests in the app (`bookable`); older listings stay as phone-only
- * entries, as before, and keep their owner id so the old owner screen still works.
- */
-function publicAmbulance(doc) {
-  if (!doc) return doc;
-  const out = { ...doc };
-  for (const k of ["suspendReason", "isSuspended", "__v"]) delete out[k];
-  if (out.organizationId) delete out.user;
-  out.bookable = !!doc.organizationId;
-  return out;
-}
-
-/** Whether a blood bank may be shown to the public and take reservations. */
-function isPublicBloodBank(bank) {
+/** Whether a listing may be shown to the public and take requests. */
+function isPublicListing(bank) {
   return !!bank && !!bank.organizationId && bank.isVerified === true && bank.isSuspended !== true;
 }
-
-const LEGACY_MESSAGE =
-  "This blood bank was listed with the old form. It must register again under Other Services and pass the blood bank review before it can be shown or take reservations.";
 
 const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 
@@ -107,16 +68,6 @@ async function syncListing(app, { now = Date.now() } = {}) {
     : await Branch.findOne({ organizationId: org._id, isMain: true }).lean();
   if (!main) return null;
 
-  // First publication: if the applicant chose their old listing, that record becomes the
-  // verified listing of the main branch, so its history, reviews and stock carry over.
-  const Model = listingModelFor(org.type);
-  if (LISTING_MODELS[org.type] && org.status === "verified" && app.legacyListingId && !(await Model.exists({ branchId: main._id }))) {
-    await Model.findOneAndUpdate(
-      { _id: app.legacyListingId, ...(await legacyOwnerFilter(org.type, app.applicantId)), organizationId: null },
-      // A hospital listing's email was its owner key; the hospital's team runs it now.
-      { $set: { organizationId: org._id, branchId: main._id, ...(org.type === "hospital" ? { email: "" } : {}) } },
-    );
-  }
   const owner = await ownerUserId(org._id, app.applicantId);
   const branches = await Branch.find({ organizationId: org._id, status: { $in: ["active", "under_review", "closed"] } }).lean();
   let mainListing = null;
@@ -182,17 +133,11 @@ async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clear
     Object.assign(details, care, { category: care.departmentLabels.length ? care.departmentLabels : ["Hospital"], orgType: hospitalSector(org) });
     delete details.departmentLabels;
   }
-  if (ambulance) {
-    // The ambulance listing keeps its older required clock fields; they follow the hours.
-    const at = (m) => new Date(Date.UTC(2000, 0, 1, Math.floor(m / 60), m % 60));
-    details.startTime = at(branch.open24h || branch.openMinutes == null ? 0 : branch.openMinutes);
-    details.endTime = at(branch.open24h || branch.closeMinutes == null ? 1439 : branch.closeMinutes);
-  }
   const saved = await Model.findOneAndUpdate(
     { branchId: branch._id },
     {
       $set: { ...details, ...visibility, organizationId: org._id },
-      $setOnInsert: { user: owner, formType: ambulance ? "ambulance" : hospital ? "Hospital" : "bloodbank" },
+      $setOnInsert: { user: owner },
     },
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
   ).lean();
@@ -200,28 +145,11 @@ async function syncBranch(org, branch, { now = Date.now(), ownerId = null, clear
   return saved;
 }
 
-// The hospital listing's sector, from the legal form (the older form asked for it).
+// The hospital listing's sector, from the legal form.
 function hospitalSector(org) {
   if (org.legalForm === "government") return "Government";
   if (["trust", "society", "not_for_profit_company"].includes(org.legalForm)) return "Trust / Charitable";
   return "Private";
-}
-
-/**
- * A hospital listing as shown to the public. Listings of verified hospitals take patient
- * requests in the app (`bookable`) and never show the owner account or contact email;
- * older listings stay as call-or-visit entries.
- */
-function publicHospital(doc) {
-  if (!doc) return doc;
-  const out = { ...doc };
-  for (const k of ["suspendReason", "isSuspended", "__v"]) delete out[k];
-  if (out.organizationId) {
-    delete out.user;
-    delete out.email;
-  }
-  out.bookable = !!doc.organizationId;
-  return out;
 }
 
 /** Syncs every branch of an organization (after a branch is added, changed or closed). */
@@ -234,67 +162,12 @@ async function syncOrganization(orgId, { now = Date.now() } = {}) {
   clearDirectoryCaches();
 }
 
-/**
- * Closes pending reservations at legacy listings: they can't be confirmed by an
- * unverified blood bank, so requesters are told to choose a verified one instead.
- * Safe to run repeatedly; runs with the daily licence job.
- */
-async function closeLegacyReservations({ now = Date.now(), limit = 500 } = {}) {
-  const Reservation = require("../../models/reservationModel");
-  const notify = require("../../controllers/notificationController").createNotification;
-  const pending = await Reservation.find({ status: "pending" }).select("bankId").limit(5000).lean();
-  if (!pending.length) return { closed: 0 };
-  const bankIds = [...new Set(pending.map((r) => String(r.bankId)))];
-  const legacy = await BloodBank.find({ _id: { $in: bankIds }, organizationId: null }).select("_id user name").lean();
-  if (!legacy.length) return { closed: 0 };
-  const list = await Reservation.find({ status: "pending", bankId: { $in: legacy.map((b) => b._id) } }).limit(limit).lean();
-  let closed = 0;
-  const owners = new Map();
-  for (const r of list) {
-    const done = await Reservation.findOneAndUpdate(
-      { _id: r._id, status: "pending" },
-      { $set: { status: "cancelled", closedReason: "bank_reverification", respondedAt: new Date(now) } },
-    );
-    if (!done) continue;
-    closed += 1;
-    try {
-      await notify({
-        userId: r.userId,
-        title: "Reservation closed",
-        message: `${r.bankName} is being re-verified and can't confirm reservations right now. Please choose a verified blood bank in Find Services.`,
-        link: "/directories",
-        category: "status",
-      });
-    } catch (_) { /* best effort */ }
-    const bank = legacy.find((b) => String(b._id) === String(r.bankId));
-    if (bank) owners.set(String(bank.user), bank.name);
-  }
-  for (const [userId, name] of owners) {
-    try {
-      await notify({
-        userId,
-        title: "Pending reservations closed",
-        message: `Pending reservations at ${name} were closed because the listing must be registered again under Other Services.`,
-        link: "/organization",
-        critical: true,
-      });
-    } catch (_) { /* best effort */ }
-  }
-  return { closed };
-}
-
 module.exports = {
   listingModelFor,
-  legacyOwnerFilter,
-  publicAmbulance,
-  publicHospital,
-  publicBloodBank,
+  publicListing,
   PRIVATE_LISTING_FIELDS,
-  closeLegacyReservations,
-  PUBLIC_BLOOD_BANK_FILTER,
-  LEGACY_MESSAGE,
-  isLegacyBloodBank,
-  isPublicBloodBank,
+  PUBLIC_LISTING_FILTER,
+  isPublicListing,
   syncListing,
   syncBranch,
   syncOrganization,

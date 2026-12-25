@@ -123,7 +123,7 @@ test("the rest ends with Availability off: nothing is sent, the donor's choice i
 
 test("committed, restricted or suspended: the alert stays on until that ends", async (t) => {
   if (skip(t)) return;
-  for (const block of [{ commitmentCardId: oid() }, { requestRestrictedUntil: new Date(Date.now() + DAY) }, { acceptBlockedUntil: new Date(Date.now() + DAY) }, { isSuspended: true }]) {
+  for (const block of [{ commitmentCardId: oid() }, { requestRestrictedUntil: new Date(Date.now() + DAY) }, { isSuspended: true }]) {
     const key = Object.keys(block)[0];
     const s = oid();
     const d = await resting();

@@ -13,7 +13,7 @@ const members = require("./members");
 const activity = require("./activity");
 const v = require("./validation");
 const { ApplicationError } = require("./applications");
-const { isPublicBloodBank } = require("./listing");
+const { isPublicListing } = require("./listing");
 
 const GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 const DECLINE_REASONS = ["no_stock", "not_reachable", "needs_doctor_request", "outside_hours", "other"];
@@ -137,7 +137,7 @@ async function create(user, body = {}, { now = Date.now() } = {}) {
   const bank = await BloodBank.findById(bankId).lean();
   if (!bank) throw new ApplicationError(404, "NOT_FOUND", "Blood bank not found.");
   // Only a blood bank that passed the review, and isn't suspended, takes reservations.
-  if (!isPublicBloodBank(bank)) throw new ApplicationError(403, "BANK_NOT_VERIFIED", "This blood bank isn't taking reservations right now.");
+  if (!isPublicListing(bank)) throw new ApplicationError(403, "BANK_NOT_VERIFIED", "This blood bank isn't taking reservations right now.");
   const staff = await Membership.exists({ organizationId: bank.organizationId, userId: user._id, status: "active" });
   if (staff) throw new ApplicationError(400, "OWN_ORGANIZATION", "You work for this blood bank, so you can't reserve from it.");
   const { isBlockedBetween } = require("../../utils/blocks");
@@ -164,7 +164,7 @@ async function create(user, body = {}, { now = Date.now() } = {}) {
     history: [{ status: "pending", at: new Date(now), by: "seeker" }],
   });
   const msg = `${(me && me.name) || "Someone"} asked to reserve ${units} unit(s) of ${r.bloodGroup} at ${bank.name}.`;
-  // Only verified listings (with an organization) get this far: isPublicBloodBank above.
+  // Only verified listings (with an organization) get this far: isPublicListing above.
   await notifyBranchStaff(r, { title: "New blood reservation", message: msg });
   await activity.record({ organizationId: bank.organizationId, branchId: bank.branchId, type: "reservation_received", actor: null, data: { reservationId: String(r._id), bloodGroup: r.bloodGroup, units } });
   return seekerView(r.toObject(), bank);
@@ -277,7 +277,7 @@ async function confirm(user, orgId, id, body = {}, { now = Date.now() } = {}) {
   const { r, org } = await access(user, orgId, "reservations.manage", id);
   if (r.status !== "pending") throw new ApplicationError(409, "STALE", "This reservation was already answered.");
   const bank = await BloodBank.findById(r.bankId).lean();
-  if (!bank || !isPublicBloodBank(bank)) throw new ApplicationError(409, "BANK_NOT_VERIFIED", "This branch isn't listed, so it can't confirm reservations.");
+  if (!bank || !isPublicListing(bank)) throw new ApplicationError(409, "BANK_NOT_VERIFIED", "This branch isn't listed, so it can't confirm reservations.");
   const hours = body.holdHours === undefined ? LIMITS.holdHoursDefault : Number(body.holdHours);
   if (!Number.isInteger(hours) || hours < 1 || hours > LIMITS.holdHoursMax) {
     throw new ApplicationError(400, "INVALID", "Some details need fixing.", { holdHours: `Hold for 1 to ${LIMITS.holdHoursMax} hours.` });
