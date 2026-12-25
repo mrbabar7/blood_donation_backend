@@ -79,28 +79,24 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     const name = event === "on_hold" ? (to === "donor" ? "on_hold_unit" : "on_hold_donor_busy") : event;
     const p = notifications.plan(name, { effectTo: to, inAppOnly });
     if (!p) return;
-    let donorUserId = null;
-    const userOf = async (role) => {
-      if (role === "seeker") return card.seekerId;
-      if (donorUserId == null) {
-        const donor = await repo.getDonor(card.donorId);
-        donorUserId = donor ? donor.userId : "";
-      }
-      return donorUserId || null;
-    };
-    const data = { screen: "RequestCard", engine: "v2", event: name, cardId: String(card._id), params: { cardId: String(card._id) } };
-    for (const n of p.inApp) {
-      const userId = await userOf(n.role);
+    const donor = await repo.getDonor(card.donorId);
+    const userOf = { seeker: card.seekerId, donor: donor ? donor.userId : null };
+    // The other party's name, for the In-App list only (UI/UX 25): never in a Push
+    const party = { seeker: donor ? donor.fullName : "", donor: card.seekerName };
+    const d = card.lc.deadline || {};
+    const texts = { ...vars, by: !sm.isFinal(card.lc) && d.at && d.pausedRemainingMs == null ? d.at : null };
+    for (const role of p.inApp) {
+      const userId = userOf[role];
       if (!userId) continue;
       const eventKey = `v2:${card._id}:${event}:v${version}`;
-      // Texts with a value, e.g. the new appointment date ("{date}")
-      const fill = (x) => (vars ? Object.entries(vars).reduce((acc, [k, v]) => acc.split(`{${k}}`).join(String(v)), x) : x);
-      const row = { title: fill(n.title), message: fill(n.message), data: { ...data, role: n.role } };
+      const [title, message] = notifications.cardText(name, role, texts, await repo.getUserLanguage(userId));
+      const data = { screen: "RequestCard", engine: "v2", event: name, cardId: String(card._id), params: { cardId: String(card._id) }, role };
+      const row = { title, message, data: party[role] ? { ...data, party: party[role] } : data };
       const { created, id } = await inApp.recordOnce({ userId, eventKey, ...row });
       if (!created || !push) continue;
       // Same shape as a stored notification, so the app's inbox can add it live.
       push.emitInApp(userId, { _id: id, userId: String(userId), eventKey, category: "lifecycle", link: "", isRead: false, createdAt: new Date(), ...row });
-      if (p.push.includes(n.role)) await push.pushTo(userId, { title: row.title, message: row.message, category: p.category, data: { ...data, role: n.role } });
+      if (p.push.includes(role)) await push.pushTo(userId, { title, message, category: p.category, data });
     }
   }
 
@@ -702,9 +698,12 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     if (committed) return err(409, "ACCOUNT_COMMITTED", { cardId: String(committed) });
     const ended = [];
     for (const c of [...asSeeker, ...asDonor]) {
-      const saved = await changeCard(c._id, (lc) => sm.endBySystem(lc, "account_closed", now), "v2_end_account_closed", now);
+      const other = asSeeker.includes(c) ? "donor" : "seeker";
+      const saved = await changeCard(c._id, (lc) => sm.endBySystem(lc, "account_closed", now, other), "v2_end_account_closed", now);
       if (saved) ended.push(String(saved._id));
     }
+    // Other people's notifications keep no name of a person whose account is gone
+    await repo.forgetPartyName({ seekerUserId: userId, donorId: donor ? donor._id : null });
     return { ok: true, status: 200, ended };
   }
 

@@ -263,7 +263,8 @@ exports.markRequestNotificationsRead = async (userId, requestId) => {
     const unread = await Notification.find({
       userId,
       isRead: false,
-      "data.requestId": rid,
+      // Request Lifecycle notifications carry the card's id as cardId
+      $or: [{ "data.requestId": rid }, { "data.cardId": rid }],
     })
       .select("_id")
       .lean();

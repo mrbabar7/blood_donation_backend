@@ -24,8 +24,8 @@ const headerLang = (req) => {
 };
 const langFor = (user, req) => headerLang(req) || (user && user.language === "ur" ? "ur" : "en");
 
-// Remember the user's app language (from X-Lang) so emails triggered by OTHER
-// people's actions (e.g. a donor replying to your request) use it too.
+// Remember the user's app language (from X-Lang) so emails and notifications triggered by
+// OTHER people's actions (e.g. a donor replying to your request) use it too.
 const rememberLang = (user, req) => {
   try {
     const l = headerLang(req);

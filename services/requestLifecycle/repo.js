@@ -15,6 +15,8 @@ const DonationLog = require("../../models/donationLogModel");
 const AdminCase = require("../../models/adminCaseModel");
 const { CaseEvidence, CaseEvidenceAccess } = require("../../models/caseEvidenceModel");
 const UserRestriction = require("../../models/userRestrictionModel");
+const User = require("../../models/userMode");
+const Notification = require("../../models/notificationModel");
 const { isBlockedBetween } = require("../../utils/blocks");
 const { ENGINE_V2, STATUS_FIELD_VALUE, FINAL } = require("./statuses");
 
@@ -26,6 +28,16 @@ function createMongoRepo() {
     // ---- people
     getDonor: (donorId) => Donor.findById(donorId).lean(),
     getDonorByUserId: (userId) => Donor.findOne({ userId }).lean(),
+    getUserLanguage: async (userId) => {
+      const u = await User.findById(userId).select("language").lean();
+      return u && u.language === "ur" ? "ur" : "en";
+    },
+    /** Removes the name of a closed account from the other parties' notifications. */
+    forgetPartyName: async ({ seekerUserId, donorId }) => {
+      const mine = [{ seekerId: seekerUserId }, ...(donorId ? [{ donorId }] : [])];
+      const ids = (await DonationRequest.find({ ...V2, $or: mine }).select("_id").lean()).map((c) => String(c._id));
+      if (ids.length) await Notification.updateMany({ "data.cardId": { $in: ids }, userId: { $ne: seekerUserId } }, { $unset: { "data.party": 1 } });
+    },
     isBlockedBetween,
     getAddress: (addressId, userId) => Address.findOne({ _id: addressId, user: userId }).lean(),
     getPrimaryAddress: (userId) => Address.findOne({ user: userId, isPrimary: true }).lean(),

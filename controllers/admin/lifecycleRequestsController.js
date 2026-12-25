@@ -9,7 +9,7 @@ const BloodRequest = require("../../models/bloodRequestModel");
 const RequestUnit = require("../../models/requestUnitModel");
 const RequestEvent = require("../../models/requestEventModel");
 const AdminCase = require("../../models/adminCaseModel");
-const { ADMIN_FILTERS, adminFilter, adminRow, timeline, earlierTimeline, counters } = require("../../services/requestLifecycle/adminView");
+const { ADMIN_FILTERS, FILTER_NAMES, adminFilter, adminRow, timeline, earlierTimeline, counters } = require("../../services/requestLifecycle/adminView");
 
 const donorsById = async (ids) => {
   const list = await Donor.find({ _id: { $in: [...new Set(ids.map(String))] } }).select("fullName").lean();
@@ -35,6 +35,7 @@ exports.listV2Requests = async (req, res) => {
       success: true,
       filter: filterKey,
       filters: ADMIN_FILTERS,
+      filterNames: FILTER_NAMES,
       requests: cards.map((c) => adminRow(c, donors.get(String(c.donorId)))),
       pagination: { currentPage: page, totalPages: Math.ceil(total / limit) || 1, total },
     });

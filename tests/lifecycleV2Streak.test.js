@@ -306,7 +306,9 @@ test("a rejection reopens the Unit with a 12h guided offer; Find Another Donor s
   let c = await camp(w, id);
   const unit = c.units.find((u) => u.state === "open");
   assert.equal(unit.offerUntil, iso(T0 + 12 * H));
-  assert.ok(w.db.pushes.some((p) => p.userId === w.seeker && p.data.event === "unit_reopened"));
+  // One Push for the one ending (D-55 C); the open Unit is also recorded In-App
+  assert.deepEqual(w.db.pushes.filter((p) => p.userId === w.seeker).map((p) => p.data.event), ["rejected"]);
+  assert.ok(w.db.notes.some((n) => n.userId === w.seeker && n.data.event === "unit_reopened"));
   // The rejecting donor can't be sent again for 24h; a new donor can
   assert.equal((await w.svc.findAnotherDonor({ seekerUserId: w.seeker, requestId: id, unitId: unit.id, body: { donorId: "donor1" } })).code, "REJECTION_BLOCK");
   const d3 = w.addDonor(3);
@@ -358,7 +360,7 @@ test("Adjust Units: add open Units (not under 12h to the CD); remove open, Pendi
   assert.equal(stored(w, c3._id).lc.final.status, FINAL.CANCELLED_BY_SEEKER);
   assert.ok(w.db.pushes.some((p) => p.userId === ds[2].userId && p.data.event === "cancelled_by_seeker"));
   // No guided offer for a removed Unit, and no 24h block
-  assert.ok(!w.db.pushes.some((p) => p.data.event === "unit_reopened"));
+  assert.ok(!w.db.notes.some((n) => n.data.event === "unit_reopened"));
   assert.equal((await campAct(w, id, "adjust_units", { remove: [r.addedUnitIds ? "x" : "x"] })).code, "INVALID_UNITS");
   // Under 12h to the CD adding needs an extension first
   w.advance(13);

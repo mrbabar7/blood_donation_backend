@@ -125,6 +125,42 @@ const ACTION_TEXT = {
   v2_created: "Request sent",
   v2_request_edited: "Request edited (notes or location)",
   v2_donor_rated: "Seeker rated the donor",
+  // The parties' actions
+  v2_accept: "Donor accepted",
+  v2_cant_help_now: "Donor can't help now",
+  v2_cancel_request: "Seeker cancelled the request",
+  v2_remove: "Seeker removed the request",
+  v2_extend_24h: "Seeker added 24 hours",
+  v2_make_unlimited: "Seeker made the request Unlimited",
+  v2_checkin_still_needed: "Check-in answered: still needed",
+  v2_checkin_no_longer_needed: "Check-in answered: no longer needed",
+  v2_find_more_donors: "Seeker chose Find More Donors",
+  v2_no_longer_need: "Seeker no longer needs this donor",
+  v2_keep: "Seeker kept this donor",
+  v2_choose: "Donor chose the seeker",
+  v2_confirm_arrangement: "Seeker confirmed the arrangement",
+  v2_cancel_selection: "Donor cancelled the selection",
+  v2_cant_proceed: "Donor can't proceed",
+  v2_cancel_arrangement: "Seeker cancelled the arrangement",
+  v2_donation_didnt_happen: "Seeker: the donation didn't happen",
+  v2_i_have_donated: "Donor: I have donated blood",
+  v2_extend_start_time: "Seeker extended the start time",
+  v2_donation_started: "Donor started the donation",
+  v2_mark_complete: "Seeker marked the donation as complete",
+  v2_remind_seeker: "Donor reminded the seeker",
+  v2_release: "Donor released the request",
+  // Timers
+  v2_t1_lapse: "Response time ended: awaiting the seeker's decision",
+  v2_pending_decision_lapse: "No decision within 12 hours",
+  v2_post_accept_lapse: "Time to choose ended: awaiting the seeker's decision",
+  v2_a2_lapse: "No decision about this donor within 12 hours",
+  v2_t2_lapse: "Confirmation time ended",
+  v2_t3_lapse: "Start deadline passed",
+  v2_d9_lapse: "72 hours without an outcome: Needs Attention",
+  v2_fail_lapse: "Failure report not answered within 24 hours: Needs Attention",
+  v2_checkin_prompt: "Check-in sent",
+  v2_checkin_second_prompt: "Second check-in sent",
+  v2_checkin_unanswered: "Check-ins not answered",
   hidden_from_list: "Hidden from this person's own list",
   v2_problem_report: "Problem reported to Support",
 };
@@ -171,4 +207,7 @@ function counters(rows) {
   return out;
 }
 
-module.exports = { ADMIN_FILTERS, adminFilter, adminRow, timeline, earlierTimeline, counters, eventText, nameOf };
+/** The names the dashboard's filters show, in lifecycle order. */
+const FILTER_NAMES = { stages: fixture.stages.map(({ key, name }) => ({ key, name })), finals: fixture.finals.map(({ key, name }) => ({ key, name })) };
+
+module.exports = { ACTION_TEXT, FILTER_NAMES, ADMIN_FILTERS, adminFilter, adminRow, timeline, earlierTimeline, counters, eventText, nameOf };
