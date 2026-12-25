@@ -12,9 +12,14 @@ const id = (p) => `${p}${(++seq).toString().padStart(4, "0")}`;
 const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
 function makeWorld() {
-  const db = { donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], earlier: [], donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [] };
+  const db = { urdu: new Set(), donors: [], addresses: [], requests: [], units: [], cards: [], events: [], notes: [], blocks: [], earlier: [], donationLogs: [], pushes: [], emits: [], cases: [], evidence: [], access: [], restrictions: [], files: [] };
   const clock = { now: T0 };
   const repo = {
+    getUserLanguage: async (userId) => (db.urdu.has(String(userId)) ? "ur" : "en"),
+    forgetPartyName: async ({ seekerUserId, donorId }) => {
+      const mine = db.cards.filter((c) => c.seekerId === String(seekerUserId) || (donorId && c.donorId === String(donorId))).map((c) => c._id);
+      for (const n of db.notes) if (mine.includes(n.data.cardId) && n.userId !== String(seekerUserId)) delete n.data.party;
+    },
     getDonor: async (donorId) => copy(db.donors.find((d) => d._id === String(donorId))) || null,
     getDonorByUserId: async (userId) => copy(db.donors.find((d) => d.userId === String(userId))) || null,
     isBlockedBetween: async (a, b) => db.blocks.some(([x, y]) => (x === a && y === b) || (x === b && y === a)),

@@ -12,6 +12,7 @@
 const sm = require("./stateMachine");
 const timers = require("./timers");
 const requestability = require("./requestability");
+const notifications = require("./notifications");
 const seekability = require("./seekability");
 const { STAGE, FINAL } = require("./statuses");
 const { needsYouAction } = require("./lists");
@@ -67,26 +68,18 @@ function finalStatusOf(completed, total) {
 function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp, inApp = null, push = null, view, resolveLocation, BLOOD_GROUPS }) {
   // ---------------------------------------------------------------- notifications
   // Campaign-level events go to the seeker only (FD 14.3): In-App once, then Push.
-  const CAMPAIGN_TEXT = {
-    campaign_decision: ["Campaign deadline reached", "Decide within 12 hours: extend, make it Unlimited, adjust units or end the campaign."],
-    campaign_checkin: ["Do you still need blood?", "Your Unlimited campaign is open. Do you still need blood?"],
-    campaign_checkin_second: ["Do you still need blood?", "Please answer, or the campaign ends in 24 hours."],
-    unit_reopened: ["A unit needs a donor", "A unit of your campaign is open again. Suggested donors are ready for 12 hours."],
-    campaign_fulfilled: ["Campaign fulfilled", "Every unit of your campaign is complete. Thank you."],
-    campaign_partially_fulfilled: ["Campaign ended", "Your campaign ended partially fulfilled."],
-    campaign_not_fulfilled: ["Campaign ended", "Your campaign ended without a completed unit."],
-  };
   async function notifySeeker(request, event, key) {
     if (!inApp) return;
-    const text = CAMPAIGN_TEXT[event];
-    if (!text) return;
+    const c = request.campaign || {};
+    const by = event === "campaign_decision" ? c.decisionDueAt : null;
+    const [title, message] = notifications.campaignText(event, { by }, await repo.getUserLanguage(request.seekerId));
     const data = { screen: "Campaign", engine: "v2", event, requestId: String(request._id), params: { requestId: String(request._id) }, role: "seeker" };
     const eventKey = `v2camp:${request._id}:${event}:${key}`;
-    const row = { title: text[0], message: text[1], data };
+    const row = { title, message, data };
     const { created, id } = await inApp.recordOnce({ userId: request.seekerId, eventKey, ...row });
     if (!created || !push) return;
     push.emitInApp(request.seekerId, { _id: id, userId: String(request.seekerId), eventKey, category: "lifecycle", link: "", isRead: false, createdAt: new Date(), ...row });
-    await push.pushTo(request.seekerId, { title: text[0], message: text[1], category: "requests", data });
+    if (notifications.CAMPAIGN_EVENTS[event].push) await push.pushTo(request.seekerId, { title, message, category: "requests", data });
   }
 
   async function recordCampaign(request, type, actor, at, data = {}) {

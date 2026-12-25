@@ -1,4 +1,5 @@
 const { authenticateAccessToken } = require("../utils/sessionService");
+const { rememberLang } = require("../email-sender/mailer");
 
 const protect = async (req, res, next) => {
   let token;
@@ -39,6 +40,7 @@ const protect = async (req, res, next) => {
     }
 
     req.user = result.user;
+    rememberLang(req.user, req); // notifications to this person use the language they last used
     req.sessionId = result.session ? String(result.session._id) : null;
     next();
   } catch (error) {

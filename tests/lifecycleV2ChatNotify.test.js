@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-secret";
 const { chatAccess } = require("../services/requestLifecycle/chatAccess");
-const { plan, EVENTS } = require("../services/requestLifecycle/notifications");
+const { plan, EVENTS, CAMPAIGN_EVENTS, cardText, campaignText, deadlineText } = require("../services/requestLifecycle/notifications");
 const { createLifecycleWorker } = require("../services/requestLifecycle/worker");
 const { createCallAuth } = require("../services/callAuthService");
 const { CHAT_READABLE } = require("../services/requestLifecycle/earlierRequests");
@@ -100,13 +100,22 @@ test("matrix: every event has a text for each In-App recipient; prompts address 
     const p = plan(event, { effectTo: spec.addressed ? "donor" : null });
     if (spec.addressed && !spec.text.donor) continue;
     assert.ok(p.inApp.length > 0, event);
-    for (const n of p.inApp) assert.ok(n.title && n.message, `${event} ${n.role}`);
+    for (const role of p.inApp) {
+      for (const lang of ["en", "ur"]) {
+        // with and without a deadline: complete sentences, no template marks left
+        for (const by of [null, "2026-01-07T13:05:00.000Z"]) {
+          const [title, message] = cardText(event, role, { by, date: "2026-01-10" }, lang);
+          assert.ok(title && message, `${event} ${role}`);
+          assert.doesNotMatch(message, /[{}[\]]|undefined|\s{2}/, `${event} ${role} ${lang}: ${message}`);
+          if (lang === "ur") assert.doesNotMatch(title + message, /[A-Za-z]/, `${event} ${role} is in Urdu`);
+          assert.doesNotMatch(message, /\d{4}-\d{7}/); // no phones
+        }
+      }
+    }
     for (const r of p.push) assert.ok((spec.inApp || ["seeker", "donor"]).includes(r), `${event} push ${r}`);
-    // no names, phones or addresses in texts
-    for (const n of p.inApp) assert.doesNotMatch(n.message, /\d{4}-\d{7}/);
   }
   assert.deepEqual(plan("selection_cancelled").push, []);
-  assert.deepEqual(plan("eligible_again").inApp.map((n) => n.role), ["donor"]);
+  assert.deepEqual(plan("eligible_again").inApp, ["donor"]);
   assert.deepEqual(plan("eligible_again").push, []);
   assert.deepEqual(plan("rem_t3").push.sort(), ["donor", "seeker"]);
   assert.deepEqual(plan("accepted", { inAppOnly: true }).push, []);
@@ -259,4 +268,59 @@ test("a reminder is not sent once its window has ended or the card moved on", as
   w.advance(48);
   await workerFor(w).tick();
   assert.equal(notesOf(w, "rem_a1").length, 0);
+});
+
+// ------------------------------------------------------------------ texts: deadline, language, name
+test("texts name the card's real deadline in PKT, and leave it out when there is none", async () => {
+  assert.equal(deadlineText("2026-01-07T13:05:00.000Z"), "7 Jan, 6:05 PM PKT");
+  assert.equal(deadlineText("2026-01-07T19:00:00.000Z"), "7 Jan, 24:00 PKT", "a day end");
+  assert.equal(deadlineText("2026-01-07T13:05:00.000Z", "ur"), "7 جنوری، 18:05");
+  const w = makeWorld();
+  const { card } = await sent(w);
+  await must(act(w, w.donorUser, card.id, "accept"));
+  await must(act(w, w.donorUser, card.id, "choose"));
+  const by = deadlineText(stored(w, card.id).lc.deadline.at);
+  const note = (event, userId) => notesOf(w, event).find((n) => n.userId === userId);
+  assert.equal(note("seeker_selected", w.seeker).message, `The donor chose you. Please confirm the arrangement by ${by}.`);
+  await must(act(w, w.seeker, card.id, "confirm_arrangement"));
+  const start = deadlineText(stored(w, card.id).lc.deadline.at);
+  assert.ok(note("arrangement_confirmed", w.donorUser).message.endsWith(`Tap Donation Started by ${start}.`));
+  // An Unlimited request has no reply deadline
+  const u = makeWorld();
+  await sent(u, { unlimited: true });
+  assert.equal(notesOf(u, "request_received").find((n) => n.userId === u.donorUser).message, "A seeker needs blood. Open the request to respond.");
+});
+
+test("each person reads In-App and Push in their own app language", async () => {
+  const w = makeWorld();
+  w.db.urdu.add(w.seeker);
+  const { card } = await sent(w);
+  await must(act(w, w.donorUser, card.id, "accept"));
+  const rows = notesOf(w, "accepted");
+  assert.match(rows.find((n) => n.userId === w.seeker).title, /[\u0600-\u06FF]/);
+  assert.equal(rows.find((n) => n.userId === w.donorUser).title, "You accepted");
+  assert.match(pushesOf(w, "accepted")[0].message, /[\u0600-\u06FF]/);
+});
+
+test("the other party's name is in the In-App list only, never in a Push, and goes when their account closes", async () => {
+  const w = makeWorld();
+  const { card } = await sent(w);
+  await must(act(w, w.donorUser, card.id, "accept"));
+  const [forSeeker, forDonor] = [w.seeker, w.donorUser].map((id) => notesOf(w, "accepted").find((n) => n.userId === id));
+  assert.equal(forSeeker.data.party, "Bilal");
+  assert.equal(forDonor.data.party, "Ali");
+  for (const p of w.db.pushes) assert.doesNotMatch(JSON.stringify(p), /Bilal|Ali\b/);
+  await must(w.svc.closeAccount({ userId: w.donorUser }));
+  assert.ok(w.db.notes.filter((n) => n.userId === w.seeker).every((n) => !n.data.party));
+  // Account Closed goes to the other party only (Q-LOCK-6)
+  assert.deepEqual(notesOf(w, "account_closed").map((n) => n.userId), [w.seeker]);
+  assert.deepEqual(pushesOf(w, "account_closed").map((p) => p.userId), [w.seeker]);
+});
+
+test("campaign texts exist in both languages", () => {
+  for (const event of Object.keys(CAMPAIGN_EVENTS)) {
+    assert.ok(campaignText(event, { by: null }, "en").every(Boolean), event);
+    for (const x of campaignText(event, { by: "2026-01-07T13:05:00.000Z" }, "ur")) assert.doesNotMatch(x, /[A-Za-z{}[\]]/, event);
+  }
+  assert.equal(campaignText("campaign_decision", { by: "2026-01-07T13:05:00.000Z" })[1], "Decide by 7 Jan, 6:05 PM PKT: extend, make it Unlimited, adjust units or end the campaign.");
 });

@@ -14,7 +14,18 @@
 // changes for the donor (a rest ends, the switch turns on, a commitment ends, a
 // restriction is lifted) and by a regular sweep, which also covers restrictions that
 // simply run out.
-const PUSH_TEXT = "A donor you follow is now available for new blood requests.";
+const TEXT = {
+  en: {
+    title: "Donor Available",
+    push: "A donor you follow is now available for new blood requests.",
+    inApp: (name) => `${name} is now available to receive new blood requests in the app. Open the profile if you still need a donor.`,
+  },
+  ur: {
+    title: "عطیہ دہندہ دستیاب ہے",
+    push: "جس عطیہ دہندہ کی آپ نے اطلاع مانگی تھی وہ اب خون کی نئی درخواستوں کے لیے دستیاب ہے۔",
+    inApp: (name) => `${name} اب ایپ میں خون کی نئی درخواستیں لینے کے لیے دستیاب ہیں۔ اگر آپ کو اب بھی عطیہ دہندہ چاہیے تو پروفائل کھولیں۔`,
+  },
+};
 // Donor-side reasons for which the alert is offered. The answer never says which.
 const OFFERED_FOR = new Set(["DONOR_RESTING", "DONOR_RESTRICTED", "DONOR_COMMITTED", "DONOR_UNAVAILABLE"]);
 
@@ -34,19 +45,20 @@ function createAvailabilityAlerts({ store, check, inApp, push, clock = () => new
     const link = `/donor-profile/${row.donorId}`;
     // The In-App record first, once per alert: a retry after a crash finds it and
     // only marks the alert as used up. A Push that fails loses nothing.
+    const text = TEXT[(await store.languageOf(row.seekerId)) === "ur" ? "ur" : "en"];
     const { created } = await inApp.recordOnce({
       userId: row.seekerId,
       eventKey: `availability:${row._id}:${new Date(row.subscribedAt).getTime()}`,
       category: "status",
-      title: "Donor Available",
-      message: `${donor.fullName} is now available to receive new blood requests in the app. Open the profile if you still need a donor.`,
+      title: text.title,
+      message: text.inApp(donor.fullName),
       link,
       data: { type: "donor_available", link },
     });
     await store.markDelivered(row._id, row.subscribedAt, clock());
     if (!created) return false;
     push.emitInApp(row.seekerId, { type: "donor_available", link });
-    await push.pushTo(row.seekerId, { title: "Donor Available", message: PUSH_TEXT, category: "status", data: { type: "donor_available", link } });
+    await push.pushTo(row.seekerId, { title: text.title, message: text.push, category: "status", data: { type: "donor_available", link } });
     return true;
   }
 
@@ -84,6 +96,7 @@ function mongoStore() {
     waitingDonorIds: () => Alert.distinct("donorId", { notifiedAt: null }),
     waitingRows: (donorId) => Alert.find({ donorId, notifiedAt: null }).sort({ subscribedAt: 1 }).lean(),
     getDonor: (id) => Donor.findById(id).lean(),
+    languageOf: require("./requestLifecycle/repo").createMongoRepo().getUserLanguage,
     mayTakeRequests: (donor, now) => evaluate({ donor, seekerUserId: null }, now).ok,
     markDelivered: (id, subscribedAt, at) => Alert.updateOne({ _id: id, notifiedAt: null, subscribedAt }, { $set: { notifiedAt: at } }),
   };
@@ -129,4 +142,4 @@ async function availabilityFor({ seekerUserId, donorId }) {
   return { requestable: verdict.ok, alertOffered: OFFERED_FOR.has(verdict.code) };
 }
 
-module.exports = { createAvailabilityAlerts, mongoStore, alertStateOf, recheckDonorAlerts, sweepAlerts, availabilityFor, OFFERED_FOR, PUSH_TEXT };
+module.exports = { createAvailabilityAlerts, mongoStore, alertStateOf, recheckDonorAlerts, sweepAlerts, availabilityFor, OFFERED_FOR, PUSH_TEXT: TEXT.en.push };

@@ -731,12 +731,12 @@ function clearHold(lc, reason, now) {
 }
 
 /** T-13, T-41: system endings of a card that is not committed. */
-function endBySystem(lc, status, now) {
+function endBySystem(lc, status, now, to = "both") {
   if (isFinal(lc)) return fail(409, "REQUEST_CHANGED");
   if (isCommitted(lc)) return fail(409, "COMMITTED");
   const allowedStatuses = [FINAL.UNIT_FILLED, FINAL.DONOR_DONATED_ELSEWHERE, FINAL.ACCOUNT_CLOSED, FINAL.CAMPAIGN_ENDED];
   if (!allowedStatuses.includes(status)) return fail(400, "UNKNOWN_ENDING");
-  return ok(finish(lc, status, now, "system"), [{ kind: "notify", event: status, to: "both" }]);
+  return ok(finish(lc, status, now, "system"), [{ kind: "notify", event: status, to }]);
 }
 
 // ------------------------------------------------------------------ creation (T-01)
@@ -776,13 +776,6 @@ function newSimpleCard({ parentRequestId, unitId, validity = {}, now }) {
 }
 
 // ------------------------------------------------------------------ Appointment (FD 10)
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** "Fri 9 Jan 2026" for a YYYY-MM-DD date (PKT calendar date). */
-function dayLabel(key) {
-  const d = new Date(`${key}T00:00:00Z`);
-  return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-}
 /** The `lc` of a new Appointment card (T-01, A): Pending with T4 = 24h, capped at the cutoff. */
 function newAppointmentCard({ parentRequestId, unitId, appt, multiUnit = false, now }) {
   const lc = {
@@ -831,7 +824,7 @@ function rescheduleAppointment(lc, now, appt) {
   } else {
     setDeadline(out, "t4", d.startedAt || now, timers.t4End(d.startedAt || now, appt.cutoff));
   }
-  return ok(bump(out), [{ kind: "notify", event: "appointment_date_changed", to: "donor", vars: { date: dayLabel(appt.date) } }]);
+  return ok(bump(out), [{ kind: "notify", event: "appointment_date_changed", to: "donor", vars: { date: appt.date } }]);
 }
 
 // ------------------------------------------------------------------ Streak (FD 11)

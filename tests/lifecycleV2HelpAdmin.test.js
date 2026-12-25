@@ -141,10 +141,17 @@ test("admin timeline: every recorded event in order, with readable text", async 
   await must(act(w, w.donorUser, a.card.id, "choose"));
   await must(act(w, w.seeker, a.card.id, "confirm_arrangement"));
   const tl = admin.timeline(w.db.events.filter((e) => e.requestId === a.card.id));
-  assert.deepEqual(tl.map((e) => e.text), ["Request sent", "Accept", "Choose", "Confirm arrangement"]);
+  assert.deepEqual(tl.map((e) => e.text), ["Request sent", "Donor accepted", "Donor chose the seeker", "Seeker confirmed the arrangement"]);
   const held = admin.timeline(w.db.events.filter((e) => e.requestId === b.card.id));
   assert.equal(held[held.length - 1].text, "Put on hold: Donor Busy");
   for (let i = 1; i < tl.length; i += 1) assert.ok(tl[i - 1].at <= tl[i].at);
+});
+
+test("admin timeline: every action and timer of the engine has a readable name", () => {
+  const src = require("fs").readFileSync(require.resolve("../services/requestLifecycle/stateMachine"), "utf8");
+  const types = [...src.matchAll(/^    case "([a-z0-9_]+)":/gm)].map((m) => `v2_${m[1]}`);
+  assert.ok(types.length > 30);
+  for (const type of types) assert.ok(admin.ACTION_TEXT[type], type);
 });
 
 test("admin counters: open by stage, On Hold, Needs Attention, ended by exact status", () => {
