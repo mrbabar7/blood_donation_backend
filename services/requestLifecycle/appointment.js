@@ -155,6 +155,7 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
       if (!byUnit.has(k)) byUnit.set(k, []);
       byUnit.get(k).push(card);
     }
+    const donors = new Map((cards.length ? await repo.listDonors([...new Set(cards.map((x) => String(x.donorId)))]) : []).map((x) => [String(x._id), x]));
     const unitViews = [];
     for (const [i, u] of units.filter((x) => x.state !== "removed").sort((x, y) => x.index - y.index).entries()) {
       const attempts = (byUnit.get(String(u._id)) || []).sort((x, y) => ms(x.createdAt) - ms(y.createdAt));
@@ -170,6 +171,7 @@ function createAppointmentHandlers({ repo, clock, notify, record, changeCard, st
             number: n + 1,
             cardId: String(x._id),
             donorId: String(x.donorId),
+            donorName: (donors.get(String(x.donorId)) || {}).fullName || "",
             createdAt: iso(x.createdAt),
             stage: x.lc.stage,
             final: x.lc.final && x.lc.final.status ? { status: x.lc.final.status, at: iso(x.lc.final.at) } : null,
