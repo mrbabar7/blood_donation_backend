@@ -198,8 +198,8 @@ exports.appealRestriction = handle(async (req) => {
 exports.lifecycleService = () => svc();
 exports.sendResult = send;
 
-/** Used by account deletion (RL-51). Exposed for the deletion controller. */
-exports.closeAccountForUser = (userId) => svc().closeAccount({ userId: String(userId) });
+/** Used wherever an account or a donor profile is deleted (RL-51), before the deletion. */
+exports.closeAccountForUser = (userId, { donorOnly = false } = {}) => svc().closeAccount({ userId: String(userId), donorOnly });
 
 exports.__setService = (s) => {
   service = s;

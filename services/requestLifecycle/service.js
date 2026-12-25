@@ -686,11 +686,12 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
    * to its final outcome. Otherwise every open card of the user ends as Account
    * Closed and the other party is notified (T-41). Returns { ok } or a refusal with
    * the committed card's id, so the app can link to it (K.4).
+   * `donorOnly`: only the donor profile is deleted; the user's own requests stay.
    */
-  async function closeAccount({ userId }) {
+  async function closeAccount({ userId, donorOnly = false }) {
     const now = clock();
     const donor = await repo.getDonorByUserId(userId);
-    const asSeeker = await repo.listOpenCardsOfSeeker(userId);
+    const asSeeker = donorOnly ? [] : await repo.listOpenCardsOfSeeker(userId);
     const asDonor = donor ? await repo.listOpenCardsOfDonor(donor._id, null) : [];
     const committed =
       (donor && donor.commitmentCardId && String(donor.commitmentCardId)) ||
@@ -703,7 +704,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
       if (saved) ended.push(String(saved._id));
     }
     // Other people's notifications keep no name of a person whose account is gone
-    await repo.forgetPartyName({ seekerUserId: userId, donorId: donor ? donor._id : null });
+    await repo.forgetPartyName({ seekerUserId: donorOnly ? null : userId, donorId: donor ? donor._id : null });
     return { ok: true, status: 200, ended };
   }
 

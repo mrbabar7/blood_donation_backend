@@ -71,17 +71,10 @@ test("the old e-mail accept/decline link changes nothing and only offers to open
   assert.ok(!/href=/.test(out.body), "no link for an invalid id");
 });
 
-test("request activity e-mails link to the request in the app; others keep the generic link", () => {
-  const { render, TEMPLATES } = require("../email-sender/templates");
+test("the link of an older request e-mail only accepts a request id", () => {
   const brand = require("../email-sender/brand");
-  const html = (vars) => {
-    const out = (render ? render("activity", vars, "en") : TEMPLATES.activity(vars, "en"));
-    return typeof out === "string" ? out : out.html || out.body || JSON.stringify(out);
-  };
   const id = hex(77);
-  assert.ok(html({ type: "request_received", message: "m", requestId: id }).includes(`${brand.REQUEST_LINK_BASE}/requests/${id}`));
-  assert.ok(!html({ type: "reservation_update", message: "m", requestId: id }).includes(`/requests/${id}`));
-  assert.ok(!html({ type: "request_received", message: "m", requestId: "bad" }).includes("/requests/"));
+  assert.equal(brand.requestLink(id), `${brand.REQUEST_LINK_BASE}/requests/${id}`);
   assert.equal(brand.requestLink("javascript:alert(1)"), "");
 });
 

@@ -159,9 +159,13 @@ const messages = {
     ur: "جب آپ کسی درخواست کے لیے پابند ہوں تو دستیابی بند نہیں کر سکتے۔ پہلے وہ درخواست مکمل یا منسوخ کریں۔",
   },
   accountDeleteCommitted: {
-    // Owner wording (N-9). The Urdu line is a draft pending the glossary (N-7).
+    // Owner wording (N-9). The Urdu line needs a native reader's review (N-7).
     en: "You can't delete your account while you are part of an active blood-request commitment. Complete or resolve that commitment first.",
-    ur: "جب تک آپ خون کی درخواست کی کسی فعال commitment کا حصہ ہیں، آپ اپنا اکاؤنٹ حذف نہیں کر سکتے۔ پہلے وہ commitment مکمل یا حل کریں۔",
+    ur: "جب تک آپ خون کی کسی فعال درخواست کے پابند ہیں، آپ اپنا اکاؤنٹ حذف نہیں کر سکتے۔ پہلے اسے مکمل یا حل کریں۔",
+  },
+  donorProfileDeleteCommitted: {
+    en: "You can't delete your donor profile while you are part of an active blood-request commitment. Complete or resolve that commitment first.",
+    ur: "جب تک آپ خون کی کسی فعال درخواست کے پابند ہیں، آپ اپنا عطیہ دہندہ پروفائل حذف نہیں کر سکتے۔ پہلے اسے مکمل یا حل کریں۔",
   },
   availabilityLocked90Days: {
     en: "Action Blocked: You cannot toggle availability during your post-donation recovery period.",

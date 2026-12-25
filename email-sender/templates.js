@@ -8,7 +8,6 @@
 const {
   APP_NAME,
   APP_URL,
-  requestLink,
   COLORS,
   wrap,
   esc,
@@ -121,7 +120,7 @@ const welcome = ({ name }, lang) => ({
     infoCard(
       [
         [pick(lang, "Find donors", "عطیہ دہندہ تلاش کریں"), pick(lang, "Search verified donors near you by blood group", "اپنے قریب خون کے گروپ کے مطابق تصدیق شدہ عطیہ دہندگان تلاش کریں")],
-        [pick(lang, "Emergency", "ہنگامی درخواست"), pick(lang, "Alert nearby donors instantly when blood is urgently needed", "خون کی فوری ضرورت پر قریبی عطیہ دہندگان کو فوراً اطلاع دیں")],
+        [pick(lang, "Request blood", "خون کی درخواست کریں"), pick(lang, "Simple for one unit, Streak for several units, Appointment for a set date", "ایک یونٹ کے لیے سادہ، کئی یونٹس کے لیے سلسلہ، مقررہ تاریخ کے لیے اپائنٹمنٹ")],
         [pick(lang, "Become a donor", "عطیہ دہندہ بنیں"), pick(lang, "Register as a donor and help save lives", "بطور عطیہ دہندہ رجسٹر ہوں اور زندگیاں بچائیں")],
       ],
       lang,
@@ -288,42 +287,6 @@ const donorRemoved = ({ name }, lang) => ({
 });
 
 // ---------------------------------------------------------------------------
-// REQUEST CONFIRMATION (seeker)
-// ---------------------------------------------------------------------------
-const requestPosted = ({ name, bloodType, city, hospital, mode = "direct", notified, units }, lang) => {
-  const modeLabel = {
-    direct: pick(lang, "Direct request", "براہِ راست درخواست"),
-    emergency: pick(lang, "Emergency request", "ہنگامی درخواست"),
-  }[mode] || "";
-  return {
-    subject: pick(lang, `🩸 ${APP_NAME} – Your ${bloodType || "blood"} request is live`, `🩸 ${APP_NAME} – آپ کی ${bloodType || "خون"} کی درخواست بھیج دی گئی`),
-    preheader: pick(lang, "We're reaching out to matching donors.", "ہم موزوں عطیہ دہندگان تک پہنچ رہے ہیں۔"),
-    body: [
-      badge(pick(lang, "REQUEST SENT", "درخواست بھیج دی گئی"), COLORS.teal),
-      heading(pick(lang, "Your blood request is live", "آپ کی خون کی درخواست فعال ہے"), lang),
-      para(hello(lang, name), lang, `font-weight:700; color:${COLORS.ink};`),
-      para(
-        pick(lang, "We've notified matching donors. You'll get an email and an in-app alert as soon as someone responds.", "ہم نے موزوں عطیہ دہندگان کو اطلاع دے دی ہے۔ کسی کے جواب دیتے ہی آپ کو ای میل اور ایپ الرٹ موصول ہوگا۔"),
-        lang,
-      ),
-      infoCard(
-        [
-          [pick(lang, "Blood group", "بلڈ گروپ"), bloodType, true],
-          [pick(lang, "Type", "قسم"), modeLabel],
-          [pick(lang, "Units", "یونٹس"), units],
-          [pick(lang, "Hospital", "ہسپتال"), hospital],
-          [pick(lang, "City", "شہر"), city],
-          [pick(lang, "Donors notified", "مطلع کیے گئے عطیہ دہندگان"), notified],
-        ],
-        lang,
-        COLORS.coral,
-      ),
-      button(APP_URL, pick(lang, "Track request", "درخواست دیکھیں"), { lang }),
-    ].join(""),
-  };
-};
-
-// ---------------------------------------------------------------------------
 // SUPPORT
 // ---------------------------------------------------------------------------
 const contactAck = ({ name, reference, subject }, lang) => ({
@@ -375,13 +338,12 @@ const supportResolved = ({ name }, lang) => ({
 });
 
 // ---------------------------------------------------------------------------
-// ACTIVITY (one layout, many events): requests, donations, reservations,
+// ACTIVITY (one layout, many events): reservations, account notices,
 // broadcasts, reminders… Driven by the in-app notification that already
-// exists for each event, so every activity the app notifies about also
-// reaches the customer's inbox.
+// exists for each event. Blood requests are not e-mailed: their events are
+// In-App and Push only (FD 14).
 // ---------------------------------------------------------------------------
 const KIND = {
-  urgent: COLORS.coral,
   success: COLORS.success,
   info: COLORS.indigo,
   warn: COLORS.amber,
@@ -389,43 +351,11 @@ const KIND = {
   danger: COLORS.coral,
 };
 const BADGE = {
-  request: ["NEW REQUEST", "نئی درخواست"],
-  emergency: ["EMERGENCY ALERT", "ہنگامی الرٹ"],
-  reminder: ["REMINDER", "یاد دہانی"],
-  cancelled: ["REQUEST CANCELLED", "درخواست منسوخ"],
-  accepted: ["REQUEST ACCEPTED", "درخواست قبول"],
-  declined: ["REQUEST DECLINED", "درخواست مسترد"],
-  expired: ["REQUEST EXPIRED", "درخواست کی مدت ختم"],
-  action: ["ACTION NEEDED", "آپ کی توجہ درکار"],
-  thanks: ["THANK YOU", "شکریہ"],
   update: ["UPDATE", "اپڈیٹ"],
   notice: ["NOTICE", "نوٹس"],
-  warning: ["WARNING", "انتباہ"],
-  progress: ["IN PROGRESS", "جاری"],
 };
 // type (createNotification) -> look
 const TYPE_MAP = {
-  request_received: { kind: "urgent", badge: "request", head: ["A seeker needs your help", "ایک ضرورت مند کو آپ کی مدد چاہیے"], cta: ["View request", "درخواست دیکھیں"] },
-  request_reminder: { kind: "warn", badge: "reminder", head: ["Urgent blood still needed", "خون کی فوری ضرورت اب بھی ہے"], cta: ["Respond now", "ابھی جواب دیں"] },
-  request_cancelled: { kind: "neutral", badge: "cancelled", head: ["A request was cancelled", "ایک درخواست منسوخ کر دی گئی"] },
-  request_accepted: { kind: "success", badge: "accepted", head: ["Good news — a donor accepted", "خوشخبری — ایک عطیہ دہندہ نے قبول کر لیا"], cta: ["View donor details", "عطیہ دہندہ کی تفصیل دیکھیں"] },
-  request_rejected: { kind: "neutral", badge: "declined", head: ["A donor declined your request", "ایک عطیہ دہندہ نے آپ کی درخواست مسترد کر دی"], cta: ["Find another donor", "دوسرا عطیہ دہندہ تلاش کریں"] },
-  request_expired: { kind: "warn", badge: "expired", head: ["Your request expired", "آپ کی درخواست کی مدت ختم ہو گئی"], cta: ["Send a new request", "نئی درخواست بھیجیں"] },
-  donor_locked: { kind: "info", badge: "progress", head: ["You were locked for a donation", "آپ کو عطیے کے لیے لاک کیا گیا"], cta: ["View request", "درخواست دیکھیں"] },
-  donor_released: { kind: "neutral", badge: "update", head: ["You were released", "آپ کو فارغ کر دیا گیا"] },
-  donation_started: { kind: "info", badge: "action", head: ["Donation started, do you agree?", "عطیہ شروع، کیا آپ متفق ہیں؟"], cta: ["View request", "درخواست دیکھیں"] },
-  donation_agreed: { kind: "success", badge: "update", head: ["The seeker agreed", "سیکر متفق ہے"], cta: ["View request", "درخواست دیکھیں"] },
-  donation_not_agreed: { kind: "neutral", badge: "update", head: ["Waiting for the seeker", "سیکر کا انتظار"] },
-  donor_nudge: { kind: "info", badge: "action", head: ["The donor is waiting for your confirmation", "ڈونر آپ کی تصدیق کا منتظر ہے"], cta: ["View request", "درخواست دیکھیں"] },
-  donation_on_hold: { kind: "warn", badge: "update", head: ["Your request is on hold", "آپ کی درخواست روک دی گئی"] },
-  donor_available_again: { kind: "success", badge: "update", head: ["The donor is available again", "ڈونر دوبارہ دستیاب ہے"], cta: ["View request", "درخواست دیکھیں"] },
-  donor_auto_released: { kind: "neutral", badge: "update", head: ["The donor donated elsewhere", "ڈونر نے کہیں اور عطیہ دیا"] },
-  donor_unable: { kind: "warn", badge: "update", head: ["The donor can't donate right now", "ڈونر اس وقت عطیہ نہیں دے سکتا"] },
-  donor_reported: { kind: "warn", badge: "warning", head: ["A delay was reported", "تاخیر کی اطلاع دی گئی"] },
-  request_renotified: { kind: "urgent", badge: "request", head: ["A seeker needs your help again", "سیکر کو دوبارہ آپ کی مدد درکار ہے"], cta: ["View request", "درخواست دیکھیں"] },
-  donation_marked: { kind: "info", badge: "action", head: ["Please confirm your donation", "براہِ کرم اپنے عطیہ کی تصدیق کریں"], cta: ["Confirm donation", "عطیہ کی تصدیق کریں"] },
-  donation_reminder: { kind: "warn", badge: "reminder", head: ["Please confirm your donation", "براہِ کرم اپنے عطیہ کی تصدیق کریں"], cta: ["Confirm donation", "عطیہ کی تصدیق کریں"] },
-  donation_completed: { kind: "success", badge: "thanks", head: ["Thank you — donation completed", "شکریہ — عطیہ مکمل ہو گیا"], cta: [`Open ${APP_NAME}`, `${APP_NAME} کھولیں`] },
   chat_history_deleted: { kind: "neutral", badge: "notice", head: ["Chat history was deleted", "چیٹ کی ہسٹری حذف کر دی گئی"] },
   reservation_update: { kind: "info", badge: "update", head: ["Blood reservation update", "خون کی ریزرویشن کی اپڈیٹ"], cta: ["View reservation", "ریزرویشن دیکھیں"] },
 };
@@ -438,14 +368,7 @@ const bodyForLang = (message, lang) => {
   return String(message || "");
 };
 
-// Donation-request activity whose button opens that request in the app (sign-in
-// required there; the app checks access with the server). Reservation and other
-// activity keep the generic "open the app" link.
-const NOT_A_DONATION_REQUEST = new Set(["reservation_update", "chat_history_deleted"]);
-const activityLink = (type, requestId) =>
-  (type && TYPE_MAP[type] && !NOT_A_DONATION_REQUEST.has(type) && requestLink(requestId)) || APP_URL;
-
-const activity = ({ name, type, title, message, details, requestId }, lang) => {
+const activity = ({ name, type, title, message, details }, lang) => {
   const look = (type && TYPE_MAP[type]) || { kind: "info", badge: "update" };
   const color = KIND[look.kind] || COLORS.indigo;
   const i = lang === "ur" ? 1 : 0;
@@ -454,7 +377,7 @@ const activity = ({ name, type, title, message, details, requestId }, lang) => {
   const text = bodyForLang(message, lang);
   const subjectTitle = title || (look.head && look.head[0]) || "Update";
   return {
-    subject: `${look.kind === "urgent" ? "🩸" : look.kind === "success" ? "✅" : "🔔"} ${look.kind === "urgent" && lang === "ur" && look.head ? look.head[1] : subjectTitle}`,
+    subject: `${look.kind === "success" ? "✅" : "🔔"} ${subjectTitle}`,
     preheader: text.slice(0, 100),
     body: [
       badge(badgeText, color),
@@ -462,10 +385,7 @@ const activity = ({ name, type, title, message, details, requestId }, lang) => {
       para(hello(lang, name), lang, `font-weight:700; color:${COLORS.ink};`),
       `<div dir="auto" style="margin:6px 0 20px; padding:16px 18px; background:${COLORS.bg}; border:1px solid ${COLORS.border}; border-${lang === "ur" ? "right" : "left"}:4px solid ${color}; border-radius:10px; font-size:15px; line-height:1.7; color:${COLORS.ink}; text-align:${alignOf(lang)};">${esc(text)}</div>`,
       details ? infoCard(details, lang, color) : "",
-      button(activityLink(type, requestId), look.cta ? look.cta[i] : openApp(lang), { lang, color: look.kind === "urgent" ? COLORS.coral : COLORS.teal }),
-      look.kind === "urgent"
-        ? notice(pick(lang, "Every minute counts. Open the app to respond — your quick action can save a life.", "ہر منٹ قیمتی ہے۔ جواب دینے کے لیے ایپ کھولیں — آپ کا فوری ردِعمل زندگی بچا سکتا ہے۔"), "danger", lang)
-        : "",
+      button(APP_URL, look.cta ? look.cta[i] : openApp(lang), { lang, color: COLORS.teal }),
     ].join(""),
   };
 };
@@ -480,7 +400,6 @@ const TEMPLATES = {
   accountDeleted,
   donorRegistered,
   donorRemoved,
-  requestPosted,
   contactAck,
   supportReply,
   supportResolved,
