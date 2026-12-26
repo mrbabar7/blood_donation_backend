@@ -75,6 +75,7 @@ const setUserOnlineStatus = async (userId, isOnline) => {
 // user reconnects in that window — so a quick reconnect costs nothing.
 const OFFLINE_GRACE_MS = Number(process.env.PRESENCE_OFFLINE_GRACE_MS) || 5000;
 const pendingOffline = new Map();
+const CHAT_KEY = /^[rso]_[a-f0-9]{24}$/i;
 
 const cancelPendingOffline = (userRoom) => {
   const t = pendingOffline.get(userRoom);
@@ -229,7 +230,7 @@ const initSocket = (server) => {
       if (!hadPendingOffline && !alreadyOnline) {
         await setUserOnlineStatus(userId, true);
       }
-      markMessagesDelivered(userRoom).catch((err) =>
+      require("./chat/hub").delivered(userRoom).catch((err) =>
         console.error("Error marking messages delivered:", err.message),
       );
       replayRingingCall(socket, userRoom);
@@ -324,6 +325,42 @@ const initSocket = (server) => {
         console.error("Error authorizing join_chat:", err.message);
       }
     });
+    // The conversation on screen right now (any kind), while the app is in front. Messages
+    // that arrive meanwhile are read at once and send no notification.
+    socket.on("chat:view", async (payload) => {
+      try {
+        const p = payload || {};
+        const key = String(p.key || "");
+        if (!verifiedUserId || !CHAT_KEY.test(key)) return;
+        const room = `view_${key}`;
+        socket.data.chatView = p.on ? key : null;
+        for (const r of socket.rooms) if (r.startsWith("view_") && r !== room) socket.leave(r);
+        if (!p.on) return socket.leave(room);
+        if (!(await require("./chat/hub").canView(verifiedUserId, key))) return;
+        // It may have left the screen while access was checked
+        if (socket.data.chatView === key) socket.join(room);
+      } catch (err) {
+        console.error("Error handling chat:view:", err.message);
+      }
+    });
+    const lastChatTyping = new Map();
+    socket.on("chat:typing", async (payload) => {
+      try {
+        const p = payload || {};
+        const key = String(p.key || "");
+        if (!verifiedUserId || !CHAT_KEY.test(key)) return;
+        const on = !!p.typing;
+        const now = Date.now();
+        const last = lastChatTyping.get(key) || { on: false, at: 0 };
+        // Repeats are thinned out; starting again after a sent message shows at once
+        if (on ? now - last.at < (last.on ? TYPING_MIN_GAP_MS : 50) : !last.on) return;
+        if (lastChatTyping.size >= 50) lastChatTyping.clear();
+        lastChatTyping.set(key, { on, at: now });
+        await require("./chat/hub").typing(verifiedUserId, key, on);
+      } catch (err) {
+        console.error("Error relaying chat typing:", err.message);
+      }
+    });
     socket.on("leave_chat", (requestId) => {
       if (requestId) socket.leave(`chat_${requestId}`);
     });
@@ -361,6 +398,7 @@ const initSocket = (server) => {
         if (!p.requestId) return;
         const pair = await callAuth.isCallPair({ requestId: String(p.requestId), userA: socket.userId, userB: String(toUserId) });
         if (!pair) return;
+        if (await require("../utils/blocks").isBlockedBetween(socket.userId, String(toUserId))) return;
         io.to(String(toUserId)).emit("user_typing", {
           fromUserId: socket.userId,
           requestId: p.requestId ? String(p.requestId) : undefined,
@@ -778,36 +816,12 @@ const markMessagesRead = async ({ readerId, requestIds, messageIds }) => {
       readerId: String(readerId),
       readAt,
     });
+    const key = `r_${g.requestId}`;
+    emitToUser(g.senderId, "chat:receipt", { key, type: "read", at: readAt.toISOString() });
+    emitToUser(readerId, "chat:state", { key, unread: 0 });
+    require("./chat/push").clear({ userId: String(readerId), key }).catch(() => {});
   }
   return unread.map((m) => String(m._id));
-};
-
-// When a user's app connects, everything sent to them while they were offline
-// becomes "delivered" — flip the senders' single tick to a double tick live.
-const markMessagesDelivered = async (userId) => {
-  if (!userId) return;
-  const Message = require("../models/messageModel");
-  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-  const pending = await Message.find({
-    receiverId: userId,
-    deliveredAt: null,
-    isRead: false,
-    createdAt: { $gte: since },
-  })
-    .select("_id senderId requestId")
-    .limit(500)
-    .lean();
-  if (pending.length === 0) return;
-
-  const deliveredAt = new Date();
-  await Message.updateMany({ _id: { $in: pending.map((m) => m._id) } }, { $set: { deliveredAt } });
-  for (const g of groupBySenderAndRequest(pending)) {
-    emitToUser(g.senderId, "message_delivered", {
-      requestId: g.requestId,
-      messageIds: g.messageIds,
-      deliveredAt,
-    });
-  }
 };
 
 // Generic room emit — used for the chat room's live-location updates
@@ -1041,9 +1055,9 @@ module.exports = {
   isUserConnected,
   // Cluster-aware versions (correct across several server instances) — prefer these.
   isUserConnectedAsync: (userId) => presence.userConnected(userId),
+  isUserViewingChat: (userId, key) => presence.inRoom(userId, `view_${key}`),
   isUserInChatRoomAsync: (userId, requestId) => presence.inChatRoom(userId, requestId),
   markMessagesRead,
-  markMessagesDelivered,
   sendPushNotification,
   sendVoipPushNotification,
   notifyUser,

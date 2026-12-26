@@ -11,8 +11,9 @@
 //   suspended organization, a conversation closed by the platform team, a block between
 //   the person and the organization (or a personal block between the person and that
 //   staff member), or a chat mute stops writing.
-// - Sends are idempotent by clientId; messages are never edited; a withdrawn message
-//   keeps a tombstone; images are private and served only through an access check.
+// - Sends are idempotent by clientId; a withdrawn message keeps a tombstone; images are
+//   private and served only through an access check. Edit, reply, reactions and the rest
+//   are shared with donor and seeker chat (hub.js).
 // - Notifications never carry message text (these chats can be about health).
 const mongoose = require("mongoose");
 const Conversation = require("../../models/conversationModel");
@@ -21,6 +22,7 @@ const OrgBlock = require("../../models/organizationBlockModel");
 const Report = require("../../models/conversationReportModel");
 const Membership = require("../../models/organizationMembershipModel");
 const contexts = require("./contexts");
+const live = require("./live");
 const members = require("../organizations/members");
 const { ApplicationError } = require("../organizations/applications");
 
@@ -269,6 +271,7 @@ async function markDelivered(conv, side, now = Date.now()) {
   if (r.modifiedCount > 0) {
     const recipients = other === "user" ? [conv.userId] : await orgAudience(conv, { reply: false });
     for (const u of recipients) emitter(u, "conv:delivered", { conversationId: String(conv._id), side: other, at: new Date(now) });
+    await require("./hub").serviceDelivered({ conv, side: other, at: now });
   }
 }
 
@@ -326,6 +329,11 @@ async function send(user, id, body = {}, file = null, { as = null, now = Date.no
 
   const type = ["text", "image", "location"].includes(body.type) ? body.type : "text";
   const doc = { conversationId: conv._id, clientId, side: acc.side, senderId: user._id, type };
+  if (body.replyTo) {
+    const target = isId(body.replyTo) ? await Message.findOne({ _id: body.replyTo, conversationId: conv._id, withdrawnAt: null }).select("_id").lean() : null;
+    if (!target) throw new ApplicationError(400, "REPLY_GONE", "The message you're replying to is no longer available.");
+    doc.replyToMessageId = target._id;
+  }
   const text = typeof body.text === "string" ? body.text.trim() : "";
   if (text.length > LIMITS.textMax) throw new ApplicationError(400, "TOO_LONG", `Messages can be up to ${LIMITS.textMax} characters.`);
   if (type === "text") {
@@ -361,6 +369,12 @@ async function send(user, id, body = {}, file = null, { as = null, now = Date.no
     doc.senderRole = "requester";
   }
 
+  // Someone on the other side has the app open: it is delivered at once.
+  const userAudience = [conv.userId];
+  const staff = await orgAudience(conv, { reply: false });
+  const receivers = acc.side === "user" ? staff : userAudience;
+  if ((await Promise.all(receivers.map((u) => live.isConnected(u)))).some(Boolean)) doc.deliveredAt = new Date(now);
+
   let saved;
   try {
     saved = (await Message.create({ ...doc, createdAt: new Date(now), updatedAt: new Date(now) })).toObject();
@@ -385,11 +399,11 @@ async function send(user, id, body = {}, file = null, { as = null, now = Date.no
 
   const out = messageView(saved, conv);
   const payload = { conversationId: String(conv._id), kind: conv.kind, message: out };
-  const userAudience = [conv.userId];
-  const staff = await orgAudience(conv, { reply: false });
   for (const u of [...userAudience, ...staff]) emitter(u, "conv:message", payload);
+  await require("./hub").serviceMessageSent({ conv, ctx, message: saved, side: acc.side, now });
 
-  // Tell the other side, once per burst of unread messages, and not while they're reading.
+  // The In-App record of the other side: once per burst of unread messages, and not while
+  // they're reading. The phone notification is grouped per conversation (push.js).
   const prevUnread = before ? before[unreadField] || 0 : 0;
   const activeField = acc.side === "user" ? "orgActiveUntil" : "userActiveUntil";
   const notifiedField = acc.side === "user" ? "orgNotifiedAt" : "userNotifiedAt";
@@ -407,6 +421,7 @@ async function send(user, id, body = {}, file = null, { as = null, now = Date.no
         type: "service_chat",
         data: { conversationId: String(conv._id) },
         emailCopy: false,
+        push: false,
       });
     } else {
       for (const u of await orgAudience(conv, { reply: true })) {
@@ -419,6 +434,7 @@ async function send(user, id, body = {}, file = null, { as = null, now = Date.no
           type: "service_chat",
           data: { conversationId: String(conv._id), organizationId: String(conv.organizationId) },
           emailCopy: false,
+          push: false,
         });
       }
     }
@@ -448,6 +464,7 @@ async function markRead(user, id, { as = null, now = Date.now() } = {}) {
   // The reader's other devices and teammates update their unread badges.
   const mine = acc.side === "user" ? [conv.userId] : await orgAudience(conv, { reply: false });
   for (const u of mine) emitter(u, "conv:read_self", { conversationId: String(conv._id), side: acc.side });
+  await require("./hub").serviceRead({ conv, side: acc.side, at });
   return { ok: true, readAt: at };
 }
 
@@ -463,6 +480,7 @@ async function withdraw(user, id, messageId, { as = null, now = Date.now() } = {
   if (!m) throw new ApplicationError(404, "NOT_FOUND", "Only your own messages can be withdrawn.");
   const out = messageView(m, conv);
   for (const u of [conv.userId, ...(await orgAudience(conv, { reply: false }))]) emitter(u, "conv:withdrawn", { conversationId: String(conv._id), message: out });
+  await require("./hub").messageChanged({ source: "service", message: m });
   return { message: out };
 }
 
@@ -726,8 +744,9 @@ async function adminReport(admin, id) {
     report: { id: String(r._id), reason: r.reason, note: r.note, reporterSide: r.reporterSide, reportedSide: r.reportedSide, snapshot: r.snapshot, status: r.status, resolution: r.resolution, adminNote: r.adminNote, reviewedBy: r.reviewedBy, reviewedAt: r.reviewedAt, createdAt: r.createdAt, messageId: r.messageId ? String(r.messageId) : null },
     conversation: { ...row, closedByPlatform: !!conv.closedByAdmin, closedReason: conv.closedReason },
     reportedUser: reportedUser ? { id: String(reportedUser._id), name: reportedUser.name, mutedUntil: reportedUser.chatMutedUntil, banned: !!reportedUser.isBanned } : null,
-    // Photos are not shown here: only that one was sent.
-    messages: around.map((m) => ({ ...messageView(m, conv), image: m.image && !m.withdrawnAt ? { hidden: true } : null, reported: r.messageId && same(m._id, r.messageId) })),
+    // Photos are not shown here: only that one was sent. Edited and deleted messages show
+    // what was written first, which the participants no longer see.
+    messages: around.map((m) => ({ ...messageView(m, conv), image: m.image && !m.withdrawnAt ? { hidden: true } : null, reported: r.messageId && same(m._id, r.messageId), deletedBySender: !!m.withdrawnAt, originalText: m.withdrawnAt ? m.text || "" : null, editedAt: m.editedAt || null, edits: (m.edits || []).map((e) => ({ text: e.text, at: e.at })) })),
   };
 }
 
@@ -772,10 +791,13 @@ module.exports = {
   setHooks,
   setAuditWriter,
   accessFor,
+  conversationFor,
+  requesterName,
   open,
   get,
   messages,
   delivered,
+  markDelivered,
   send,
   markRead,
   withdraw,

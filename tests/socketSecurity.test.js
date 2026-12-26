@@ -92,6 +92,7 @@ const stubs = {
   [abs("models/sessionModel.js")]: Session,
   [abs("models/formModel.js")]: { DonationRequest, Donor },
   [abs("models/messageModel.js")]: Message,
+  [abs("models/conversationModel.js")]: { find: () => ({ limit: () => ({ lean: async () => [] }) }) },
   [abs("models/blockModel.js")]: Block,
   [abs("models/adminModel.js")]: Admin,
   [abs("models/adminSessionModel.js")]: AdminSession,

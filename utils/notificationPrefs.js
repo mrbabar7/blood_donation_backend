@@ -17,6 +17,9 @@ const DEFAULT_PREFS = {
   chatMessages: true,
   incomingCalls: true,
   eligibilityReminders: true,
+  // Not categories: how chat behaves for this person (services/chat/hub.js).
+  messagePreviews: true,
+  onlineStatus: true,
 };
 const readPrefs = (user) => ({ ...DEFAULT_PREFS, ...((user && user.notificationPrefs && (user.notificationPrefs.toObject ? user.notificationPrefs.toObject() : user.notificationPrefs)) || {}) });
 // { inApp, push } for one notification.

@@ -2,7 +2,7 @@ const userModel = require("../../models/userMode");
 
 const savePushToken = async (req, res) => {
   try {
-    const { token, fcmToken } = req.body;
+    const { token, fcmToken, chatPushVersion } = req.body;
     // Extract userId from authenticated user or request body fallback
     const userId = req.user?._id || req.user?.id || req.body.userId;
     const tokenToSave = fcmToken || token;
@@ -21,9 +21,14 @@ const savePushToken = async (req, res) => {
       });
     }
 
+    // A phone that switched accounts must stop receiving the previous account's messages.
+    await userModel.updateMany(
+      { fcmToken: tokenToSave, _id: { $ne: userId } },
+      { $set: { fcmToken: null } },
+    );
     const updatedUser = await userModel.findByIdAndUpdate(
       userId,
-      { fcmToken: tokenToSave },
+      { fcmToken: tokenToSave, chatPushVersion: Number(chatPushVersion) === 2 ? 2 : 0 },
       { new: true },
     );
 

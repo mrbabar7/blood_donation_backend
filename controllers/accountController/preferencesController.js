@@ -1,6 +1,7 @@
 const userModel = require("../../models/userMode");
 const Block = require("../../models/blockModel");
 const { Donor } = require("../../models/formModel");
+const blocking = require("../../services/chat/blocking");
 const { readPrefs, DEFAULT_PREFS } = require("../../utils/notificationPrefs");
 
 const shape = (user) => ({ notificationPrefs: readPrefs(user) });
@@ -76,7 +77,7 @@ exports.blockUser = async (req, res) => {
     if (!/^[a-f\d]{24}$/i.test(target)) return res.status(400).json({ success: false, message: "Invalid user." });
     if (target === me) return res.status(400).json({ success: false, message: "You can't block yourself." });
     if (!(await userModel.exists({ _id: target }))) return res.status(404).json({ success: false, message: "User not found." });
-    await Block.updateOne({ blockerId: me, blockedId: target }, { $setOnInsert: { blockerId: me, blockedId: target } }, { upsert: true });
+    await blocking.block(me, target);
     res.status(200).json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, message: "Failed to block user." });
@@ -87,7 +88,8 @@ exports.blockUser = async (req, res) => {
 exports.unblockUser = async (req, res) => {
   try {
     const me = req.user.id || req.user._id;
-    await Block.deleteOne({ blockerId: me, blockedId: req.params.userId });
+    if (!/^[a-f\d]{24}$/i.test(req.params.userId)) return res.status(400).json({ success: false, message: "Invalid user." });
+    await blocking.unblock(me, req.params.userId);
     res.status(200).json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, message: "Failed to unblock user." });

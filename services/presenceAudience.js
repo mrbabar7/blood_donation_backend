@@ -2,6 +2,8 @@
 // conversation with (a blood request whose chat is still readable), and their own other
 // devices. This replaces a platform-wide broadcast that let any signed-in user watch
 // everyone's online status (security report: "presence broadcast").
+// People blocked in either direction are left out, and nobody hears about someone who
+// switched their online status off.
 // Service conversations with organizations show no personal online status at all.
 const { CARDS } = require("./requestLifecycle/queries");
 
@@ -10,6 +12,10 @@ const MAX = 300;
 async function presenceAudience(userId) {
   const { DonationRequest, Donor } = require("../models/formModel");
   const uid = String(userId);
+  const { readPrefs } = require("../utils/notificationPrefs");
+  const { blockedEitherWay } = require("../utils/blocks");
+  const user = await require("../models/userMode").findById(uid).select("notificationPrefs").lean();
+  if (user && readPrefs(user).onlineStatus === false) return [uid];
   const [asSeeker, donorDoc] = await Promise.all([
     DonationRequest.find({ ...CARDS, seekerId: uid }).select("donorId").limit(MAX).lean(),
     Donor.findOne({ userId: uid }).select("_id").lean(),
@@ -23,6 +29,7 @@ async function presenceAudience(userId) {
   for (const d of donors) if (d.userId) out.add(String(d.userId));
   for (const r of asDonor) if (r.seekerId) out.add(String(r.seekerId));
   out.delete(uid);
+  for (const id of await blockedEitherWay(uid)) out.delete(String(id));
   return [uid, ...out];
 }
 

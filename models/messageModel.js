@@ -74,9 +74,16 @@ const messageSchema = new mongoose.Schema(
       ),
       default: undefined,
     },
+    // A retry of the same send carries the same clientId and is stored once.
+    clientId: { type: String, default: undefined, maxlength: 64 },
+    // Earlier texts of an edited message, oldest first. Kept for moderation only and
+    // never sent to either participant.
+    editedAt: { type: Date, default: undefined },
+    edits: { type: [new mongoose.Schema({ text: String, at: Date }, { _id: false })], default: undefined },
     deletedFor: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
 
     deletedForEveryone: { type: Boolean, default: false },
+    removedByStaff: { type: Boolean, default: undefined },
     deletedAt: { type: Date },
   },
   { timestamps: true },
@@ -95,5 +102,10 @@ messageSchema.index({ requestId: 1, createdAt: -1, _id: -1 });
 messageSchema.index({ receiverId: 1, isRead: 1, requestId: 1 });
 // "Delivered" backfill when a user's app reconnects: { receiverId, deliveredAt:null, createdAt >= }.
 messageSchema.index({ receiverId: 1, deliveredAt: 1, createdAt: -1 });
+
+messageSchema.index(
+  { requestId: 1, senderId: 1, clientId: 1 },
+  { unique: true, partialFilterExpression: { clientId: { $type: "string" } } },
+);
 
 module.exports = mongoose.model("Message", messageSchema);

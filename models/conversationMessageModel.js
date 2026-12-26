@@ -1,8 +1,8 @@
 const mongoose = require("mongoose");
 
-// One message in a service conversation (conversationModel.js). Messages are never
-// edited; a sender can withdraw one, which keeps a tombstone so the history stays
-// complete. `clientId` makes sending idempotent: a retry of the same send returns the
+// One message in a service conversation (conversationModel.js). A sender can edit a text
+// for a short time (earlier texts are kept for moderation) or withdraw a message, which
+// keeps a tombstone so the history stays complete. `clientId` makes sending idempotent: a retry of the same send returns the
 // message already saved instead of storing it twice.
 const TYPES = ["text", "image", "location"];
 
@@ -41,6 +41,16 @@ const messageSchema = new mongoose.Schema(
     deliveredAt: { type: Date, default: null },
     readAt: { type: Date, default: null },
     withdrawnAt: { type: Date, default: null },
+    replyToMessageId: { type: mongoose.Schema.Types.ObjectId, ref: "ConversationMessage", default: undefined },
+    // One emoji per person per message.
+    reactions: {
+      type: [new mongoose.Schema({ userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true }, emoji: { type: String, required: true } }, { _id: false })],
+      default: [],
+    },
+    editedAt: { type: Date, default: undefined },
+    edits: { type: [new mongoose.Schema({ text: String, at: Date }, { _id: false })], default: undefined },
+    // People who deleted this message only for themselves.
+    deletedFor: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }], default: [] },
   },
   { timestamps: true },
 );
