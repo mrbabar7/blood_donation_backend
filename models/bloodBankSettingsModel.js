@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 
-// Time limits of the new Blood Bank that someone changed. What isn't here has its starting
+// Time limits of the Blood Bank that someone changed. What isn't here has its starting
 // value (services/bloodBank/settings.js). One record for the platform, one per bank and one
 // per branch.
 const settingsSchema = new mongoose.Schema(

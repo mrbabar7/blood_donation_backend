@@ -11,7 +11,7 @@ const path = require("path");
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-secret";
 
-module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, replicaSet = false } = {}) {
+module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, replicaSet = true } = {}) {
   const h = { M: {}, notes: [], audits: [], skipReason: null, base: "", store: null };
   let mongod = null;
   let mongoose = null;
@@ -46,7 +46,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
 
   test.before(async () => {
     try {
-      // Transactions need a replica set; one server is enough.
+      // Blood banks need transactions, which need a replica set; one server is enough.
       const { MongoMemoryServer, MongoMemoryReplSet } = require("mongodb-memory-server-core");
       mongod = replicaSet ? await MongoMemoryReplSet.create({ replSet: { count: 1, args: ["--setParameter", "enableTestCommands=1"] } }) : await MongoMemoryServer.create();
     } catch (err) {
@@ -200,8 +200,8 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
         operatingDays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], ...(over.branch || {}),
       },
       representative: { fullName: "Ayesha Khan", designation: "Managing Trustee", cnic: "35202-1234567-1", isOwner: true, ...(over.representative || {}) },
-      // The new blood bank form asks for more.
-      ...((over.type || "bloodbank") === "bloodbank" && require("../../services/bloodBank/switch").isOn() ? { services: { components: ["whole_blood", "red_cells"], ...(over.services || {}) }, ...(over.doctor ? { doctor: over.doctor } : {}) } : {}),
+      // The blood bank form asks for more.
+      ...((over.type || "bloodbank") === "bloodbank" ? { services: { components: ["whole_blood", "red_cells"], ...(over.services || {}) }, ...(over.doctor ? { doctor: over.doctor } : {}) } : {}),
       licence: { number: `PBTA/LHR/${5000 + licSeq}`, issueDate: h.day(-100), expiryDate: h.day(265), ...(over.licence || {}) },
     };
   };

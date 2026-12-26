@@ -1,10 +1,9 @@
-// Asking a blood bank for blood (new Blood Bank), for the person who asks: /blood-requests
-// Every route answers 404 while the new Blood Bank is switched off. Every change needs an
-// Idempotency-Key header.
+// Asking a blood bank for blood, for the person who asks: /blood-requests
+// Every change needs an Idempotency-Key header.
 const express = require("express");
 const { protect } = require("../middlewares/authMiddleware");
 const { rateLimit } = require("../middlewares/rateLimitMiddleware");
-const { guard } = require("../services/bloodBank/switch");
+const { guard } = require("../services/bloodBank/setup");
 const c = require("../controllers/bloodRequestController");
 
 const router = express.Router();

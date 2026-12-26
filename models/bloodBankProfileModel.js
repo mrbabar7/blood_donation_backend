@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const { COMPONENTS } = require("./bloodBatchModel");
 
-// What one blood bank branch offers (new Blood Bank). `_id` is the branch. Address, hours,
+// What one blood bank branch offers. `_id` is the branch. Address, hours,
 // phone and licence stay on the branch itself, which every kind of organization has.
 // Created when the branch is approved, together with the approval.
 const profileSchema = new mongoose.Schema(

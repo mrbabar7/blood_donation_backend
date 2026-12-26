@@ -1,4 +1,4 @@
-// HTTP layer of the new Blood Bank requests and time settings. Rules and permissions live in
+// HTTP layer of the Blood Bank requests and time settings. Rules and permissions live in
 // services/bloodBank.
 const requests = require("../services/bloodBank/requests");
 const settings = require("../services/bloodBank/settings");

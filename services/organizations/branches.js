@@ -124,8 +124,8 @@ async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}
   if (branch.isMain) throw new ApplicationError(409, "MAIN_BRANCH", "The main branch can't be closed.");
   const reason = String(body.reason || "").trim().slice(0, 500);
   if (reason.length < 5) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { reason: "Say why it is closing (at least 5 characters)." });
-  const newBloodBank = org.type === "bloodbank" && require("../bloodBank/switch").isOn();
-  if (newBloodBank) await require("../bloodBank/requests").requireBranchEmpty(branch._id, { now });
+  const bloodBank = org.type === "bloodbank";
+  if (bloodBank) await require("../bloodBank/requests").requireBranchEmpty(branch._id, { now });
   const done = await Branch.findOneAndUpdate(
     { _id: branch._id, status: "active" },
     // dedupeActive stays on: a closed branch's licence still can't be reused by someone else.
@@ -134,11 +134,9 @@ async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}
   ).lean();
   if (!done) throw new ApplicationError(409, "NOT_ACTIVE", "This branch is already closed.");
   await listing.syncOrganization(org._id, { now });
-  const l = org.type === "bloodbank" ? await BloodBank.findOne({ branchId: branch._id }).select("_id name").lean() : null;
-  let closed = 0;
-  // Ambulance stations: open requests and trips there end, and the requester is told. The new
-  // Blood Bank closes its waiting requests the same way.
-  if (org.type !== "bloodbank" || newBloodBank) closed = await require("./typeHooks").closeForBranch(org, branch._id, "branch_closed", { now });
+  const l = bloodBank ? await BloodBank.findOne({ branchId: branch._id }).select("_id name").lean() : null;
+  // Open requests and trips there end, and the requester is told.
+  let closed = await require("./typeHooks").closeForBranch(org, branch._id, "branch_closed", { now });
   if (l) {
     // Waiting and held reservations both end: nobody will be there to hand the blood over.
     const pending = await Reservation.find({ bankId: l._id, status: { $in: ["pending", "confirmed"] } }).lean();

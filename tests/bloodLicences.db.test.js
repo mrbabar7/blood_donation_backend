@@ -2,7 +2,7 @@
 // licence stops its own branch, is never called a suspension, and a renewal ends it.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const h = require("./helpers/orgHarness")({ dbName: "bloodlicences", replicaSet: true });
+const h = require("./helpers/orgHarness")({ dbName: "bloodlicences" });
 const b = require("./helpers/bloodBank")(h);
 const review = () => require("../services/organizations/review");
 
@@ -95,21 +95,11 @@ test("a suspension by an admin stays a suspension; one valid branch licence is e
   assert.equal((await mine(o)).standing, "active");
 });
 
-test("off, and for hospitals and ambulances, an expired licence still suspends as before", async (t) => {
+test("for hospitals and ambulances, an expired licence still suspends the organization", async (t) => {
   if (h.skip(t)) return;
   const admin = await h.makeAdmin();
   const service = await h.approvedOrg(admin, { type: "ambulance" });
   await expire(service.branch._id, -1);
   await review().runLicenceExpiry();
   assert.equal((await h.M.Organization.findById(service.orgId).lean()).suspension.code, "licence_expired");
-  const o = await h.approvedOrg(admin);
-  await expire(o.branch._id, -1);
-  process.env.NEW_BLOOD_BANK = "off";
-  try {
-    await review().runLicenceExpiry({ now: Date.now() });
-  } finally {
-    process.env.NEW_BLOOD_BANK = "on";
-  }
-  assert.equal((await h.M.Organization.findById(o.orgId).lean()).suspension.code, "licence_expired");
-  assert.equal((await mine(o)).standing, "licence_expired", "still shown as what it is");
 });

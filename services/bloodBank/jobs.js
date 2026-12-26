@@ -1,11 +1,11 @@
-// Background work of the new Blood Bank. Does nothing while the switch is off.
+// Background work of the Blood Bank.
 const cron = require("node-cron");
-const { isOn, ready } = require("./switch");
+const { ready } = require("./setup");
 
 let running = false;
 /** Closes expired bags, then checks the records. Safe to run again at any time. */
 async function runDaily({ now = Date.now() } = {}) {
-  if (!isOn() || running) return null;
+  if (running) return null;
   running = true;
   try {
     await ready();
@@ -29,7 +29,7 @@ async function runDaily({ now = Date.now() } = {}) {
 let closing = false;
 /** Closes requests nobody answered and holds nobody collected, and sends reminders and alerts. */
 async function runMinute({ now = Date.now() } = {}) {
-  if (!isOn() || closing) return null;
+  if (closing) return null;
   closing = true;
   try {
     await ready();
@@ -48,7 +48,6 @@ async function runMinute({ now = Date.now() } = {}) {
 }
 
 function init() {
-  if (!isOn()) return;
   cron.schedule("* * * * *", () => runMinute());
   // 00:05 in Pakistan (19:05 UTC), just after bags with today's date expired. The hourly run
   // tidies bags whose label has a time; the check itself runs once a day.

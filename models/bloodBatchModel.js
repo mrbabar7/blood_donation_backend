@@ -1,11 +1,10 @@
 const mongoose = require("mongoose");
 
-// New Blood Bank stock: a batch is a group of bags that arrived together and share a blood
+// Blood Bank stock: a batch is a group of bags that arrived together and share a blood
 // group, component and expiry. It never stores how many are left: that is always counted
 // from the bags themselves (bloodUnitModel), so the two can't drift apart.
 //
-// The new stock collections are created only when the new Blood Bank is switched on
-// (services/bloodBank/switch.js), so merging this code changes no database.
+// The stock collections are created on first use (services/bloodBank/setup.js).
 const BLOOD_GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 const COMPONENTS = ["whole_blood", "red_cells", "platelets", "plasma", "cryo"];
 const SOURCES = ["donation", "other_bank", "transfer_in", "other"];

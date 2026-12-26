@@ -82,7 +82,7 @@ const CORRECTABLE = Object.freeze({
   branch: ["name", "phone", "province", "city", "fullAddress", "location", "hours", "operatingDays"],
   representative: ["fullName", "designation", "cnic", "isOwner"],
   licence: ["number", "issueDate", "expiryDate", "kind"],
-  // Only on the new blood bank form.
+  // Only on the blood bank form.
   services: ["components", "facilities", "parentHospital", "email", "website", "secondPhone"],
   doctor: ["fullName", "pmdcNumber"],
   documents: ["licence", "legal_registration", "cnic_front", "cnic_back", "authorization_letter"],

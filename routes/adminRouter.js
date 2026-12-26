@@ -260,11 +260,11 @@ router.post("/support-calls/:id/callback", requirePermission(PERMISSIONS.SUPPORT
 // Settings
 router.get("/settings", requirePermission(PERMISSIONS.EDIT_SETTINGS), getSettings);
 router.put("/settings", requirePermission(PERMISSIONS.EDIT_SETTINGS), updateSettings);
-// Time limits of the new Blood Bank (404 while it is switched off).
-const bloodBankSwitch = require("../services/bloodBank/switch").guard;
+// Time limits of the Blood Bank.
+const bloodBankReady = require("../services/bloodBank/setup").guard;
 const bloodRequests = require("../controllers/bloodRequestController");
-router.get("/blood-bank/settings", requirePermission(PERMISSIONS.EDIT_SETTINGS), bloodBankSwitch, bloodRequests.platformSettings);
-router.put("/blood-bank/settings", requirePermission(PERMISSIONS.EDIT_SETTINGS), bloodBankSwitch, bloodRequests.updatePlatformSettings);
+router.get("/blood-bank/settings", requirePermission(PERMISSIONS.EDIT_SETTINGS), bloodBankReady, bloodRequests.platformSettings);
+router.put("/blood-bank/settings", requirePermission(PERMISSIONS.EDIT_SETTINGS), bloodBankReady, bloodRequests.updatePlatformSettings);
 
 // SEO
 router.get("/seo/overview", requirePermission(PERMISSIONS.MANAGE_CONTENT), getOverview);

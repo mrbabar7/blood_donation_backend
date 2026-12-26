@@ -6,10 +6,9 @@
 const HOOKS = {
   ambulance: () => require("./trips"),
   hospital: () => require("./careRequests"),
-  // Only the new Blood Bank. A failure here must not stop a suspension: its job runs every
+  // A failure here must not stop a suspension: its job runs every
   // minute and closes what is left.
   bloodbank: () => {
-    if (!require("../bloodBank/switch").isOn()) return null;
     const requests = require("../bloodBank/requests");
     const quiet = (fn) => (...args) => fn(...args).catch((err) => { console.error("[blood-bank] waiting requests not closed yet:", err.message); return 0; });
     return { closeWaiting: quiet(requests.closeWaiting), closeForBranch: quiet(requests.closeForBranch) };

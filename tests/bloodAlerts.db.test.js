@@ -3,7 +3,7 @@
 // after a failure, and who may read the conversation.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const h = require("./helpers/orgHarness")({ dbName: "bloodalerts", replicaSet: true });
+const h = require("./helpers/orgHarness")({ dbName: "bloodalerts" });
 const b = require("./helpers/bloodBank")(h);
 
 const MIN = 60e3;
@@ -292,8 +292,4 @@ test("the person and the staff who answer share one conversation about the reque
   await Request().updateOne({ _id: id }, { $set: { closedAt: new Date(Date.now() - 49 * HOUR) } });
   r = await h.call(x.person, "GET", `/conversations/${c.id}`);
   assert.equal(r.body.conversation.writeBlock, "CLOSED");
-
-  process.env.NEW_BLOOD_BANK = "off";
-  assert.equal((await open(x.person)).status, 404, "not while the new Blood Bank is switched off");
-  process.env.NEW_BLOOD_BANK = "on";
 });

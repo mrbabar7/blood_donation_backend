@@ -1,4 +1,4 @@
-// Rules of the new Blood Bank stock that need no database.
+// Rules of the Blood Bank stock that need no database.
 const { BLOOD_GROUPS, COMPONENTS, SOURCES } = require("../../models/bloodBatchModel");
 const v = require("../organizations/validation");
 const { ApplicationError } = require("../organizations/applications");

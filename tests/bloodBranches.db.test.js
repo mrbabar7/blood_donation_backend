@@ -3,7 +3,7 @@
 // and memberships after an account is deleted.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const h = require("./helpers/orgHarness")({ dbName: "bloodbranches", replicaSet: true });
+const h = require("./helpers/orgHarness")({ dbName: "bloodbranches" });
 const b = require("./helpers/bloodBank")(h);
 
 const W = (orgId, rest) => `/organizations/workspace/${orgId}${rest}`;
@@ -137,7 +137,7 @@ test("a manager at one branch manages that branch only", async (t) => {
   assert.deepEqual([stored.role, stored.branchRoles, stored.branchIds.length], ["front_desk", [], 2], JSON.stringify(saved));
 });
 
-test("roles per branch: wrong input, other services, the switch, and ownership", async (t) => {
+test("roles per branch: wrong input, other services, and ownership", async (t) => {
   if (h.skip(t)) return;
   const x = await setup();
   const p = await h.makeUser();
@@ -153,15 +153,6 @@ test("roles per branch: wrong input, other services, the switch, and ownership",
   const amb = await h.approvedOrg(await h.makeAdmin(), { type: "ambulance" });
   assert.equal((await invite({ branchRoles: [{ branchId: String(amb.branch._id), role: "driver" }] }, amb.orgId, amb.user)).status, 400);
   assert.equal((await h.call(amb.user, "POST", W(amb.orgId, `/branches/${amb.branch._id}/pause`), { reason: "Power cut" })).status, 404);
-
-  process.env.NEW_BLOOD_BANK = "";
-  try {
-    assert.equal((await invite({ branchRoles: x.roles([[x.A, "front_desk"], [x.B, "manager"]]) })).status, 400);
-    assert.equal((await h.call(x.owner, "POST", W(x.orgId, `/branches/${x.A}/pause`), { reason: "Power cut" })).status, 404);
-    assert.equal((await h.call(x.admin, "POST", `/admin/organization-oversight/${x.orgId}/branches/${x.A}/pause`, { reason: "Under inspection" })).status, 404);
-  } finally {
-    process.env.NEW_BLOOD_BANK = "on";
-  }
 
   // Access changes at once, and nothing of the old roles is left after a person comes back.
   const u = await x.join({ branchRoles: x.roles([[x.A, "manager"], [x.B, "inventory_officer"]]) });

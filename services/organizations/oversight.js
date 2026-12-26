@@ -173,7 +173,7 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
   const median = answerTimes.length ? Math.round(answerTimes[Math.floor(answerTimes.length / 2)].mins) : null;
   await auditLog(admin, `Opened the oversight page of ${org.tradingName || org.legalName}`);
   return {
-    // Whether branches can be paused and collections stopped (new Blood Bank).
+    // Whether branches can be paused and collections stopped.
     newBloodBank: pause.available(org),
     organization: {
       id: String(org._id),

@@ -4,7 +4,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
-const h = require("./helpers/orgHarness")({ dbName: "bloodholds", replicaSet: true });
+const h = require("./helpers/orgHarness")({ dbName: "bloodholds" });
 const b = require("./helpers/bloodBank")(h);
 b.holdsOnly = true;
 

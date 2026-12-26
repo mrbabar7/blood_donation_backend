@@ -7,7 +7,7 @@ const Request = require("../../models/bloodBankRequestModel");
 const Requester = require("../../models/bloodRequesterModel");
 const Key = require("../../models/bloodActionKeyModel");
 const User = require("../../models/userMode");
-const { isOn, ready } = require("./switch");
+const { ready } = require("./setup");
 const { DAY } = require("./rules");
 
 async function erase(filter, now) {
@@ -26,7 +26,6 @@ async function eraseOld({ now = Date.now() } = {}) {
 
 /** The account is being deleted: open requests end, held bags go back, details are erased at once. */
 async function forgetPerson(userId, { now = Date.now() } = {}) {
-  if (!isOn()) return 0;
   await ready();
   await require("./requests").closeForPerson(userId, { now });
   const n = await erase({ userId }, now);
