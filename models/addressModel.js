@@ -34,6 +34,8 @@ const AddressSchema = new mongoose.Schema(
     },
     // The map pin or the place found for this address; only a distance made from it is ever shown
     coords: { latitude: { type: Number, default: null, min: -90, max: 90 }, longitude: { type: Number, default: null, min: -180, max: 180 } },
+    // Filled in from the person's live location, or by hand; null for older addresses
+    source: { type: String, enum: ["live", "manual", null], default: null },
     isPrimary: {
       type: Boolean,
       default: false,

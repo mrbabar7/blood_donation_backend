@@ -1,12 +1,17 @@
 const mongoose = require("mongoose");
 const Address = require("../../models/addressModel");
 const { validCoord } = require("../../utils/geo");
+const { checkPlace, isUnreadableAddress } = require("../../services/places");
+const { localize } = require("../../utils/localizedMessages");
 
 /** The place of the address on the map, or empty: it is never kept from another address. */
 const coordsOf = (body) => {
   const { latitude, longitude } = (body && body.coords) || {};
   return validCoord(latitude, longitude) ? { latitude, longitude } : { latitude: null, longitude: null };
 };
+const sourceOf = (body) => (["live", "manual"].includes(body.source) ? body.source : null);
+const refuse = (req, res, field) =>
+  res.status(400).json({ success: false, field, message: localize(req, { province: "provinceNotListed", city: "cityNotListed", addressLine: "addressNotReadable" }[field]) });
 const EDITABLE = ["fullName", "phone", "province", "city", "addressLine"];
 
 // 1. Add New Address
@@ -23,6 +28,10 @@ exports.addAddress = async (req, res) => {
       });
     }
 
+    const place = await checkPlace(province, city);
+    if (!place.ok) return refuse(req, res, place.field);
+    if (isUnreadableAddress(addressLine)) return refuse(req, res, "addressLine");
+
     // Demote all existing user addresses from being primary
     await Address.updateMany(
       { user: req.user.id },
@@ -34,10 +43,11 @@ exports.addAddress = async (req, res) => {
       user: req.user.id,
       fullName,
       phone,
-      province,
-      city,
+      province: place.province,
+      city: place.city,
       addressLine,
       coords: coordsOf(req.body),
+      source: sourceOf(req.body),
       isPrimary: true,
     });
 
@@ -169,6 +179,19 @@ exports.updateAddress = async (req, res) => {
     const { id } = req.params;
     const body = req.body || {};
     const set = Object.fromEntries(EDITABLE.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+    // An address saved before the list changed can still have its other parts edited
+    if (set.province !== undefined || set.city !== undefined || set.addressLine !== undefined) {
+      const current = await Address.findOne({ _id: id, user: req.user.id }).select("province city addressLine").lean();
+      if (!current) return res.status(404).json({ success: false, message: "Address record not found or unauthorized." });
+      const next = { ...current, ...set };
+      if (next.province !== current.province || next.city !== current.city) {
+        const place = await checkPlace(next.province, next.city);
+        if (!place.ok) return refuse(req, res, place.field);
+        Object.assign(set, { province: place.province, city: place.city });
+      }
+      if (next.addressLine !== current.addressLine && isUnreadableAddress(next.addressLine)) return refuse(req, res, "addressLine");
+      if (body.source !== undefined) set.source = sourceOf(body);
+    }
     if (body.coords !== undefined || ["province", "city", "addressLine"].some((k) => k in set)) set.coords = coordsOf(body);
 
     const updatedAddress = await Address.findOneAndUpdate(

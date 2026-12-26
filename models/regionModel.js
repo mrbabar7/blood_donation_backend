@@ -16,6 +16,13 @@ const regionSchema = new mongoose.Schema(
     provinceUr: { type: String, trim: true, default: "" },
     cities: { type: [String], default: [] },
     citiesUr: { type: [String], default: [] },
+    // Where a city is on the map, for one that is not on the standard list
+    // (config/cityCoordinates.json) or needs correcting. Live location picks the nearest city by
+    // these; a city without a position can still be chosen by hand.
+    positions: {
+      type: [{ _id: false, city: { type: String, required: true, trim: true }, latitude: { type: Number, required: true }, longitude: { type: Number, required: true } }],
+      default: [],
+    },
     status: { type: String, enum: ["active", "coming_soon"], default: "active" },
   },
   { timestamps: true }

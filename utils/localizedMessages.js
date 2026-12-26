@@ -122,6 +122,18 @@ const messages = {
   },
 
   // Update donor profile (controllers/donorController/updateDonorProfile.js)
+  provinceNotListed: {
+    en: "Choose a province from the list.",
+    ur: "فہرست میں سے صوبہ منتخب کریں۔",
+  },
+  cityNotListed: {
+    en: "Choose a city from the list of this province.",
+    ur: "اس صوبے کی فہرست میں سے شہر منتخب کریں۔",
+  },
+  addressNotReadable: {
+    en: "Enter the house, street, village or area. A map code or coordinates are not enough.",
+    ur: "مکان، گلی، گاؤں یا علاقہ لکھیں۔ نقشے کا کوڈ یا کوآرڈینیٹس کافی نہیں۔",
+  },
   donorProfileNotFound: {
     en: "Donor profile not found",
     ur: "عطیہ دہندہ پروفائل نہیں ملی",

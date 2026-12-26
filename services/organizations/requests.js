@@ -23,7 +23,7 @@ const storage = require("./documentStorage");
 const rc = require("./reviewConfig");
 const members = require("./members");
 const activity = require("./activity");
-const { ApplicationError, logEvent } = require("./applications");
+const { ApplicationError, checkCity, logEvent } = require("./applications");
 
 const isId = (x) => mongoose.isValidObjectId(x);
 const str = (x, max) => (typeof x === "string" ? x.trim().slice(0, max) : "");
@@ -781,6 +781,7 @@ async function requireUnlimitedManager(user, orgId) {
 async function startNewBranch(user, orgId, body = {}, { now = Date.now() } = {}) {
   const { org } = await requireUnlimitedManager(user, orgId);
   const data = validateNewBranch(body, null, org, now, { requireAll: false });
+  await checkCity(data.branch, null);
   try {
     const r = await Request.create({
       type: "new_branch",
@@ -804,6 +805,7 @@ async function updateNewBranch(user, r, org, body, now) {
   await requireUnlimitedManager(user, r.organizationId);
   if (body.revision !== undefined && Number(body.revision) !== r.revision) throw new ApplicationError(409, "STALE", "This request changed elsewhere. Reload it.");
   const data = validateNewBranch(body, r.data, org, now, { requireAll: false });
+  await checkCity(data.branch, r.data && r.data.branch);
   const next = await commit(r, { status: "draft" }, { $set: { "data.branch": data.branch, "data.licence": data.licence } });
   return memberView(next, org, { viewerId: user._id });
 }
