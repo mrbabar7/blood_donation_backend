@@ -25,7 +25,7 @@ const members = require("./members");
 const activity = require("./activity");
 const { ApplicationError, checkCity, logEvent } = require("./applications");
 const { requireNoConflict } = require("./conflict");
-const { NEW_FORM } = require("./identityFiles");
+const { BLOOD_FORM } = require("./identityFiles");
 const bloodBank = require("../bloodBank/registration");
 
 const isId = (x) => mongoose.isValidObjectId(x);
@@ -120,8 +120,8 @@ function feed(r, e) {
   });
 }
 
-/** The new Blood Bank: more details, and a short video check of each new branch. */
-const newBloodBank = (org) => !!org && org.type === "bloodbank" && require("../bloodBank/switch").isOn();
+/** The Blood Bank: more details, and a short video check of each new branch. */
+const isBloodBank = (org) => !!org && org.type === "bloodbank";
 
 async function load(id) {
   if (!isId(id)) throw new ApplicationError(404, "NOT_FOUND", "Request not found.");
@@ -205,7 +205,7 @@ async function adminView(r) {
     flags: r.type === "new_branch" ? await flagsView((r.data && r.data.flags) || []) : [],
     twoPersonApproval: r.type === "ownership_transfer" && twoPersonApproval(),
     // Approving a new blood bank branch also needs the short video check (`video`).
-    videoRequired: r.type === "new_branch" && r.status === "submitted" && newBloodBank(org),
+    videoRequired: r.type === "new_branch" && r.status === "submitted" && isBloodBank(org),
     identityErasedAt: r.identityErasedAt || null,
     history: (r.history || []).map((h) => ({ type: h.type, actorType: h.actorType, actorName: h.actorName, at: h.at, data: h.data })),
     submittedAt: r.submittedAt,
@@ -272,7 +272,7 @@ function validateRenewal(body, branch, org, now, { requireAll }) {
   for (const k of ["number", "issueDate", "expiryDate"]) if (k in body) input[k] = body[k];
   const res = v.validateLicence(input, { province: branch.address.province, type: org.type, now });
   const errors = { ...res.errors };
-  if (newBloodBank(org)) {
+  if (isBloodBank(org)) {
     // The kind of licence, and the responsible doctor when it is another one than before.
     const kind = bloodBank.validateLicenceKind(body);
     const doctor = bloodBank.validateDoctor(body.doctor);
@@ -410,7 +410,7 @@ async function startOwnershipTransfer(user, orgId, body = {}) {
     const r = await Request.create({
       type: "ownership_transfer",
       status: "awaiting_acceptance",
-      form: newBloodBank(org) ? NEW_FORM : 1,
+      form: isBloodBank(org) ? BLOOD_FORM : 1,
       organizationId: org._id,
       requestedBy: user._id,
       requestedByName: nameOf(user),
@@ -543,7 +543,7 @@ async function adminStartOwnershipTransfer(admin, orgId, body = {}) {
     const r = await Request.create({
       type: "ownership_transfer",
       status: "awaiting_acceptance",
-      form: newBloodBank(org) ? NEW_FORM : 1,
+      form: isBloodBank(org) ? BLOOD_FORM : 1,
       organizationId: org._id,
       requestedByAdmin: admin._id,
       requestedByName: nameOf(admin),
@@ -623,13 +623,13 @@ async function approveRenewal(admin, r, body, now) {
   };
   let next;
   try {
-    // New Blood Bank: the licence, the branch's profile and the decision are saved together.
-    next = newBloodBank(org) ? await require("../bloodBank/transaction").run(save) : await save(null);
+    // Blood Bank: the licence, the branch's profile and the decision are saved together.
+    next = isBloodBank(org) ? await require("../bloodBank/transaction").run(save) : await save(null);
   } catch (err) {
     if (err && err.code === 11000) throw new ApplicationError(409, "DUPLICATE_LICENCE", "Another organization's branch holds this licence number.");
     throw err;
   }
-  if (newBloodBank(org)) await feed(next, approved);
+  if (isBloodBank(org)) await feed(next, approved);
   // Only a suspension caused by the licence lifts on its own; any other stays.
   let reinstated = false;
   if (org.status === "suspended" && org.suspension && org.suspension.code === "licence_expired") {
@@ -816,7 +816,7 @@ function validateNewBranch(body, current, org, now, { requireAll }) {
   const licence = { ...((current && current.licence) || {}), ...lic.value };
   const errors = { ...br.errors, ...lic.errors };
   let extra = {};
-  if (newBloodBank(org)) {
+  if (isBloodBank(org)) {
     const sv = bloodBank.validateServices(src.services);
     const dr = bloodBank.validateDoctor(src.doctor);
     const kind = bloodBank.validateLicenceKind(src.licence);
@@ -948,7 +948,7 @@ async function approveNewBranch(admin, r, body, now) {
   if (org && !rc.methodsFor(org.type).includes(method)) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { method: "Choose a method from the list." });
   if (!org) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   if (org.status !== "verified") throw new ApplicationError(409, "ORGANIZATION_NOT_ACTIVE", "The organization isn't active. Resolve that first.");
-  const video = newBloodBank(org) ? branchVideo(body.video, now) : null;
+  const video = isBloodBank(org) ? branchVideo(body.video, now) : null;
   const d = r.data || {};
   if (!d.licence || !d.licence.expiryDate || d.licence.expiryDate <= v.pktToday(now)) throw new ApplicationError(400, "LICENCE_EXPIRED", "The licence has expired.");
   const { authority, key } = licenceKeyFor(org, d);

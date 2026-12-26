@@ -20,7 +20,7 @@
     "test:conversations": "node --test tests/conversations.db.test.js",
     "test:chats": "node --test tests/chats.db.test.js tests/chatSockets.db.test.js",
     "test:authprovider": "node --test tests/authProvider.test.js",
-    "test:bloodbank": "node --test tests/bloodStock.db.test.js tests/bloodHolds.db.test.js tests/bloodStockSwitch.db.test.js tests/bloodRequests.db.test.js tests/bloodSettings.db.test.js tests/bloodAlerts.db.test.js tests/bloodPrivacy.db.test.js tests/bloodBranches.db.test.js tests/bloodRegistration.db.test.js tests/bloodLicences.db.test.js",
+    "test:bloodbank": "node --test tests/bloodStock.db.test.js tests/bloodHolds.db.test.js tests/bloodBankSetup.db.test.js tests/bloodRequests.db.test.js tests/bloodSettings.db.test.js tests/bloodAlerts.db.test.js tests/bloodPrivacy.db.test.js tests/bloodBranches.db.test.js tests/bloodRegistration.db.test.js tests/bloodLicences.db.test.js",
     "test:transactions": "node --test tests/transactionSupport.db.test.js",
     "test:security": "node --test tests/socketSecurity.test.js tests/chatRetention.test.js tests/callAuth.test.js tests/sessionService.test.js",
     "test": "echo \"Error: no test specified\" && exit 1"

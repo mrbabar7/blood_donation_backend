@@ -52,14 +52,13 @@ const ADAPTERS = {
       };
     },
   },
-  // The new Blood Bank (services/bloodBank). Only staff who answer requests take part: a
+  // The Blood Bank (services/bloodBank). Only staff who answer requests take part: a
   // stock officer may see what blood is needed, but not who asked or what they write.
   bloodbank_request: {
     orgType: "bloodbank",
     readPerm: "reservations.manage",
     writePerm: "reservations.manage",
     async load(refId) {
-      if (!require("../bloodBank/switch").isOn()) return null;
       const Request = require("../../models/bloodBankRequestModel");
       const r = await Request.findById(refId).lean();
       if (!r) return null;

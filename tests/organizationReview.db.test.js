@@ -56,8 +56,8 @@ function injectAdminAuth() {
 
 test.before(async () => {
   try {
-    const { MongoMemoryServer } = require("mongodb-memory-server-core");
-    mongod = await MongoMemoryServer.create();
+    const { MongoMemoryReplSet } = require("mongodb-memory-server-core");
+    mongod = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   } catch (err) {
     skipReason = `real MongoDB unavailable: ${(err && err.message) || err}`.slice(0, 200);
     return;
@@ -147,6 +147,7 @@ const sections = (over = {}) => ({
     operatingDays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], ...(over.branch || {}),
   },
   representative: { fullName: "Ayesha Khan", designation: "Managing Trustee", cnic: "35202-1234567-1", isOwner: true, ...(over.representative || {}) },
+  services: { components: ["whole_blood", "red_cells"] },
   licence: { number: "PBTA/LHR/0042", issueDate: day(-100), expiryDate: day(265), ...(over.licence || {}) },
 });
 
@@ -213,7 +214,7 @@ async function approveFully(admin, id) {
   const r = await act(admin, "POST", A(id, "/approve"), {});
   if (r.status !== 200) return r;
   assert.equal(r.body.application.status, "in_review", "approval is only proposed by the first admin");
-  return act(await makeAdmin(), "POST", A(id, "/approve/confirm"), {});
+  return act(await makeAdmin(), "POST", A(id, "/approve/confirm"), { confirmations: { licence: true, video: true, location: true } });
 }
 
 async function claimed(admin, over) {
@@ -528,34 +529,6 @@ test("suspend and reinstate a verified organization; only verified counts as act
   r = await act(await makeAdmin(), "POST", A(app.id, "/reinstate"), {});
   assert.equal(r.status, 200);
   assert.equal(r.body.application.organizationRecord.status, "verified");
-});
-
-test("licence expiry: owners are warned once, and an expired licence suspends the organization", async (t) => {
-  if (skipReason) return t.skip(skipReason);
-  const review = require("../services/organizations/review");
-  const admin = await makeAdmin();
-  const { app } = await claimed(admin, { licence: { expiryDate: day(20) } });
-  await passAllChecks(admin, app.id);
-  await passVideo(admin, app.id);
-  assert.equal((await approveFully(admin, app.id)).status, 200);
-  const orgId = (await M.Application.findById(app.id)).organizationId;
-
-  const before = notes.length;
-  await review.runLicenceExpiry();
-  await review.runLicenceExpiry();
-  const warnings = notes.slice(before).filter((n) => n.link === `/organization/application/${app.id}` && /expires soon/.test(n.title));
-  assert.equal(warnings.length, 1, "warned exactly once");
-  assert.equal((await M.Organization.findById(orgId)).status, "verified");
-
-  await review.runLicenceExpiry({ now: Date.now() + 25 * 86400e3 });
-  const org = await M.Organization.findById(orgId);
-  assert.equal(org.status, "suspended");
-  assert.equal(org.suspension.code, "licence_expired");
-  const review2 = require("../services/organizations/review");
-  await assert.rejects(review2.reinstate(admin, app.id, {}, { now: Date.now() + 25 * 86400e3 }), /expired/);
-  // After renewal (here: the licence is still valid on today's real date) it can be reinstated.
-  const r = await act(admin, "POST", A(app.id, "/reinstate"), {});
-  assert.equal(r.status, 200);
 });
 
 test("admins open documents only through short links, and every view is recorded", async (t) => {

@@ -2,7 +2,7 @@
 // every step, who may take it, what each side sees, deadlines, races and failures.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const h = require("./helpers/orgHarness")({ dbName: "bloodrequests", replicaSet: true });
+const h = require("./helpers/orgHarness")({ dbName: "bloodrequests" });
 const b = require("./helpers/bloodBank")(h);
 
 const MIN = 60e3;

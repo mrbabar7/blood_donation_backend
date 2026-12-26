@@ -1,10 +1,9 @@
-// New Blood Bank stock, bag by bag: /organizations/workspace/:orgId/blood-stock
-// Every route answers 404 while the new Blood Bank is switched off (services/bloodBank/switch.js).
+// Blood Bank stock, bag by bag: /organizations/workspace/:orgId/blood-stock
 // Every change needs an Idempotency-Key header.
 const express = require("express");
 const { protect } = require("../middlewares/authMiddleware");
 const { rateLimit } = require("../middlewares/rateLimitMiddleware");
-const { guard } = require("../services/bloodBank/switch");
+const { guard } = require("../services/bloodBank/setup");
 const c = require("../controllers/bloodStockController");
 
 const router = express.Router({ mergeParams: true });

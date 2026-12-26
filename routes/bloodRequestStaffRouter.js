@@ -1,9 +1,9 @@
-// Requests a blood bank receives (new Blood Bank): /organizations/workspace/:orgId/blood-requests
-// Same switch and Idempotency-Key rules as routes/bloodStockRouter.js.
+// Requests a blood bank receives: /organizations/workspace/:orgId/blood-requests
+// Same Idempotency-Key rules as routes/bloodStockRouter.js.
 const express = require("express");
 const { protect } = require("../middlewares/authMiddleware");
 const { rateLimit } = require("../middlewares/rateLimitMiddleware");
-const { guard } = require("../services/bloodBank/switch");
+const { guard } = require("../services/bloodBank/setup");
 const c = require("../controllers/bloodRequestController");
 
 const router = express.Router({ mergeParams: true });

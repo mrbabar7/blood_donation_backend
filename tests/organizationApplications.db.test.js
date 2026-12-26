@@ -35,8 +35,8 @@ function injectAuth() {
 
 test.before(async () => {
   try {
-    const { MongoMemoryServer } = require("mongodb-memory-server-core");
-    mongod = await MongoMemoryServer.create();
+    const { MongoMemoryReplSet } = require("mongodb-memory-server-core");
+    mongod = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   } catch (err) {
     skipReason = `real MongoDB unavailable: ${(err && err.message) || err}`.slice(0, 200);
     return;
@@ -111,6 +111,7 @@ const sections = (over = {}) => ({
     operatingDays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], ...(over.branch || {}),
   },
   representative: { fullName: "Ayesha Khan", designation: "Managing Trustee", cnic: "35202-1234567-1", isOwner: true, ...(over.representative || {}) },
+  services: { components: ["whole_blood", "red_cells"] },
   licence: { number: "PBTA/LHR/0042", issueDate: day(-100), expiryDate: day(265), ...(over.licence || {}) },
 });
 

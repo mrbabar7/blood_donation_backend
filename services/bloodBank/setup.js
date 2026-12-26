@@ -1,13 +1,8 @@
-// The switch for the new Blood Bank. It is off unless the server has NEW_BLOOD_BANK=on.
-//
-// Off: its routes answer 404, no job runs, and none of its collections or indexes are
-// created. On: the first use checks that the database can run transactions and prepares the
-// collections. Without transactions the new Blood Bank refuses to work (503), because a bag,
-// its hold and its history must change together or not at all.
+// The first use of the Blood Bank checks that the database can run transactions and prepares
+// its collections. Without transactions it refuses to work (503), because a bag, its hold and
+// its history must change together or not at all.
 const { ApplicationError } = require("../organizations/applications");
 const { checkTransactions, describe } = require("../../utils/transactionSupport");
-
-const isOn = () => String(process.env.NEW_BLOOD_BANK || "").trim().toLowerCase() === "on";
 
 const models = () => [
   require("../../models/bloodBatchModel"),
@@ -39,9 +34,8 @@ async function prepare() {
   }
 }
 
-/** Resolves when the new Blood Bank may be used. A failed attempt is tried again next time. */
+/** Resolves when the Blood Bank may be used. A failed attempt is tried again next time. */
 function ready() {
-  if (!isOn()) return Promise.reject(new ApplicationError(404, "NOT_FOUND", "Not found."));
   if (!preparing) {
     preparing = prepare().catch((err) => {
       preparing = null;
@@ -51,7 +45,7 @@ function ready() {
   return preparing;
 }
 
-/** Express guard for every new Blood Bank route. */
+/** Express guard for every Blood Bank route. */
 async function guard(req, res, next) {
   try {
     await ready();
@@ -61,4 +55,4 @@ async function guard(req, res, next) {
   }
 }
 
-module.exports = { isOn, ready, guard };
+module.exports = { ready, guard };

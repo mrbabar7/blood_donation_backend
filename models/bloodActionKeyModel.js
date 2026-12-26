@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 
-// Repeat protection for the new Blood Bank: each action a person takes carries a key. The key
+// Repeat protection for the Blood Bank: each action a person takes carries a key. The key
 // and the answer are saved in the same transaction as the action itself, so a double tap or
 // a retry after a lost reply gets the first answer and changes nothing. (The Request
 // Lifecycle has its own store, idempotencyKeyModel, which is saved around the action.)

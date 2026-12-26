@@ -87,8 +87,8 @@ async function cleanAccess(org, membership, body, current = null) {
   return { role, branchIds, branchRoles: [] };
 }
 
-/** Different roles at different branches belong to the new Blood Bank. */
-const perBranchRoles = (org) => org.type === "bloodbank" && require("../bloodBank/switch").isOn();
+/** Different roles at different branches are for blood banks. */
+const perBranchRoles = (org) => org.type === "bloodbank";
 
 /** True if a branch-limited manager covers every branch of the member. */
 function withinScope(actorMembership, targetBranchIds) {

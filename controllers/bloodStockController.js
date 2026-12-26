@@ -1,4 +1,4 @@
-// HTTP layer of the new Blood Bank stock. Rules and permissions live in services/bloodBank.
+// HTTP layer of the Blood Bank stock. Rules and permissions live in services/bloodBank.
 const stock = require("../services/bloodBank/stock");
 const { sendError } = require("./organizationController");
 

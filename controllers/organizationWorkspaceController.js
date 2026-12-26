@@ -47,7 +47,7 @@ exports.listMine = handle(async (req) => {
   };
 });
 
-// What a blood bank branch offers (new Blood Bank).
+// What a blood bank branch offers.
 const profile = require("../services/bloodBank/profile");
 exports.bloodProfile = handle((req) => profile.get(req.user, req.params.orgId, req.params.branchId));
 exports.updateBloodProfile = handle((req) => profile.update(req.user, req.params.orgId, req.params.branchId, body(req)));

@@ -1,4 +1,4 @@
-// Everything the new Blood Bank saves goes through here: one action, one transaction. If any
+// Everything the Blood Bank saves goes through here: one action, one transaction. If any
 // part fails, nothing is saved. When two people change the same bag at once the database
 // lets one through; the other's work is run again from the start and sees the new stock.
 //
@@ -7,7 +7,7 @@
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 const Key = require("../../models/bloodActionKeyModel");
-const { ready } = require("./switch");
+const { ready } = require("./setup");
 const { ApplicationError } = require("../organizations/applications");
 
 const OPTIONS = { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, readPreference: "primary" };

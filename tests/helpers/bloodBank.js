@@ -1,9 +1,8 @@
-// Shared set-up for the new Blood Bank tests: the switch on, a second branch, staff, and
+// Shared set-up for the Blood Bank tests: a second branch, staff, and
 // a full check that stock, holds and history agree.
 const assert = require("node:assert/strict");
 
 module.exports = (h) => {
-  process.env.NEW_BLOOD_BANK = "on";
   // holdsOnly: the test holds bags directly, without a request behind the hold.
   const b = { holdsOnly: false };
   let n = 0;

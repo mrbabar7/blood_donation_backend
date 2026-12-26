@@ -24,17 +24,17 @@ test("approval needs a second admin; any change withdraws the proposal; nobody r
     assert.equal(r.body.application.review.approval.requestedByName, admin.name);
     const queue = await h.call(second, "GET", "/admin/organization-applications?tab=awaiting_approval");
     assert.ok(queue.body.items.some((x) => x.id === app.id));
-    r = await h.call(admin, "POST", h.A(app.id, "/approve/confirm"), {});
+    r = await h.call(admin, "POST", h.A(app.id, "/approve/confirm"), h.CONFIRMED);
     assert.equal(r.body.code, "SAME_ADMIN");
 
     // The reviewer changes something: the proposal is withdrawn and must be made again.
     r = await h.call(admin, "PUT", h.A(app.id, "/checks/licence_document"), { result: "passed", note: "Re-checked" });
     assert.equal(r.body.application.review.approval.requestedBy, null);
-    r = await h.call(second, "POST", h.A(app.id, "/approve/confirm"), {});
+    r = await h.call(second, "POST", h.A(app.id, "/approve/confirm"), h.CONFIRMED);
     assert.equal(r.body.code, "NO_APPROVAL_PENDING");
 
     await h.call(admin, "POST", h.A(app.id, "/approve"), {});
-    r = await h.call(second, "POST", h.A(app.id, "/approve/confirm"), {});
+    r = await h.call(second, "POST", h.A(app.id, "/approve/confirm"), h.CONFIRMED);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.application.status, "approved");
     assert.match(r.body.application.review.decidedByName, new RegExp(`${admin.name} and ${second.name}`));
@@ -48,14 +48,36 @@ test("approval needs a second admin; any change withdraws the proposal; nobody r
   assert.equal(r.body.code, "CONFLICT_OF_INTEREST");
 });
 
+// Blood banks have a licence per branch instead: tests/bloodLicences.db.test.js.
+test("licence expiry: owners are warned once, and an expired licence suspends the organization", async (t) => {
+  if (h.skip(t)) return;
+  const review = require("../services/organizations/review");
+  const admin = await h.makeAdmin();
+  const { app, orgId } = await h.approvedOrg(admin, { type: "ambulance", licence: { expiryDate: h.day(20) } });
+  const before = h.notes.length;
+  await review.runLicenceExpiry();
+  await review.runLicenceExpiry();
+  const warnings = h.notes.slice(before).filter((n) => n.link === `/organization/application/${app.id}` && /expires soon/.test(n.title));
+  assert.equal(warnings.length, 1, "warned exactly once");
+  assert.equal((await h.M.Organization.findById(orgId)).status, "verified");
+
+  const later = Date.now() + 25 * 86400e3;
+  await review.runLicenceExpiry({ now: later });
+  const org = await h.M.Organization.findById(orgId);
+  assert.deepEqual([org.status, org.suspension.code], ["suspended", "licence_expired"]);
+  await assert.rejects(review.reinstate(admin, app.id, {}, { now: later }), /expired/);
+  // The licence is still valid on today's real date, so it can be reinstated.
+  assert.equal((await h.call(admin, "POST", h.A(app.id, "/reinstate"), {})).status, 200);
+});
+
 test("licence renewal: the owner sends a renewed licence; approval updates it and lifts an expiry suspension", async (t) => {
   if (h.skip(t)) return;
   const review = require("../services/organizations/review");
   const admin = await h.makeAdmin();
-  const { user, orgId, branch, listing } = await h.approvedOrg(admin, { licence: { expiryDate: h.day(20) } });
+  const { user, orgId, branch, listing } = await h.approvedOrg(admin, { type: "ambulance", licence: { expiryDate: h.day(20) } });
   await review.runLicenceExpiry({ now: Date.now() + 25 * 86400e3 });
   assert.equal((await h.M.Organization.findById(orgId)).suspension.code, "licence_expired");
-  assert.ok(!(await h.publicBankIds()).includes(String(listing._id)));
+  assert.equal((await h.M.Ambulance.findById(listing._id).lean()).isVerified, false);
 
   // The workspace shows the organization and what the role may do, even while suspended.
   const ws = await h.call(user, "GET", "/organizations/workspace");
@@ -92,14 +114,14 @@ test("licence renewal: the owner sends a renewed licence; approval updates it an
 
   r = await h.call(admin, "POST", AR(id, "/approve"), {});
   assert.equal(r.body.code, "INVALID", "needs how it was confirmed");
-  r = await h.call(admin, "POST", AR(id, "/approve"), { method: "pbta_website", reference: "PBTA register", documentMatches: true });
+  r = await h.call(admin, "POST", AR(id, "/approve"), { method: require("../services/organizations/reviewConfig").methodsFor("ambulance")[0], reference: "Register", documentMatches: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const b = await h.M.Branch.findById(branch._id);
   assert.equal(b.licence.number, `${branch.licence.number}-R`);
   assert.equal(b.licence.expiryDate, h.day(730));
   assert.equal((await h.M.Organization.findById(orgId)).status, "verified", "reinstated after renewal");
-  assert.ok((await h.publicBankIds()).includes(String(listing._id)));
-  assert.ok(await h.M.Notification.exists({ userId: user._id, message: /renewed licence .* was approved and the blood bank is live again/ }));
+  assert.equal((await h.M.Ambulance.findById(listing._id).lean()).isVerified, true);
+  assert.ok(await h.M.Notification.exists({ userId: user._id, message: /renewed licence .* was approved and the .* is live again/ }));
 });
 
 test("ownership transfer: the new owner accepts with their CNIC and two admins approve", async (t) => {

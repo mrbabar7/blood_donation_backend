@@ -21,8 +21,8 @@ const rc = require("./reviewConfig");
 const { ApplicationError } = require("./applications");
 const listing = require("./listing");
 const { requireNoConflict } = require("./conflict");
-const { NEW_FORM } = require("./identityFiles");
 const { standingsOf, licenceState } = require("./standing");
+const { missingServices } = require("../bloodBank/registration");
 
 const isId = (x) => mongoose.isValidObjectId(x);
 const nameOf = (admin) => String((admin && admin.name) || "Reviewer");
@@ -130,8 +130,8 @@ function requireMine(app, admin) {
 const twoPersonApproval = () => true;
 
 const noConflict = (app, admin) => requireNoConflict(admin, { organizationId: app.organizationId, userIds: [app.applicantId] });
-/** The new Blood Bank. Its approvals are saved in one transaction, with the branch's profile. */
-const newBloodBank = (org) => !!org && org.type === "bloodbank" && require("../bloodBank/switch").isOn();
+/** The Blood Bank. Its approvals are saved in one transaction, with the branch's profile. */
+const isBloodBank = (org) => !!org && org.type === "bloodbank";
 
 const NO_APPROVAL = { "review.approval.requestedBy": null, "review.approval.requestedByName": "", "review.approval.requestedAt": null };
 
@@ -169,6 +169,7 @@ function approvalBlockers(app, { now = Date.now() } = {}) {
   if (!app.licence || !app.licence.expiryDate || app.licence.expiryDate <= v.pktToday(now)) {
     out.push({ code: "LICENCE_EXPIRED", message: "The licence has expired" });
   }
+  if (isBloodBank(app)) for (const m of missingServices(app.services, app.doctor)) out.push({ code: "MISSING_DETAILS", message: `${m.message}: missing` });
   return out;
 }
 
@@ -292,8 +293,8 @@ async function getForAdmin(id, { now = Date.now() } = {}) {
     organization: { ...app.organization, legalFormLabel: legalForm ? legalForm.label : app.organization.legalForm },
     branch: app.branch,
     form: app.form || 1,
-    newBloodBank: newBloodBank(app), // collections can be stopped with a suspension
-    ...(app.form === NEW_FORM ? { services: app.services, doctor: app.doctor } : {}),
+    newBloodBank: isBloodBank(app), // collections can be stopped with a suspension
+    ...(isBloodBank(app) ? { services: app.services, doctor: app.doctor } : {}),
     representative: { ...app.representative, cnic: v.formatCnic(app.representative.cnic) },
     licence: { ...app.licence, authority, expired: !app.licence.expiryDate || app.licence.expiryDate <= v.pktToday(now) },
     documents: docs.map((d) => ({
@@ -320,7 +321,7 @@ async function getForAdmin(id, { now = Date.now() } = {}) {
     review: app.review,
     requiredChecks: requiredChecks(app),
     // What the second admin has to confirm, and who may (after it was sent back once).
-    secondChecks: app.form === NEW_FORM ? Object.keys(rc.SECOND_CHECKS) : [],
+    secondChecks: isBloodBank(app) ? Object.keys(rc.SECOND_CHECKS) : [],
     approvalBlockers: approvalBlockers(app, { now }),
     organizationRecord: org
       ? { id: String(org._id), status: org.status, standing: (await standingsOf([org], now)).get(String(org._id)), verifiedAt: org.verifiedAt, suspension: org.suspension }
@@ -516,7 +517,7 @@ async function requestCorrections(admin, id, body = {}, { now = Date.now() } = {
   const app = await load(id);
   requireRevision(app, body.revision);
   requireMine(app, admin);
-  const r = validCorrections(body.items, app.form === NEW_FORM);
+  const r = validCorrections(body.items, isBloodBank(app));
   if (r.error) throw new ApplicationError(400, "INVALID", r.error, { items: r.error });
   const message = str(body.message, 1000);
   const next = await commit(app, { status: "in_review" }, {
@@ -608,7 +609,7 @@ async function confirmApproval(admin, id, body = {}, { now = Date.now() } = {}) 
   if (back && back.by && String(back.by) !== String(admin._id) && admin.role !== "platform_admin") {
     throw new ApplicationError(403, "SENT_BACK", `${back.byName || "Another admin"} sent this back. Only they or a platform admin can confirm it now.`);
   }
-  if (app.form === NEW_FORM) {
+  if (isBloodBank(app)) {
     const seen = body.confirmations || {};
     const open = Object.keys(rc.SECOND_CHECKS).filter((k) => seen[k] !== true);
     if (open.length) throw new ApplicationError(400, "INVALID", "Confirm each point before you approve.", Object.fromEntries(open.map((k) => [k, "Not confirmed yet."])));
@@ -649,12 +650,12 @@ async function finalizeApproval(app, admin, now, { proposedBy = "" } = {}) {
     );
     await Branch.updateMany({ organizationId: app.organizationId, status: "under_review" }, { $set: { status: "active" } }, { session });
     await Membership.updateMany({ organizationId: app.organizationId, role: "owner", status: "pending" }, { $set: { status: "active" } }, { session });
-    if (app.form === NEW_FORM) {
+    if (isBloodBank(app)) {
       await require("../bloodBank/profile").createFor(session, { _id: app.branchId, organizationId: app.organizationId }, { services: app.services, doctor: app.doctor, licenceKind: app.licence.kind });
     }
     return done;
   };
-  const next = app.form === NEW_FORM ? await require("../bloodBank/transaction").run(save) : await save(null);
+  const next = isBloodBank(app) ? await require("../bloodBank/transaction").run(save) : await save(null);
   await syncListing(next, now);
   await record(next, admin, "approved", proposedBy ? { proposedBy } : {});
   await auditLog(admin, `Approved the ${kindOf(app)} ${displayName(app)} (licence ${app.licence.number})${proposedBy ? `, proposed by ${proposedBy}` : ""}`);
@@ -731,7 +732,7 @@ async function reinstate(admin, id, body = {}, { now = Date.now() } = {}) {
   const main = branches.find((b) => b.isMain);
   const expiry = main && main.licence ? main.licence.expiryDate : app.licence.expiryDate;
   // Each blood bank branch has its own licence, so one that is valid is enough.
-  const valid = newBloodBank(org) ? branches.some((b) => licenceState(b, now).state !== "expired") : !!expiry && expiry > v.pktToday(now);
+  const valid = isBloodBank(org) ? branches.some((b) => licenceState(b, now).state !== "expired") : !!expiry && expiry > v.pktToday(now);
   if (!valid) {
     throw new ApplicationError(400, "LICENCE_EXPIRED", `The licence has expired. It must be renewed before the ${kindOf(app)} can be reinstated.`);
   }
@@ -761,7 +762,7 @@ async function reinstate(admin, id, body = {}, { now = Date.now() } = {}) {
 // ---- licence expiry (daily job) ---------------------------------------------------------
 
 /**
- * New Blood Bank: each branch has its own licence. A branch whose licence expired is hidden
+ * Blood Bank: each branch has its own licence. A branch whose licence expired is hidden
  * and takes no requests (every search and request checks the date itself), and the others go
  * on. The team is told once before and once when it happens. Returns how many were told.
  */
@@ -803,7 +804,7 @@ async function runLicenceExpiry({ now = Date.now() } = {}) {
   let suspended = 0;
   let warned = 0;
   for (const org of orgs) {
-    if (newBloodBank(org)) {
+    if (isBloodBank(org)) {
       warned += await bloodBankLicences(org, now);
       continue;
     }

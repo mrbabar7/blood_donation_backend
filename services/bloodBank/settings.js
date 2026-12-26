@@ -1,4 +1,4 @@
-// Time limits of the new Blood Bank. None is a fixed rule:
+// Time limits of the Blood Bank. None is a fixed rule:
 //   1. the platform sets a default and a range,
 //   2. a bank may choose its own value in that range, and a branch its own again,
 //   3. a request keeps the limits it was sent with.
@@ -9,7 +9,7 @@ const Settings = require("../../models/bloodBankSettingsModel");
 const Branch = require("../../models/organizationBranchModel");
 const members = require("../organizations/members");
 const activity = require("../organizations/activity");
-const { ready } = require("./switch");
+const { ready } = require("./setup");
 const { ApplicationError } = require("../organizations/applications");
 
 const HOURS = 60;

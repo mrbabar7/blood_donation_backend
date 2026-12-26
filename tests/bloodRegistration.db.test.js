@@ -4,7 +4,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
-const h = require("./helpers/orgHarness")({ dbName: "bloodregistration", replicaSet: true });
+const h = require("./helpers/orgHarness")({ dbName: "bloodregistration" });
 const b = require("./helpers/bloodBank")(h);
 
 const APP = (id, rest = "") => `/organizations/applications/${id}${rest}`;
@@ -67,37 +67,22 @@ test("the new form: components are required, the rest is checked but optional", 
   refused(await save("services", { components: ["plasma"] }), 409, "NOT_EDITABLE");
 });
 
-test("off, the shared form is unchanged; a draft moves to the new form once it is on; an application already sent does not", async (t) => {
+test("the other services keep the shared form; a blood bank can't be approved without its blood services", async (t) => {
   if (h.skip(t)) return;
-  process.env.NEW_BLOOD_BANK = "off";
-  let sent;
-  let u;
-  let draft;
-  try {
-    assert.equal(ok(await h.call(null, "GET", "/organizations/config")).config.bloodBank, null);
-    sent = await h.submittedApp();
-    u = await h.makeUser();
-    draft = await h.readyApp(u);
-    assert.equal(draft.form, 1);
-    assert.equal(draft.services, undefined);
-    refused(await h.call(u, "PUT", APP(draft.id, "/sections/services"), { data: { components: ["plasma"] } }), 400, "BAD_SECTION");
-  } finally {
-    process.env.NEW_BLOOD_BANK = "on";
-  }
-  const now = ok(await h.call(u, "GET", APP(draft.id))).application;
-  assert.equal(now.form, 2);
-  assert.ok(now.missing.some((m) => m.field === "components"));
+  const u = await h.makeUser();
+  const ambulance = await h.readyApp(u, { type: "ambulance" });
+  assert.equal(ambulance.form, 1);
+  assert.equal(ambulance.services, undefined);
+  refused(await h.call(u, "PUT", APP(ambulance.id, "/sections/services"), { data: { components: ["plasma"] } }), 400, "BAD_SECTION");
 
   const admin = await h.makeAdmin();
-  ok(await h.call(admin, "POST", h.A(sent.app.id, "/claim"), {}));
-  await h.passAllChecks(admin, sent.app.id);
-  refused(await h.call(admin, "POST", h.A(sent.app.id, "/corrections"), { items: [{ section: "services", field: "components", reason: "Please add" }] }), 400, "INVALID");
-  await h.passVideo(admin, sent.app.id);
-  ok(await h.call(admin, "POST", h.A(sent.app.id, "/approve"), {}));
-  assert.equal(ok(await h.call(await h.makeAdmin(), "POST", h.A(sent.app.id, "/approve/confirm"), {})).application.status, "approved");
-
-  const ambulance = ok(await h.call(await h.makeUser(), "POST", "/organizations/applications", { type: "ambulance" }), 201).application;
-  assert.equal(ambulance.form, 1);
+  const { app } = await h.claimed(admin);
+  await h.passAllChecks(admin, app.id);
+  await h.passVideo(admin, app.id);
+  await h.M.Application.updateOne({ _id: app.id }, { $set: { "services.components": [] } });
+  const r = await h.call(admin, "POST", h.A(app.id, "/approve"), {});
+  assert.equal(r.status, 400);
+  assert.ok(ok(await h.call(admin, "GET", h.A(app.id))).application.approvalBlockers.some((b) => b.code === "MISSING_DETAILS"));
 });
 
 test("a reviewer can send single new fields back, and only those open again", async (t) => {
@@ -345,9 +330,8 @@ test("pictures of identity cards are deleted after the set time; the check, the 
   if (h.skip(t)) return;
   const jobs = require("../services/bloodBank/jobs");
   const admin = await h.makeAdmin();
-  process.env.NEW_BLOOD_BANK = "off";
-  let old;
-  try { old = await h.approvedOrg(admin); } finally { process.env.NEW_BLOOD_BANK = "on"; }
+  const old = await h.approvedOrg(admin);
+  await h.M.Application.updateOne({ _id: old.app.id }, { $set: { form: 1 } }); // from before this form
   const o = await h.approvedOrg(admin);
   const waiting = await h.claimed(admin);
   const { id: transferId } = await transfer(o);

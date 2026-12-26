@@ -6,7 +6,7 @@
 // Requests nobody answered yet are closed so people can look elsewhere. Blood already held
 // can still be collected, unless the platform stops that as well.
 //
-// Used by the new Blood Bank only. The record and the check are not specific to blood.
+// Used by the Blood Bank only. The record and the check are not specific to blood.
 const mongoose = require("mongoose");
 const Branch = require("../../models/organizationBranchModel");
 const Organization = require("../../models/organizationModel");
@@ -18,7 +18,7 @@ const on = (branch, side) => !!(branch && branch.pauses && branch.pauses[side] &
 const isPaused = (branch) => on(branch, "owner") || on(branch, "platform");
 
 /** Whether branches of this organization can be paused at all. */
-const available = (org) => org.type === "bloodbank" && require("../bloodBank/switch").isOn();
+const available = (org) => org.type === "bloodbank";
 
 function view(branch, { platform = false } = {}) {
   const side = (k) => {

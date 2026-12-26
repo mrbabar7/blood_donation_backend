@@ -2,7 +2,7 @@
 // the account is deleted, while the blood stays traceable.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const h = require("./helpers/orgHarness")({ dbName: "bloodprivacy", replicaSet: true });
+const h = require("./helpers/orgHarness")({ dbName: "bloodprivacy" });
 const b = require("./helpers/bloodBank")(h);
 
 const DAY = 24 * 3600e3;

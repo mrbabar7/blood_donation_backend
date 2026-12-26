@@ -10,7 +10,7 @@ const storage = require("./documentStorage");
 
 const KINDS = ["cnic_front", "cnic_back"];
 const DAY = 24 * 3600 * 1000;
-const NEW_FORM = 2;
+const BLOOD_FORM = 2;
 
 /** Deletes one file. Throws unless it is really gone, so the next run tries again. */
 async function erase(file) {
@@ -45,7 +45,7 @@ async function eraseTransfer(r, now) {
 /** Deletes the pictures of everything decided more than `days` ago. Safe to run again. */
 async function eraseOld({ days, now = Date.now(), limit = 200 }) {
   const before = new Date(now - days * DAY);
-  const waiting = { form: NEW_FORM, identityErasedAt: null };
+  const waiting = { form: BLOOD_FORM, identityErasedAt: null };
   const apps = await Application.find({
     ...waiting,
     $or: [{ status: { $in: ["approved", "rejected"] }, "review.decidedAt": { $ne: null, $lte: before } }, { status: "withdrawn", withdrawnAt: { $ne: null, $lte: before } }],
@@ -68,4 +68,4 @@ async function eraseOld({ days, now = Date.now(), limit = 200 }) {
   return erased;
 }
 
-module.exports = { NEW_FORM, KINDS, eraseOld };
+module.exports = { BLOOD_FORM, KINDS, eraseOld };

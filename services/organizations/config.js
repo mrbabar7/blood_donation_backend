@@ -86,8 +86,8 @@ function publicConfig() {
     legalForms: LEGAL_FORMS.map((f) => ({ ...f })),
     documentKinds: Object.keys(DOCUMENT_KINDS),
     maxOpenApplications: MAX_OPEN_APPLICATIONS,
-    // The blood bank registration form and its choices, once the new Blood Bank is on.
-    bloodBank: require("../bloodBank/switch").isOn() ? { form: 2, ...require("../bloodBank/registration").publicOptions() } : null,
+    // The blood bank registration form and its choices.
+    bloodBank: { form: 2, ...require("../bloodBank/registration").publicOptions() },
   };
 }
 

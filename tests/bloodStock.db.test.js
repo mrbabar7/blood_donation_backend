@@ -1,9 +1,9 @@
-// The new Blood Bank stock on a real MongoDB replica set, through the real routes: entering
+// The Blood Bank stock on a real MongoDB replica set, through the real routes: entering
 // bags, clearing, discarding, moving between branches, expiry, who may do what, repeated
 // taps, and the daily check.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const h = require("./helpers/orgHarness")({ dbName: "bloodstock", replicaSet: true });
+const h = require("./helpers/orgHarness")({ dbName: "bloodstock" });
 const b = require("./helpers/bloodBank")(h);
 
 const bank = async () => {

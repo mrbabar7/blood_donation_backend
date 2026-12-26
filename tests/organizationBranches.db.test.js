@@ -16,6 +16,7 @@ function newBranch(over = {}) {
       location: { latitude: 31.5 + seq * 0.01, longitude: 74.35 }, open24h: true, operatingDays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], ...(over.branch || {}),
     },
     licence: { number: `PBTA/LHR/B${7000 + seq}`, issueDate: h.day(-30), expiryDate: h.day(300), ...(over.licence || {}) },
+    services: { components: ["red_cells"] },
   };
 }
 async function submitted(user, orgId, over) {
@@ -28,7 +29,7 @@ async function submitted(user, orgId, over) {
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.request;
 }
-const approveBody = { method: "pbta_website", documentMatches: true, locationVerified: true };
+const approveBody = { method: "pbta_website", documentMatches: true, locationVerified: true, video: { at: new Date().toISOString(), method: "google_meet", atBranch: true, originalLicence: true } };
 
 test("a new branch goes live only after review, with its own listing", async (t) => {
   if (h.skip(t)) return;

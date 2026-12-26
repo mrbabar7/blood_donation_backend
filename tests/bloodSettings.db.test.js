@@ -1,8 +1,8 @@
-// Time limits of the new Blood Bank: platform defaults and ranges, a bank's and a branch's
+// Time limits of the Blood Bank: platform defaults and ranges, a bank's and a branch's
 // own values, and requests that keep the limits they were sent with.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const h = require("./helpers/orgHarness")({ dbName: "bloodsettings", replicaSet: true });
+const h = require("./helpers/orgHarness")({ dbName: "bloodsettings" });
 const b = require("./helpers/bloodBank")(h);
 
 const url = (orgId, branchId) => `/organizations/workspace/${orgId}/blood-requests/settings${branchId ? `?branchId=${branchId}` : ""}`;
