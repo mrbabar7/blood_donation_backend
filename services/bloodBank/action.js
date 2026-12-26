@@ -9,6 +9,7 @@ const Unit = require("../../models/bloodUnitModel");
 const Ledger = require("../../models/bloodLedgerModel");
 const Operation = require("../../models/bloodStockOperationModel");
 const { MOVES, isExpired } = require("./rules");
+const { touch } = require("./levels");
 const { ApplicationError } = require("../organizations/applications");
 
 const SYSTEM = null; // actor for jobs
@@ -74,6 +75,7 @@ function open(session, { type, organizationId, branchId, actor = SYSTEM, now = D
     /** Writes the line for the branch's stock history. */
     async close(line) {
       await Operation.create([{ _id: id, organizationId, branchId, type, reason, note, ...who(actor), at, ...line, changes }], { session });
+      touch(session, branchId);
       return id;
     },
   };

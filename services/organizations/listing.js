@@ -31,7 +31,7 @@ const PUBLIC_LISTING_FILTER = Object.freeze({
 });
 
 // Fields of a stored listing the public never sees: who owns it and internal state.
-const PRIVATE_LISTING_FIELDS = ["user", "suspendReason", "isSuspended", "__v"];
+const PRIVATE_LISTING_FIELDS = ["user", "suspendReason", "isSuspended", "stockRevision", "__v"];
 
 /** A listing as shown to people searching (F7). */
 function publicListing(doc) {

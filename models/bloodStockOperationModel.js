@@ -33,6 +33,7 @@ const operationSchema = new mongoose.Schema(
 
 operationSchema.index({ branchId: 1, at: -1, _id: -1 });
 operationSchema.index({ branchId: 1, _id: 1 }); // the daily check
+operationSchema.index({ organizationId: 1, at: 1 }); // the platform's reports
 
 module.exports = mongoose.model("BloodStockOperation", operationSchema);
 module.exports.TYPES = TYPES;

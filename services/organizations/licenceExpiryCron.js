@@ -11,9 +11,6 @@ async function run() {
   try {
     const r = await runLicenceExpiry();
     if (r.suspended || r.warned) console.log(`[licence-expiry] suspended ${r.suspended}, warned ${r.warned}`);
-    // Blood batches past their expiry date leave stock, and public levels follow (F6).
-    const e = await require("./inventory").expireLots();
-    if (e.expired) console.log(`[inventory] expired ${e.expired} batch(es) at ${e.branches} branch(es)`);
   } catch (err) {
     console.error("[licence-expiry] error:", err.message);
   } finally {

@@ -262,19 +262,6 @@ test("a hospital or ambulance service has no blood stock", async (t) => {
   assert.equal((await b.get(x.user, x.orgId)).status, 404);
 });
 
-test("the current stock, levels and old records are neither read nor changed", async (t) => {
-  if (h.skip(t)) return;
-  const { user, orgId, bid } = await bank();
-  const W = (rest) => `/organizations/workspace/${orgId}/inventory${rest}`;
-  let r = await h.call(user, "POST", W("/lots"), { branchId: bid, bloodGroup: "O+", component: "red_cells", units: 9, collectedOn: h.day(-2), expiresOn: h.day(30) });
-  assert.equal(r.status, 201);
-  const old = async () => JSON.stringify([await h.M.Lot.find({ branchId: bid }).lean(), await h.M.Movement.find({ branchId: bid }).lean(), await h.M.BloodBank.findOne({ branchId: bid }).lean()]);
-  const before = await old();
-  assert.equal((await b.get(user, orgId)).body.branches[0].totals.free, 0);
-  await b.stock(user, orgId, bid);
-  assert.equal(await old(), before);
-});
-
 test("the daily check finds every kind of difference, tells the managers once, and repairs nothing", async (t) => {
   if (h.skip(t)) return;
   const reconcile = require("../services/bloodBank/reconcile");

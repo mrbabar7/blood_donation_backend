@@ -1,9 +1,10 @@
 // F10 integrated check on a real MongoDB: one blood bank from approval to a handed-over
-// reservation, across the features: team invitation, inventory, public search by blood
+// reservation, across the features: team invitation, stock, public search by blood
 // group, reservation lifecycle, dashboard, and the admin oversight report.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const h = require("./helpers/orgHarness")({ dbName: "bbjourney" });
+const b = require("./helpers/bloodBank")(h);
 
 const W = (orgId, rest = "") => `/organizations/workspace/${orgId}${rest}`;
 
@@ -21,8 +22,7 @@ test("approved blood bank: invite, stock, found by group, reserved, handed over,
   assert.equal(r.status, 200, JSON.stringify(r.body));
 
   // Stock: 5 units of B- red cells. The public level follows.
-  r = await h.call(owner, "POST", W(orgId, "/inventory/lots"), { branchId: String(branch._id), bloodGroup: "B-", component: "red_cells", units: 5, collectedOn: h.day(-1), expiresOn: h.day(30) });
-  assert.equal(r.status, 201);
+  const batchId = await b.stock(owner, orgId, branch._id, { bloodGroup: "B-", units: 5 });
 
   // A seeker finds it by blood group and reserves.
   require("../utils/ttlCache").clear();
@@ -35,18 +35,17 @@ test("approved blood bank: invite, stock, found by group, reserved, handed over,
   assert.equal(r.status, 201);
   const resId = r.body.reservation.id;
 
-  // The desk sees it on the dashboard and confirms; the owner hands it over from stock.
+  // The desk sees it on the dashboard and confirms; the owner hands it over.
   r = await h.call(desk, "GET", W(orgId, "/dashboard"));
   assert.equal(r.body.dashboard.reservations.pending, 1);
   r = await h.call(desk, "POST", W(orgId, `/reservations/${resId}/confirm`), { holdHours: 6 });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  r = await h.call(owner, "POST", W(orgId, `/reservations/${resId}/fulfil`), { issueFromStock: true });
+  r = await h.call(owner, "POST", W(orgId, `/reservations/${resId}/fulfil`), {});
   assert.equal(r.status, 200, JSON.stringify(r.body));
 
-  // Stock and public level fell; the seeker sees it collected.
-  r = await h.call(owner, "GET", W(orgId, "/inventory"));
-  assert.equal(r.body.branches[0].counts.find((c) => c.bloodGroup === "B-").byComponent.red_cells, 3);
-  assert.equal(r.body.branches[0].counts.find((c) => c.bloodGroup === "B-").level, "low");
+  // The seeker sees it collected. The bank throws one bag away.
+  r = await b.post(owner, orgId, `/batches/${batchId}/discard`, { units: 1, reason: "damaged" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
   r = await h.call(seeker, "GET", "/reservations/mine");
   assert.equal(r.body.reservations[0].status, "fulfilled");
 
@@ -54,9 +53,11 @@ test("approved blood bank: invite, stock, found by group, reserved, handed over,
   r = await h.call(admin, "GET", "/admin/organization-oversight/report");
   const row = r.body.report.rows.find((x) => x.id === orgId);
   assert.equal(row.fulfilled, 1);
-  assert.equal(row.unitsIssued, 2);
+  assert.deepEqual([row.unitsReceived, row.unitsDiscarded], [5, 1]);
   r = await h.call(admin, "GET", `/admin/organization-oversight/${orgId}`);
   assert.equal(r.body.team.length, 2);
+  assert.equal(r.body.branches[0].unitsByGroup["B-"], 4);
+  assert.equal(r.body.branches[0].stock.find((s) => s.bloodGroup === "B-").level, "low");
   const feed = r.body.activity.map((a) => a.type);
-  for (const type of ["member_joined", "inventory_received", "reservation_received", "reservation_confirmed", "reservation_fulfilled"]) assert.ok(feed.includes(type), type);
+  for (const type of ["member_joined", "blood_received", "reservation_received", "reservation_confirmed", "reservation_fulfilled"]) assert.ok(feed.includes(type), type);
 });

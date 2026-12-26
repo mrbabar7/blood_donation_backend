@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const mongoose = require("mongoose");
 const Key = require("../../models/bloodActionKeyModel");
 const { ready } = require("./setup");
+const { publishTouched } = require("./levels");
 const { ApplicationError } = require("../organizations/applications");
 
 const OPTIONS = { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, readPreference: "primary" };
@@ -22,10 +23,12 @@ async function run(work, { patienceMs = PATIENCE_MS } = {}) {
   const giveUpAt = Date.now() + patienceMs;
   const session = await mongoose.startSession();
   try {
-    return await session.withTransaction(async () => {
+    const result = await session.withTransaction(async () => {
       if (Date.now() > giveUpAt) throw busy();
       return work(session);
     }, OPTIONS);
+    await publishTouched(session);
+    return result;
   } catch (err) {
     // Saved or not, the same key can safely be sent again.
     if (err && typeof err.hasErrorLabel === "function" && (err.hasErrorLabel("TransientTransactionError") || err.hasErrorLabel("UnknownTransactionCommitResult"))) throw busy();
