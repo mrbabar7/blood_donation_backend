@@ -293,7 +293,6 @@ async function getForAdmin(id, { now = Date.now() } = {}) {
     organization: { ...app.organization, legalFormLabel: legalForm ? legalForm.label : app.organization.legalForm },
     branch: app.branch,
     form: app.form || 1,
-    newBloodBank: isBloodBank(app), // collections can be stopped with a suspension
     ...(isBloodBank(app) ? { services: app.services, doctor: app.doctor } : {}),
     representative: { ...app.representative, cnic: v.formatCnic(app.representative.cnic) },
     licence: { ...app.licence, authority, expired: !app.licence.expiryDate || app.licence.expiryDate <= v.pktToday(now) },

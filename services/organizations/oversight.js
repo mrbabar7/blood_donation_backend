@@ -183,8 +183,6 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
   const users = await User.find({ _id: { $in: memberships.map((m) => m.userId) } }).select("name email phone").lean();
   await auditLog(admin, `Opened the oversight page of ${org.tradingName || org.legalName}`);
   return {
-    // Whether branches can be paused and collections stopped.
-    newBloodBank: pause.available(org),
     organization: {
       id: String(org._id),
       applicationId: String(org.applicationId),
@@ -215,7 +213,6 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
         listingId: l ? String(l._id) : null,
         stock: l ? l.stock : [],
         stockUpdatedAt: l ? l.stockUpdatedAt : null,
-        hasUnits: org.type === "bloodbank",
         unitsByGroup: free.get(String(b._id)),
         closedReason: b.closedReason || "",
         ...pause.view(b, { platform: true }),
