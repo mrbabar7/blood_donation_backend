@@ -72,8 +72,8 @@ router.get("/verify", async (req, res) => {
 });
 
 // Exchanges a valid refresh token for a new access token and a ROTATED refresh
-// token. The old refresh token stops working (replaying it revokes the whole
-// session). The session's 30-day expiry is fixed and is never extended here.
+// token. The old refresh token stops working once the new one is in use (replaying
+// it after that revokes the whole session). The session's 30-day expiry is fixed and is never extended here.
 router.post("/refresh", rateLimit({ windowMs: 60000, max: 30 }), async (req, res) => {
   try {
     const result = await rotateRefreshToken(req.body?.refreshToken, req);

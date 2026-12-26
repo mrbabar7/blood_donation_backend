@@ -197,3 +197,93 @@ test("access token never outlives the session", () => {
   assert.ok(svc.accessLifetimeSeconds(soon) <= 90);
   assert.ok(svc.accessLifetimeSeconds(new Date(Date.now() - 5000)) >= 1);
 });
+
+// ---- a renewal whose reply never reached the phone ---------------------------
+const rowOf = (u) => [...sessions.values()].find((x) => String(x.userId) === u._id);
+const later = (u, ms = 3 * DAY) => { const s = rowOf(u); s.previousRotatedAt = new Date(s.previousRotatedAt.getTime() - ms); };
+
+test("lost renewal reply: the phone can still renew days later, and stays signed in", async () => {
+  const u = makeUser();
+  const s = await svc.startSession(u, req);
+  const lost = await svc.rotateRefreshToken(s.refreshToken, req);
+  later(u);
+  const retry = await svc.rotateRefreshToken(s.refreshToken, req);
+  assert.equal(retry.ok, true);
+  assert.equal(retry.sessionExpiresAt, s.sessionExpiresAt, "expiry must never be extended");
+  assert.equal((await svc.authenticateAccessToken(retry.token)).ok, true);
+  assert.equal((await svc.rotateRefreshToken(retry.refreshToken, req)).ok, true);
+  assert.notEqual(lost.refreshToken, retry.refreshToken);
+});
+
+test("several lost replies in a row do not end the session", async () => {
+  const u = makeUser();
+  const s = await svc.startSession(u, req);
+  for (let i = 0; i < 12; i++) {
+    assert.equal((await svc.rotateRefreshToken(s.refreshToken, req)).ok, true, `attempt ${i + 1}`);
+    later(u);
+  }
+  assert.ok(rowOf(u).outstandingRefreshTokenHashes.length <= 5, "the list stays short");
+});
+
+test("once the new access token is used, the old refresh token is reuse and ends the session", async () => {
+  const u = makeUser();
+  const s = await svc.startSession(u, req);
+  const r1 = await svc.rotateRefreshToken(s.refreshToken, req);
+  assert.equal(rowOf(u).rotationConfirmed, false);
+  assert.equal((await svc.authenticateAccessToken(r1.token)).ok, true);
+  assert.equal(rowOf(u).rotationConfirmed, true);
+  later(u);
+  assert.equal((await svc.rotateRefreshToken(s.refreshToken, req)).code, "SESSION_REVOKED");
+  assert.equal((await svc.authenticateAccessToken(r1.token)).code, "SESSION_REVOKED");
+});
+
+test("a stolen old token used after a lost reply is caught when the real phone renews", async () => {
+  const u = makeUser();
+  const s = await svc.startSession(u, req);
+  await svc.rotateRefreshToken(s.refreshToken, req); // reply lost
+  later(u);
+  const thief = await svc.rotateRefreshToken(s.refreshToken, req);
+  assert.equal((await svc.authenticateAccessToken(thief.token)).ok, true); // the thief uses it
+  later(u);
+  assert.equal((await svc.rotateRefreshToken(s.refreshToken, req)).code, "SESSION_REVOKED");
+  assert.equal((await svc.authenticateAccessToken(thief.token)).code, "SESSION_REVOKED");
+});
+
+test("an access token from before the renewal does not confirm it", async () => {
+  const u = makeUser();
+  const s = await svc.startSession(u, req);
+  await svc.rotateRefreshToken(s.refreshToken, req); // reply lost
+  assert.equal((await svc.authenticateAccessToken(s.token)).ok, true);
+  assert.equal(rowOf(u).rotationConfirmed, false);
+  later(u);
+  assert.equal((await svc.rotateRefreshToken(s.refreshToken, req)).ok, true);
+});
+
+test("a password reset and the 30-day limit still win over a lost reply", async () => {
+  const a = makeUser();
+  const s = await svc.startSession(a, req);
+  await svc.rotateRefreshToken(s.refreshToken, req);
+  await svc.revokeAllForUser(a._id, "password_reset");
+  assert.equal((await svc.rotateRefreshToken(s.refreshToken, req)).code, "SESSION_REVOKED");
+  const b = makeUser();
+  const s2 = await svc.startSession(b, req);
+  await svc.rotateRefreshToken(s2.refreshToken, req);
+  rowOf(b).expiresAt = new Date(Date.now() - 1);
+  assert.equal((await svc.rotateRefreshToken(s2.refreshToken, req)).code, "SESSION_EXPIRED");
+});
+
+test("a failed confirmation never fails the request itself", async () => {
+  const u = makeUser();
+  const s = await svc.startSession(u, req);
+  const r1 = await svc.rotateRefreshToken(s.refreshToken, req);
+  const real = Session.updateOne;
+  const log = console.error;
+  Session.updateOne = async () => { throw new Error("db down"); };
+  console.error = () => {};
+  try {
+    assert.equal((await svc.authenticateAccessToken(r1.token)).ok, true);
+  } finally {
+    Session.updateOne = real;
+    console.error = log;
+  }
+});

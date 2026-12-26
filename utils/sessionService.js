@@ -11,6 +11,7 @@ const {
   parseRefreshToken,
   safeEqualHex,
   evaluateRefresh,
+  rotationUpdate,
 } = require("./refreshTokenLogic");
 
 function clientMeta(req) {
@@ -175,7 +176,7 @@ async function authenticateAccessToken(token) {
     }
     const [session, user] = await Promise.all([
       Session.findById(decoded.sid).select(
-        "userId expiresAt revokedAt refreshTokenHash",
+        "userId expiresAt revokedAt refreshTokenHash rotationCount rotationConfirmed",
       ),
       userModel.findById(decoded.id),
     ]);
@@ -202,6 +203,8 @@ async function authenticateAccessToken(token) {
         message: "This account has been suspended. Contact support.",
       };
     }
+    if (session.rotationConfirmed === false && decoded.rot === session.rotationCount)
+      await confirmRotation(session);
     return { ok: true, user, session };
   }
 
@@ -223,6 +226,20 @@ async function authenticateAccessToken(token) {
     };
   }
   return { ok: true, user, session: null };
+}
+
+// The phone is using the access token of the latest renewal, so it received that reply.
+// From now on the replaced refresh tokens count as reuse again. One write per renewal.
+async function confirmRotation(session) {
+  try {
+    await Session.updateOne(
+      { _id: session._id, rotationCount: session.rotationCount },
+      { $set: { rotationConfirmed: true, outstandingRefreshTokenHashes: [] } },
+    );
+  } catch (err) {
+    // Never fail a valid request over this; the next request confirms it.
+    console.error("Session renewal could not be confirmed:", err.message);
+  }
 }
 
 // Live real-time sockets must lose access the moment their session does
@@ -312,9 +329,7 @@ async function rotateRefreshToken(refreshToken, req) {
     { _id: session._id, rotationCount: session.rotationCount, revokedAt: null },
     {
       $set: {
-        refreshTokenHash: hashSecret(newSecret),
-        previousRefreshTokenHash: session.refreshTokenHash,
-        previousRotatedAt: now,
+        ...rotationUpdate(session, parsed.secret, newSecret, verdict.via, now),
         lastUsedAt: now,
         ...clientMeta(req),
       },
@@ -325,7 +340,8 @@ async function rotateRefreshToken(refreshToken, req) {
   if (!updated) return { ok: false, status: 409, code: "REFRESH_CONFLICT" };
 
   const { token, accessExpiresAt } = signAccessToken(
-    claimsFor(user),
+    // `rot` says which renewal this token came from (see confirmRotation).
+    { ...claimsFor(user), rot: updated.rotationCount },
     session._id,
     session.expiresAt,
   );
