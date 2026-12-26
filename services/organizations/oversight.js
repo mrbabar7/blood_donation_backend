@@ -18,6 +18,7 @@ const v = require("./validation");
 const pause = require("./branchPause");
 const { ApplicationError } = require("./applications");
 const { isPublicListing } = require("./listing");
+const { standingOf, standingsOf } = require("./standing");
 
 const DAY = 24 * 3600 * 1000;
 const LIMITS = Object.freeze({ licenceSoonDays: 30, staleStockDays: 3, slowAnswerMinutes: 120, reportMaxDays: 366 });
@@ -103,6 +104,7 @@ async function list({ status = "all", q = "", flag = "", page = 1, now = Date.no
   }
   const orgs = await Organization.find(filter).sort({ verifiedAt: -1 }).limit(2000).lean();
   const facts = await factsFor(orgs.map((o) => o._id), { now });
+  const standings = await standingsOf(orgs, now);
   const owners = await Membership.find({ organizationId: { $in: orgs.map((o) => o._id) }, role: "owner", status: "active" }).select("organizationId userId").lean();
   const ownerUsers = await User.find({ _id: { $in: owners.map((m) => m.userId) } }).select("name").lean();
   const rank = { critical: 0, warning: 1, info: 2 };
@@ -118,6 +120,7 @@ async function list({ status = "all", q = "", flag = "", page = 1, now = Date.no
       legalName: o.legalName,
       province: o.province,
       status: o.status,
+      standing: standings.get(String(o._id)),
       verifiedAt: o.verifiedAt,
       ownerName: ownerUser ? ownerUser.name : "",
       ...f,
@@ -170,6 +173,8 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
   const median = answerTimes.length ? Math.round(answerTimes[Math.floor(answerTimes.length / 2)].mins) : null;
   await auditLog(admin, `Opened the oversight page of ${org.tradingName || org.legalName}`);
   return {
+    // Whether branches can be paused and collections stopped (new Blood Bank).
+    newBloodBank: pause.available(org),
     organization: {
       id: String(org._id),
       applicationId: String(org.applicationId),
@@ -179,6 +184,7 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
       registrationNumber: org.registrationNumber,
       province: org.province,
       status: org.status,
+      standing: standingOf(org, branches, now),
       verifiedAt: org.verifiedAt,
       suspension: org.status === "suspended" ? org.suspension : null,
     },
