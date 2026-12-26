@@ -13,7 +13,6 @@ const root = path.join(__dirname, "..");
 const abs = (p) => path.join(root, p);
 const hex = (n) => n.toString(16).padStart(24, "0");
 
-const privacy = require("../services/requestPrivacy");
 const gate = require("../middlewares/requestActionVersionGate");
 
 const res = () => {
@@ -143,22 +142,23 @@ test("RequestEvent is append-only", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Phase 0 review, decision 3: the DONOR's phone is hidden from the SEEKER until
-// Arrangement Confirmed too (both directions).
+// Owner decision of 26 Dec 2026: no phone number is ever shared between the two sides
+// of a request, in any state. They use the in-app Chat and Calls.
 // ---------------------------------------------------------------------------
 
-test("seeker receives the donor's phone only once the arrangement is confirmed", () => {
-  const donor = { _id: "d1", mobileNumber: "03001234567" };
-  const confirmed = { contactRevealedAt: new Date() };
-  assert.equal(privacy.donorPhoneForSeeker(confirmed, donor), "03001234567");
-  for (const request of [null, {}, { engine: "v2", lc: { stage: "accepted" } }]) assert.equal(privacy.donorPhoneForSeeker(request, donor), null);
-  assert.equal(privacy.donorPhoneForSeeker({ contactRevealedAt: "not a date" }, donor), null);
+test("a donor's phone number never reaches a seeker, and no notification mentions one", () => {
+  const profile = fs.readFileSync(abs("controllers/seekerController/getDonorDetailsForSeeker.js"), "utf8");
+  assert.doesNotMatch(profile, /mobileNumber/);
+  assert.doesNotMatch(fs.readFileSync(abs("services/requestLifecycle/view.js"), "utf8"), /mobileNumber|seekerPhone/);
+  for (const f of ["notifications.js", "notificationsUr.js"]) {
+    assert.doesNotMatch(fs.readFileSync(abs(`services/requestLifecycle/${f}`), "utf8"), /phone number|فون نمبر/i, f);
+  }
 });
 
 test("chat and in-app calls do not depend on contact reveal (they keep working)", () => {
   for (const f of ["controllers/chatController.js", "services/callAuthService.js"]) {
     const code = fs.readFileSync(abs(f), "utf8");
-    assert.doesNotMatch(code, /contactRevealedAt|requestPrivacy|mobileNumber|seekerPhone/, f);
+    assert.doesNotMatch(code, /contactRevealedAt|mobileNumber|seekerPhone/, f);
   }
 });
 

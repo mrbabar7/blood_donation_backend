@@ -238,10 +238,9 @@ const requestSchema = new mongoose.Schema(
     // affects the other participant, Admin views or the audit trail (models/requestEventModel.js).
     seekerHiddenAt: { type: Date, default: null },
     donorDismissedAt: { type: Date, default: null },
-    // Contact details (seeker phone and full address) are shared with the donor only
-    // from Arrangement Confirmed (Request Lifecycle FD §15, Q-DISC-2). The
-    // Request Lifecycle stamps this when the arrangement is confirmed.
-    // See services/requestPrivacy.js.
+    // Stamped by the Request Lifecycle when the arrangement is confirmed: from then on
+    // the donor sees the seeker's full address (FD §15, Q-DISC-2). Phone numbers are
+    // never shared (services/requestLifecycle/view.js).
     contactRevealedAt: { type: Date, default: null },
 
     isRated: { type: Boolean, default: false }, // Tracks if seeker gave rating for this donation

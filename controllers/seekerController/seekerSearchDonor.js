@@ -201,7 +201,7 @@ exports.searchDonors = async (req, res) => {
         isAvailable: finalAvailability,
         isResting: eff.isResting,
         daysRemaining,
-        // Only ever on the request card, from Arrangement Confirmed.
+        // Never sent: seekers use the in-app Chat and Calls.
         mobileNumber: null,
         distanceKm: distanceKmValue,
       };
@@ -381,7 +381,7 @@ exports.searchDonors = async (req, res) => {
         isAvailable: finalAvailability,
         isResting: eff.isResting,
         daysRemaining,
-        // Only ever on the request card, from Arrangement Confirmed.
+        // Never sent: seekers use the in-app Chat and Calls.
         mobileNumber: null,
       };
     });

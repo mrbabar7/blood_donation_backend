@@ -1,8 +1,8 @@
 // What a participant sees of a card. The app renders exactly this:
 // buttons come from `allowedActions` (D-22), the countdown from `deadline`, the chat
-// line from `chatState`. Contact details follow services/requestPrivacy.js: the
-// seeker's phone and full address, and the donor's phone, only from Arrangement
-// Confirmed (Q-DISC-2, owner decision of 20 Dec 2026).
+// line from `chatState`. A card never carries a phone number: the two sides use the
+// in-app Chat and Calls (owner decision of 26 Dec 2026). The donor sees the seeker's
+// full address only from Arrangement Confirmed (Q-DISC-2).
 const sm = require("./stateMachine");
 const { FINAL } = require("./statuses");
 const { T } = require("./timers");
@@ -141,7 +141,6 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     checkIn: lc.checkIn && lc.checkIn.promptedAt ? { promptedAt: iso(lc.checkIn.promptedAt), prompts: lc.checkIn.prompts || 0 } : null,
     createdAt: iso(card.createdAt),
     acceptedAt: iso(lc.acceptedAt),
-    contactShared: revealed,
     // Footer: Help on every card; Report a Problem from Accepted onward (RL-95).
     canReportProblem: !!lc.acceptedAt,
     // K.3 final cards: until when this donor can't be asked again, and when a donor who
@@ -153,7 +152,6 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     seeker: {
       id: String(card.seekerId),
       name: card.seekerName || "",
-      phone: seekerSees || revealed ? card.seekerPhone || "" : "",
     },
     location: {
       province: loc.province || "",
@@ -167,10 +165,9 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
           name: donor.fullName || "",
           bloodType: donor.bloodType || "",
           area: areaOf(donor),
-          phone: !seekerSees || revealed ? donor.mobileNumber || "" : "",
         }
       : { id: String(card.donorId) },
   };
 }
 
-module.exports = { areaOf, placeOf, COMPLETED, cardView, finalView, deadlineView, SERVED_ACTIONS };
+module.exports = { areaOf, distanceOf, placeOf, COMPLETED, cardView, finalView, deadlineView, SERVED_ACTIONS };

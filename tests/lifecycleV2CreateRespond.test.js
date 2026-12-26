@@ -126,12 +126,11 @@ test("Accept: donor accepts, seeker notified once, chat opens, contact stays hid
   const donorView = await w.svc.getCard({ userId: w.donorUser, cardId: card.id });
   assert.equal(donorView.card.role, "donor");
   assert.deepEqual(names(donorView.card), ["accept", "cant_help_now"]);
-  // no seeker phone or full address for the donor before Arrangement Confirmed
-  assert.equal(donorView.card.seeker.phone, "");
+  // no full address for the donor before Arrangement Confirmed
   assert.equal(donorView.card.location.addressLine, "");
   assert.equal(donorView.card.location.city, "Lahore");
-  // and no donor phone for the seeker
-  assert.equal(card.donor.phone, "");
+  // and never a phone number on either side
+  assert.doesNotMatch(JSON.stringify([donorView.card, card]), /"phone"/);
 
   w.advance(1);
   const r = await act(w, w.donorUser, card.id, "accept", { version: 0 });

@@ -86,7 +86,7 @@ test("post-Accept window: Choose is refused from its end; A2 opens for the seeke
     { user: (w) => w.donorUser, action: "choose", outcome: (lc) => assert.equal(lc.deadline.kind, "a2") },
   ));
 
-test("T2: Confirm Arrangement is refused from its end; Confirmation Time Ended, Lock and Unit released, no contact shared", () =>
+test("T2: Confirm Arrangement is refused from its end; Confirmation Time Ended, Lock and Unit released, the address never shared", () =>
   boundary(
     async () => {
       const { w, id } = await simple();
@@ -98,9 +98,9 @@ test("T2: Confirm Arrangement is refused from its end; Confirmation Time Ended, 
     {
       user: (w) => w.seeker,
       action: "confirm_arrangement",
-      outcome: (lc, card) => {
+      outcome: (lc) => {
         assert.equal(lc.final.status, FINAL.CONFIRMATION_TIME_ENDED);
-        assert.equal(card.contactShared, false);
+        assert.equal(prepared.db.cards[0].contactRevealedAt, null);
         assert.equal(prepared.db.donors[0].commitmentCardId, null);
         assert.equal(prepared.db.units[0].state, "open");
       },

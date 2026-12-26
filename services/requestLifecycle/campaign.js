@@ -15,13 +15,15 @@ const requestability = require("./requestability");
 const notifications = require("./notifications");
 const seekability = require("./seekability");
 const { STAGE, FINAL } = require("./statuses");
-const { finalView, placeOf } = require("./view");
+const { finalView, placeOf, distanceOf } = require("./view");
 const { needsYouAction } = require("./lists");
+const { donorVisibleTo, exactAreaRegex } = require("../../utils/donorMatching");
 const { formatPktClock, pktDateKey } = require("../../utils/pkt");
 
 const { T } = timers;
 const MIN_UNITS = 2;
 const MAX_UNITS = 20;
+const CHECK_AT_ONCE = 20; // suggested donors checked in parallel
 const EXTEND_DAYS = Object.freeze([1, 2, 3]);
 const FINAL_STATUSES = Object.freeze(["fulfilled", "partially_fulfilled", "not_fulfilled"]);
 const COMPLETED = new Set([FINAL.COMPLETED_SEEKER_CONFIRMED, FINAL.COMPLETED_ADMIN_VERIFIED]);
@@ -429,39 +431,55 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
    * Donors who can take a request from this seeker now, for a new campaign or a
    * replacement. Never suggested (FD 11.3): donors already active with this seeker,
    * the donor who declined in the last 24h, committed, resting, unavailable and
-   * restricted donors (the requestability check). Ordered by Seekability (fewest
-   * open requests of either engine, D-23 / D-25) and then name.
+   * restricted donors (the requestability check). Donors in the request's city come
+   * first, then the rest of the province; within each, by Seekability (fewest open
+   * requests, D-23 / D-25) and then name.
+   *
+   * `requestId`: any request of this seeker. Its blood group and location are used, so
+   * the app never asks for them again. For a new request the app sends the blood group
+   * and `addressId`, the saved address the request will use.
    */
   async function suggestDonors({ seekerUserId, query = {} }) {
     const now = clock();
     let bloodGroup = String(query.bloodGroup || "").trim().toUpperCase();
     let city = String(query.city || "").trim();
     let province = String(query.province || "").trim();
+    let place = null;
     if (query.requestId) {
-      // A Streak campaign or an Appointment of this seeker (Find Another Donor)
+      // Add / Find Another Donor on a request of this seeker
       const request = await repo.getRequest(query.requestId);
-      if (!request || !sameId(request.seekerId, seekerUserId) || !["streak", "appointment"].includes(request.method)) return err(404, "NOT_FOUND");
+      if (!request || !sameId(request.seekerId, seekerUserId)) return err(404, "NOT_FOUND");
       bloodGroup = request.bloodGroup;
-      city = city || (request.location && request.location.city) || "";
-      province = province || (request.location && request.location.province) || "";
+      place = request.location;
+    } else if (query.addressId) {
+      place = await repo.getAddress(query.addressId, seekerUserId);
+      if (!place) return err(404, "NOT_FOUND");
+    }
+    if (place) {
+      city = place.city || "";
+      province = place.province || "";
     }
     if (!BLOOD_GROUPS.includes(bloodGroup)) return err(400, "INVALID_BLOOD_GROUP");
     const count = Math.min(Math.max(parseInt(query.count, 10) || 5, 1), MAX_UNITS);
     const skip = Math.min(Math.max(parseInt(query.skip, 10) || 0, 0), 200);
     const exclude = new Set(String(query.exclude || "").split(",").map((x) => x.trim()).filter(Boolean));
-    const candidates = await repo.listCandidateDonors({ seekerUserId, bloodGroup, city, province, limit: 200, now });
+    const coords = (place && place.coords) || {};
+    const near = { lat: coords.latitude, lng: coords.longitude, city };
+    const candidates = (await repo.listCandidateDonors({ seekerUserId, bloodGroup, city, province, limit: 200, now })).filter(
+      (d) => !exclude.has(String(d._id)) && donorVisibleTo(d, near),
+    );
     const checked = [];
-    for (const d of candidates) {
-      if (exclude.has(String(d._id))) continue;
-      const facts = await requestability.loadFacts(repo, { seekerUserId, donorId: d._id, now });
-      if (requestability.evaluate(facts, now).ok) checked.push(d);
+    for (let i = 0; i < candidates.length; i += CHECK_AT_ONCE) {
+      const batch = candidates.slice(i, i + CHECK_AT_ONCE);
+      const verdicts = await Promise.all(batch.map((d) => requestability.check(repo, { seekerUserId, donorId: d._id, now })));
+      checked.push(...batch.filter((_, k) => verdicts[k].ok));
     }
     const ids = checked.map((d) => d._id);
     const workload = await repo.countOpenCardsOfDonors(ids);
     const load = (d) => workload.get(String(d._id)) || { pending: 0, accepted: 0 };
     const openOf = (d) => load(d).pending + load(d).accepted;
-    // Highest Seekability first (= fewest open requests), then name
-    checked.sort((a, b) => openOf(a) - openOf(b) || String(a.fullName || "").localeCompare(String(b.fullName || "")));
+    const inCity = (d) => !!city && [d.district, d.city].some((x) => x && exactAreaRegex(city).test(x));
+    checked.sort((a, b) => Number(inCity(b)) - Number(inCity(a)) || openOf(a) - openOf(b) || String(a.fullName || "").localeCompare(String(b.fullName || "")));
     const page = checked.slice(skip, skip + count);
     return {
       ok: true,
@@ -472,6 +490,7 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
         bloodType: d.bloodType || "",
         district: d.district || d.city || "",
         province: d.province || "",
+        distance: distanceOf({ coords }, d),
         lifecycle: { openCardId: null, rejectionBlockUntil: null, ...load(d), open: openOf(d), seekability: seekability.seekabilityOf(d, openOf(d), now).percent },
       })),
       total: checked.length,
