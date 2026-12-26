@@ -378,7 +378,7 @@ const requestSchema = new mongoose.Schema(
 // Requests are never deleted automatically (owner decision D-3), so there is no TTL index.
 
 // --- Speed/scale indexes (additive only — no query behavior changes) ---
-// These mirror exactly what seekerSearchDonor.js, etc.
+// These mirror exactly what the donor queries
 // already filter/sort by. Without them Mongo does a full collection scan
 // on every search, which is fine with a handful of test donors but is
 // exactly what turns into multi-second "hanging" requests once the donor
@@ -399,6 +399,9 @@ donorSchema.index({ isFlagged: 1 }, { partialFilterExpression: { isFlagged: true
 donorSchema.index({ isOnline: -1, isAvailable: -1, _id: 1 });
 // Request-flow wave selection (voluntary, available, not blacklisted).
 donorSchema.index({ bloodType: 1, donorType: 1, isAvailable: 1, isBlacklisted: 1 });
+// Donors to ask, page by page (services/requestLifecycle/donorPages.js): walked in name
+// order. The area fields let the city be checked on the index, without reading donors.
+donorSchema.index({ bloodType: 1, fullName: 1, _id: 1, district: 1, province: 1 });
 requestSchema.index({ seekerId: 1, donorId: 1 });
 // Seeker list queries skip rows the seeker hid from their own list.
 requestSchema.index({ seekerId: 1, seekerHiddenAt: 1, createdAt: -1 });

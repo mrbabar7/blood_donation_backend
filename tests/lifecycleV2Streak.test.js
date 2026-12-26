@@ -475,10 +475,20 @@ test("suggested donors: never active with the seeker, committed, resting or bloc
   assert.deepEqual(r.donors.map((d) => d._id), [d4._id, d3._id]);
   assert.deepEqual(r.donors[1].lifecycle, { openCardId: null, rejectionBlockUntil: null, pending: 2, accepted: 0, open: 2, seekability: 80 });
   assert.ok(!r.donors.some((d) => ds.map((x) => x._id).includes(d._id)));
-  // Show More pages through the rest
-  const p2 = await must(w.svc.suggestDonors({ seekerUserId: w.seeker, query: { requestId: id, count: 1, skip: 1 } }));
-  assert.deepEqual(p2.donors.map((d) => d._id), [d3._id]);
-  assert.equal(p2.nextSkip, null);
+  // The next page goes on after the last donor, even when that donor was asked meanwhile
+  const p1 = await must(w.svc.suggestDonors({ seekerUserId: w.seeker, query: { requestId: id, count: 1 } }));
+  assert.deepEqual([p1.donors.map((d) => d._id), p1.total], [[d4._id], 2]);
+  await must(w.svc.createSimpleRequest({ seekerUserId: "s-a", body: { donorId: d4._id, bloodGroup: "O+" } }));
+  const p2 = await must(w.svc.suggestDonors({ seekerUserId: w.seeker, query: { requestId: id, count: 1, cursor: p1.nextCursor } }));
+  assert.ok(p2.donors.every((d) => [d3._id, d4._id].includes(d._id)));
+  assert.equal(p2.total, null);
+  const p3 = await must(w.svc.suggestDonors({ seekerUserId: w.seeker, query: { requestId: id, count: 5, cursor: p2.nextCursor } }));
+  assert.equal(p3.donors.at(-1)._id, d3._id);
+  assert.equal(p3.nextCursor, null);
+  // A cursor belongs to one list: not to another blood group, nor to a made-up value
+  for (const query of [{ bloodGroup: "A+", cursor: p1.nextCursor }, { requestId: id, cursor: "nonsense" }]) {
+    assert.equal((await w.svc.suggestDonors({ seekerUserId: w.seeker, query })).code, "INVALID_CURSOR");
+  }
   // Without a campaign yet (the create flow): by blood group
   const fresh = await must(w.svc.suggestDonors({ seekerUserId: "user-new", query: { bloodGroup: "O+", count: 20 } }));
   assert.ok(fresh.donors.length >= 4);
@@ -496,8 +506,9 @@ test("suggested donors for a Simple Request: its own blood group and place, near
   place(5, { bloodType: "A+", district: "Lahore" });
   // Shares their profile with nearby seekers only, and is far away
   place(6, { visibilityScope: "nearby", district: "Karachi", location: { latitude: 24.86, longitude: 67.01 } });
+  const sameProvince = place(7, { district: "Multan", province: "Punjab" });
   const r = await must(w.svc.suggestDonors({ seekerUserId: w.seeker, query: { requestId: card.requestId, bloodGroup: "A+", city: "Karachi" } }));
-  assert.deepEqual(r.donors.map((d) => d._id), [local._id, shy._id, "donor2"]);
+  assert.deepEqual(r.donors.map((d) => d._id), [local._id, shy._id, sameProvince._id]);
   assert.ok(r.donors[0].distance.km > 0 && r.donors[0].distance.km < 3);
   assert.equal(r.donors[1].distance.km, null);
   assert.ok(r.donors[1].distance.band);

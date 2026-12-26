@@ -3,7 +3,7 @@
 // decides *which* donors a page contains can be unit-tested without MongoDB
 // (see tests/nearbyDonors.test.js).
 //
-// Result order (identical to the existing /seeker/search live-location mode):
+// Result order:
 //   1. "geo"  segment - donors that have saved GPS, nearest first
 //   2. "area" segment - donors with no GPS found by province/district
 //                       (reverse-geocoded from the seeker's fix), online first
@@ -267,7 +267,7 @@ function areaSegmentFilter(p, ctx) {
   delete q.$and;
 
   if (p.seeker) {
-    // Mirrors /seeker/search: only donors with no coordinates, located by the
+    // Only donors with no coordinates, located by the
     // reverse-geocoded province/district - and only when the seeker didn't
     // already choose their own province/city (an explicit choice wins).
     q["location.latitude"] = null;
@@ -314,8 +314,7 @@ function donorTypeFields(donor) {
 }
 
 // Explicit allow-list: the card never needs the donor's raw GPS, e-mail or
-// phone. (The older /seeker/search returns the whole document, including the
-// exact coordinates of donors who switched "Show exact distance" off.)
+// phone.
 function shapeNearbyDonor(donor, { now, distanceKmValue }) {
   // Single shared rule (utils/donorAvailability.js): resting while the stored
   // window is in the future, and a window that already ended is treated as

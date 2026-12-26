@@ -46,7 +46,7 @@ function createAvailabilityAlerts({ store, check, inApp, push, clock = () => new
     // The In-App record first, once per alert: a retry after a crash finds it and
     // only marks the alert as used up. A Push that fails loses nothing.
     const text = TEXT[(await store.languageOf(row.seekerId)) === "ur" ? "ur" : "en"];
-    const { created } = await inApp.recordOnce({
+    const { created, id } = await inApp.recordOnce({
       userId: row.seekerId,
       eventKey: `availability:${row._id}:${new Date(row.subscribedAt).getTime()}`,
       category: "status",
@@ -57,8 +57,9 @@ function createAvailabilityAlerts({ store, check, inApp, push, clock = () => new
     });
     await store.markDelivered(row._id, row.subscribedAt, clock());
     if (!created) return false;
-    push.emitInApp(row.seekerId, { type: "donor_available", link });
-    await push.pushTo(row.seekerId, { title: text.title, message: text.push, category: "status", data: { type: "donor_available", link } });
+    const data = { type: "donor_available", link };
+    push.emitInApp(row.seekerId, { _id: id, userId: String(row.seekerId), category: "status", title: text.title, message: text.inApp(donor.fullName), link, isRead: false, createdAt: clock(), data, ...data, priority: "normal", pushCategory: "status" });
+    await push.pushTo(row.seekerId, { title: text.title, message: text.push, category: "status", data });
     return true;
   }
 

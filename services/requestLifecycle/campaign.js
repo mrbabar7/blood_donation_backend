@@ -14,16 +14,15 @@ const timers = require("./timers");
 const requestability = require("./requestability");
 const notifications = require("./notifications");
 const seekability = require("./seekability");
+const donorPages = require("./donorPages");
 const { STAGE, FINAL } = require("./statuses");
 const { finalView, placeOf, distanceOf } = require("./view");
 const { needsYouAction } = require("./lists");
-const { donorVisibleTo, exactAreaRegex } = require("../../utils/donorMatching");
 const { formatPktClock, pktDateKey } = require("../../utils/pkt");
 
 const { T } = timers;
 const MIN_UNITS = 2;
 const MAX_UNITS = 20;
-const CHECK_AT_ONCE = 20; // suggested donors checked in parallel
 const EXTEND_DAYS = Object.freeze([1, 2, 3]);
 const FINAL_STATUSES = Object.freeze(["fulfilled", "partially_fulfilled", "not_fulfilled"]);
 const COMPLETED = new Set([FINAL.COMPLETED_SEEKER_CONFIRMED, FINAL.COMPLETED_ADMIN_VERIFIED]);
@@ -81,7 +80,7 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
     const row = { title, message, data };
     const { created, id } = await inApp.recordOnce({ userId: request.seekerId, eventKey, ...row });
     if (!created || !push) return;
-    push.emitInApp(request.seekerId, { _id: id, userId: String(request.seekerId), eventKey, category: "lifecycle", link: "", isRead: false, createdAt: new Date(), ...row });
+    push.emitInApp(request.seekerId, { _id: id, userId: String(request.seekerId), eventKey, category: "lifecycle", link: "", isRead: false, createdAt: new Date(), ...row, priority: notifications.priorityOf(event, "seeker", notifications.CAMPAIGN_EVENTS[event].push), pushCategory: "requests" });
     if (notifications.CAMPAIGN_EVENTS[event].push) await push.pushTo(request.seekerId, { title, message, category: "requests", data });
   }
 
@@ -428,16 +427,15 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
 
   // ---------------------------------------------------------------- suggested donors (H.3, H.4)
   /**
-   * Donors who can take a request from this seeker now, for a new campaign or a
-   * replacement. Never suggested (FD 11.3): donors already active with this seeker,
-   * the donor who declined in the last 24h, committed, resting, unavailable and
-   * restricted donors (the requestability check). Donors in the request's city come
-   * first, then the rest of the province; within each, by Seekability (fewest open
-   * requests, D-23 / D-25) and then name.
+   * A page of the donors who can take a request from this seeker now, for a new request,
+   * another donor or a replacement. Never listed (FD 11.3): donors already active with
+   * this seeker, the donor who declined in the last 24h, committed, resting, unavailable
+   * and restricted donors. The order and the paging are in donorPages.js.
    *
    * `requestId`: any request of this seeker. Its blood group and location are used, so
    * the app never asks for them again. For a new request the app sends the blood group
-   * and `addressId`, the saved address the request will use.
+   * and `addressId`, the saved address the request will use. `cursor`: the `nextCursor`
+   * of the page before; it is refused for another request, blood group or place.
    */
   async function suggestDonors({ seekerUserId, query = {} }) {
     const now = clock();
@@ -460,41 +458,27 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
       province = place.province || "";
     }
     if (!BLOOD_GROUPS.includes(bloodGroup)) return err(400, "INVALID_BLOOD_GROUP");
-    const count = Math.min(Math.max(parseInt(query.count, 10) || 5, 1), MAX_UNITS);
-    const skip = Math.min(Math.max(parseInt(query.skip, 10) || 0, 0), 200);
-    const exclude = new Set(String(query.exclude || "").split(",").map((x) => x.trim()).filter(Boolean));
     const coords = (place && place.coords) || {};
-    const near = { lat: coords.latitude, lng: coords.longitude, city };
-    const candidates = (await repo.listCandidateDonors({ seekerUserId, bloodGroup, city, province, limit: 200, now })).filter(
-      (d) => !exclude.has(String(d._id)) && donorVisibleTo(d, near),
-    );
-    const checked = [];
-    for (let i = 0; i < candidates.length; i += CHECK_AT_ONCE) {
-      const batch = candidates.slice(i, i + CHECK_AT_ONCE);
-      const verdicts = await Promise.all(batch.map((d) => requestability.check(repo, { seekerUserId, donorId: d._id, now })));
-      checked.push(...batch.filter((_, k) => verdicts[k].ok));
-    }
-    const ids = checked.map((d) => d._id);
-    const workload = await repo.countOpenCardsOfDonors(ids);
-    const load = (d) => workload.get(String(d._id)) || { pending: 0, accepted: 0 };
-    const openOf = (d) => load(d).pending + load(d).accepted;
-    const inCity = (d) => !!city && [d.district, d.city].some((x) => x && exactAreaRegex(city).test(x));
-    checked.sort((a, b) => Number(inCity(b)) - Number(inCity(a)) || openOf(a) - openOf(b) || String(a.fullName || "").localeCompare(String(b.fullName || "")));
-    const page = checked.slice(skip, skip + count);
+    const spec = { seekerUserId, bloodGroup, city, province, near: { lat: coords.latitude, lng: coords.longitude }, now };
+    const after = donorPages.decodeCursor(spec, query.cursor);
+    if (after === undefined) return err(400, "INVALID_CURSOR");
+    const { rows, more, total } = await repo.pageDonorsToAsk(spec, { after, take: donorPages.parseCount(query.count) });
+    const last = rows[rows.length - 1];
     return {
       ok: true,
       status: 200,
-      donors: page.map((d) => ({
+      donors: rows.map(({ donor: d, pending, accepted }) => ({
         _id: String(d._id),
         fullName: d.fullName || "",
         bloodType: d.bloodType || "",
-        district: d.district || d.city || "",
+        district: d.district || "",
         province: d.province || "",
         distance: distanceOf({ coords }, d),
-        lifecycle: { openCardId: null, rejectionBlockUntil: null, ...load(d), open: openOf(d), seekability: seekability.seekabilityOf(d, openOf(d), now).percent },
+        lifecycle: { openCardId: null, rejectionBlockUntil: null, pending, accepted, open: pending + accepted, seekability: seekability.seekabilityOf(d, pending + accepted, now).percent },
       })),
-      total: checked.length,
-      nextSkip: skip + count < checked.length ? skip + count : null,
+      // Donors on all pages, sent with the first page only; null when unknown
+      total,
+      nextCursor: more ? donorPages.encodeCursor(spec, { tier: last.tier, open: last.pending + last.accepted, name: last.donor.fullName || "", id: last.donor._id }) : null,
     };
   }
 
