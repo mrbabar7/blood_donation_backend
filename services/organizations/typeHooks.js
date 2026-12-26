@@ -16,16 +16,17 @@ const HOOKS = {
   },
 };
 
-async function closeWaiting(org, reason, { now = Date.now() } = {}) {
+// `held` also closes requests with blood set aside, which otherwise stay for collection.
+async function closeWaiting(org, reason, { now = Date.now(), held = false } = {}) {
   const mod = org && HOOKS[org.type] && HOOKS[org.type]();
   if (!mod) return 0;
-  return mod.closeWaiting(org._id, reason, { now });
+  return mod.closeWaiting(org._id, reason, { now, held });
 }
 
-async function closeForBranch(org, branchId, reason, { now = Date.now() } = {}) {
+async function closeForBranch(org, branchId, reason, { now = Date.now(), held = false } = {}) {
   const mod = org && HOOKS[org.type] && HOOKS[org.type]();
   if (!mod) return 0;
-  return mod.closeForBranch(branchId, reason, { now });
+  return mod.closeForBranch(branchId, reason, { now, held });
 }
 
 module.exports = { closeWaiting, closeForBranch };

@@ -36,6 +36,8 @@ const organizationSchema = new mongoose.Schema(
       at: { type: Date, default: null },
       // The admin who suspended it; a different admin reinstates (separation of duties).
       by: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      // Blood banks: blood already held may not be handed over either (a safety problem).
+      stopCollections: { type: Boolean, default: false },
     },
   },
   { timestamps: true },

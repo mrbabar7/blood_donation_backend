@@ -13,6 +13,8 @@ const invitationSchema = new mongoose.Schema(
     targetName: { type: String, default: "" },
     role: { type: String, enum: INVITABLE_ROLES, required: true },
     branchIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    // As in organizationMembershipModel.js.
+    branchRoles: { type: [{ _id: false, branchId: { type: mongoose.Schema.Types.ObjectId, required: true }, role: { type: String, enum: INVITABLE_ROLES, required: true } }], default: [] },
     status: { type: String, enum: INVITATION_STATUSES, default: "pending" },
     invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     invitedByName: { type: String, default: "" },

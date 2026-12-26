@@ -58,6 +58,38 @@ async function cleanBranches(org, actorMembership, branchIds) {
   return list.map((b) => new mongoose.Types.ObjectId(b));
 }
 
+const plainRoles = (list) => (list || []).map((r) => ({ branchId: String(r.branchId), role: r.role }));
+
+/**
+ * The role and branches in `body`: one role (`role`, `branchIds`), or a role for each branch
+ * (`branchRoles`). `current` fills in what an edit leaves out.
+ */
+async function cleanAccess(org, membership, body, current = null) {
+  const mayGive = manageableRoles(membership.role, org.type);
+  const check = (role) => {
+    if (!mayGive.includes(role)) {
+      throw new ApplicationError(403, "NOT_ALLOWED", role === "owner" ? "Ownership moves only through an ownership transfer." : "Your role can't give this role.", { role: "Choose another role." });
+    }
+    return role;
+  };
+  if (Array.isArray(body.branchRoles) && body.branchRoles.length) {
+    if (!perBranchRoles(org)) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { branchRoles: "Choose one role for all branches." });
+    const rows = body.branchRoles.map((r) => ({ branchId: String((r && r.branchId) || ""), role: check(String((r && r.role) || "")) }));
+    if (new Set(rows.map((r) => r.branchId)).size !== rows.length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { branchRoles: "Choose one role for each branch." });
+    const branchIds = await cleanBranches(org, membership, rows.map((r) => r.branchId));
+    const roles = rows.map((r) => r.role);
+    // The same role everywhere is kept in the simple form.
+    return new Set(roles).size === 1 ? { role: roles[0], branchIds, branchRoles: [] } : { role: members.leastRole(roles), branchIds, branchRoles: rows.map((r, i) => ({ branchId: branchIds[i], role: r.role })) };
+  }
+  if (current && body.role === undefined && body.branchIds === undefined) return { role: current.role, branchIds: current.branchIds || [], branchRoles: current.branchRoles || [] };
+  const role = check(String((body.role === undefined && current ? current.role : body.role) || ""));
+  const branchIds = body.branchIds === undefined && current ? current.branchIds || [] : await cleanBranches(org, membership, body.branchIds);
+  return { role, branchIds, branchRoles: [] };
+}
+
+/** Different roles at different branches belong to the new Blood Bank. */
+const perBranchRoles = (org) => org.type === "bloodbank" && require("../bloodBank/switch").isOn();
+
 /** True if a branch-limited manager covers every branch of the member. */
 function withinScope(actorMembership, targetBranchIds) {
   const mine = actorMembership.branchIds || [];
@@ -79,6 +111,7 @@ function invitationView(inv, org, { now = Date.now() } = {}) {
     targetName: inv.targetName,
     role: inv.role,
     branchIds: (inv.branchIds || []).map(String),
+    branchRoles: plainRoles(inv.branchRoles),
     status: expired(inv, now) ? "expired" : inv.status,
     invitedByName: inv.invitedByName,
     expiresAt: inv.expiresAt,
@@ -90,11 +123,14 @@ function invitationView(inv, org, { now = Date.now() } = {}) {
 
 async function list(user, orgId, { now = Date.now() } = {}) {
   const { membership, org } = await members.requireOrgPermission(user._id, orgId, "org.view");
-  const canManage = members.roleCan(membership.role, "staff.manage");
+  // Who this member may manage: with a role per branch, only as a manager and only there.
+  const manager = members.limitTo(membership, "staff.manage");
+  const canManage = !!manager;
   const ms = await Membership.find({ organizationId: org._id, status: "active" }).sort({ createdAt: 1 }).lean();
   const users = await User.find({ _id: { $in: ms.map((m) => m.userId) } }).select("name email phone").lean();
   const roleOrder = { owner: 0, manager: 1, inventory_officer: 2, front_desk: 3, dispatcher: 2, driver: 3, coordinator: 2, reception: 3 };
-  const can = manageableRoles(membership.role, org.type);
+  const can = manager ? manageableRoles(manager.role, org.type) : [];
+  const mayEdit = (x) => canManage && members.rolesOf(x).every((r) => can.includes(r)) && withinScope(manager, x.branchIds);
   const rows = ms
     .map((m) => {
       const u = users.find((x) => same(x._id, m.userId)) || {};
@@ -108,18 +144,19 @@ async function list(user, orgId, { now = Date.now() } = {}) {
         phone: canManage || you ? u.phone || "" : "",
         role: m.role,
         branchIds: (m.branchIds || []).map(String),
+        branchRoles: plainRoles(m.branchRoles),
         since: m.createdAt,
         you,
-        canEdit: !you && can.includes(m.role) && withinScope(membership, m.branchIds),
+        canEdit: !you && mayEdit(m),
       };
     })
     .sort((a, b) => roleOrder[a.role] - roleOrder[b.role] || new Date(a.since) - new Date(b.since));
   let invitations = [];
   if (canManage) {
     const inv = await Invitation.find({ organizationId: org._id, status: "pending" }).sort({ createdAt: -1 }).lean();
-    invitations = inv.filter((i) => !expired(i, now)).map((i) => ({ ...invitationView(i, org, { now }), canCancel: can.includes(i.role) && withinScope(membership, i.branchIds) }));
+    invitations = inv.filter((i) => !expired(i, now)).map((i) => ({ ...invitationView(i, org, { now }), canCancel: mayEdit(i) }));
   }
-  return { members: rows, invitations, canManage, assignableRoles: can, organizationType: org.type, roles: ["owner", "manager", ...(members.STAFF_ROLES[org.type] || members.STAFF_ROLES.bloodbank)], yourBranchIds: (membership.branchIds || []).map(String) };
+  return { members: rows, invitations, canManage, assignableRoles: can, organizationType: org.type, roles: ["owner", "manager", ...(members.STAFF_ROLES[org.type] || members.STAFF_ROLES.bloodbank)], yourBranchIds: ((manager || membership).branchIds || []).map(String), perBranchRoles: perBranchRoles(org) };
 }
 
 // ---- invitations -------------------------------------------------------------------------
@@ -127,11 +164,7 @@ async function list(user, orgId, { now = Date.now() } = {}) {
 async function invite(user, orgId, body = {}, { now = Date.now() } = {}) {
   const { membership, org } = await members.requireOrgPermission(user._id, orgId, "staff.manage");
   if (org.status !== "verified") throw new ApplicationError(423, "ORGANIZATION_SUSPENDED", "You can add staff again once the organization is active.");
-  const role = String(body.role || "");
-  if (!manageableRoles(membership.role, org.type).includes(role)) {
-    throw new ApplicationError(403, "NOT_ALLOWED", role === "owner" ? "Ownership moves only through an ownership transfer." : "Your role can't give this role.", { role: "Choose another role." });
-  }
-  const branchIds = await cleanBranches(org, membership, body.branchIds);
+  const { role, branchIds, branchRoles } = await cleanAccess(org, membership, body);
   const target = await require("./requests").findTargetUser(body.contact, { excludeUserId: user._id });
   const existing = await Membership.findOne({ organizationId: org._id, userId: target._id, status: "active" }).lean();
   if (existing) throw new ApplicationError(409, "ALREADY_MEMBER", "This person is already on your team.", { contact: "Already on your team." });
@@ -151,6 +184,7 @@ async function invite(user, orgId, body = {}, { now = Date.now() } = {}) {
       targetName: target.name || "",
       role,
       branchIds,
+      branchRoles,
       invitedBy: user._id,
       invitedByName: nameOf(user),
       expiresAt: new Date(now + INVITE_DAYS * 24 * 3600 * 1000),
@@ -169,7 +203,7 @@ async function cancelInvitation(user, orgId, invitationId, { now = Date.now() } 
   if (!isId(invitationId)) throw new ApplicationError(404, "NOT_FOUND", "Invitation not found.");
   const inv = await Invitation.findOne({ _id: invitationId, organizationId: org._id }).lean();
   if (!inv) throw new ApplicationError(404, "NOT_FOUND", "Invitation not found.");
-  if (!manageableRoles(membership.role, org.type).includes(inv.role) || !withinScope(membership, inv.branchIds)) {
+  if (!members.rolesOf(inv).every((r) => manageableRoles(membership.role, org.type).includes(r)) || !withinScope(membership, inv.branchIds)) {
     throw new ApplicationError(403, "NOT_ALLOWED", "Your role can't cancel this invitation.");
   }
   const done = await Invitation.findOneAndUpdate({ _id: inv._id, status: "pending" }, { $set: { status: "cancelled", answeredAt: new Date(now) } }, { new: true }).lean();
@@ -213,7 +247,7 @@ async function accept(user, invitationId, { now = Date.now() } = {}) {
   }
   await Membership.findOneAndUpdate(
     { organizationId: org._id, userId: user._id },
-    { $set: { role: inv.role, branchIds: inv.branchIds || [], status: "active", revokedAt: null, revokedReason: "" } },
+    { $set: { role: inv.role, branchIds: inv.branchIds || [], branchRoles: inv.branchRoles || [], status: "active", revokedAt: null, revokedReason: "" } },
     { upsert: true, new: true, setDefaultsOnInsert: true },
   );
   await activity.record({ organizationId: org._id, type: "member_joined", actor: user, data: { role: inv.role } });
@@ -238,7 +272,7 @@ async function loadTarget(user, orgId, membershipId) {
   const target = await Membership.findOne({ _id: membershipId, organizationId: org._id, status: "active" }).lean();
   if (!target) throw new ApplicationError(404, "NOT_FOUND", "Team member not found.");
   if (same(target.userId, user._id)) throw new ApplicationError(403, "NOT_ALLOWED", "You can't change your own role. Ask the owner.");
-  if (!manageableRoles(membership.role, org.type).includes(target.role) || !withinScope(membership, target.branchIds)) {
+  if (!members.rolesOf(target).every((r) => manageableRoles(membership.role, org.type).includes(r)) || !withinScope(membership, target.branchIds)) {
     throw new ApplicationError(403, "NOT_ALLOWED", target.role === "owner" ? "The owner can only change through an ownership transfer." : "Your role can't change this team member.");
   }
   return { membership, org, target };
@@ -251,22 +285,21 @@ function refuseIfOnTrip(m) {
 
 async function update(user, orgId, membershipId, body = {}) {
   const { membership, org, target } = await loadTarget(user, orgId, membershipId);
-  const role = body.role === undefined ? target.role : String(body.role);
+  const { role, branchIds, branchRoles } = await cleanAccess(org, membership, body, target);
   if (role !== target.role) refuseIfOnTrip(target);
-  if (!manageableRoles(membership.role, org.type).includes(role)) throw new ApplicationError(403, "NOT_ALLOWED", "Your role can't give this role.", { role: "Choose another role." });
-  const branchIds = body.branchIds === undefined ? target.branchIds || [] : await cleanBranches(org, membership, body.branchIds);
   // Optimistic: only if nobody changed the member in between.
   const done = await Membership.findOneAndUpdate(
     { _id: target._id, status: "active", role: target.role, updatedAt: target.updatedAt },
-    { $set: { role, branchIds } },
+    { $set: { role, branchIds, branchRoles } },
     { new: true },
   ).lean();
   if (!done) throw new ApplicationError(409, "STALE", "This team member changed since you opened the list. Reload it.");
-  const changedRole = role !== target.role;
+  const mixed = branchRoles.length > 0;
+  const changedRole = !mixed && (role !== target.role || members.hasBranchRoles(target));
   await activity.record({ organizationId: org._id, type: "member_changed", actor: user, data: { role, previousRole: target.role } });
   const u = await User.findById(target.userId).select("name").lean();
-  await tell(target.userId, "Your role changed", changedRole ? `You are now ${roleLabel(role)} at ${orgName(org)}.` : `Your branches at ${orgName(org)} changed.`, `/organization/org/${org._id}`, org._id);
-  return { id: String(done._id), name: (u && u.name) || "", role: done.role, branchIds: (done.branchIds || []).map(String) };
+  await tell(target.userId, "Your role changed", mixed ? `Your roles at the branches of ${orgName(org)} changed.` : changedRole ? `You are now ${roleLabel(role)} at ${orgName(org)}.` : `Your branches at ${orgName(org)} changed.`, `/organization/org/${org._id}`, org._id);
+  return { id: String(done._id), name: (u && u.name) || "", role: done.role, branchIds: (done.branchIds || []).map(String), branchRoles: plainRoles(done.branchRoles) };
 }
 
 async function remove(user, orgId, membershipId, { now = Date.now() } = {}) {

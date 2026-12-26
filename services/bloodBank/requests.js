@@ -22,7 +22,7 @@ const { isBlockedBetween } = require("../../utils/blocks");
 const { once, run } = require("./transaction");
 const { ready } = require("./switch");
 const { DAY, invalid, text } = require("./rules");
-const { mayServe, requireServing } = require("./serving");
+const { mayServe, requireServing, collectionsStopped } = require("./serving");
 const settings = require("./settings");
 const holds = require("./holds");
 const alerts = require("./alerts");
@@ -139,6 +139,8 @@ function requesterView(r, branch = null) {
   };
 }
 
+// What staff may still do with blood that is already held when the bank may not serve.
+const FINISHING = ["ready", "handover", "change", "decline"];
 const ACTIONS = {
   sent: ["open", "hold", "ask", "decline"],
   checking: ["hold", "ask", "decline"],
@@ -151,13 +153,14 @@ const ACTIONS = {
  * For staff. Those who answer requests see how to reach the person; the stock officer sees
  * only what blood is needed. Never the code: the person shows it at the counter.
  */
-function staffView(r, { canManage, canAct, now }) {
+function staffView(r, { canManage, canAct, canFinish, now }) {
+  const may = (a) => canAct || (canFinish && RESERVED.includes(r.status) && FINISHING.includes(a));
   const base = {
     id: String(r._id), number: r.number, branchId: String(r.branchId), bloodGroup: r.bloodGroup, component: r.component, units: r.units, urgency: r.urgency, neededOn: r.neededOn,
     status: r.status, open: r.open, stage: WAITING.includes(r.status) ? "request" : RESERVED.includes(r.status) ? "reservation" : "closed",
     sentAt: r.createdAt, openedAt: r.openedAt, dueAt: r.dueAt, heldUnits: r.heldUnits, heldComponent: r.heldComponent, heldAt: r.heldAt, holdUntil: r.holdUntil,
     collectedUnits: r.collectedUnits, closedAt: r.closedAt, closedReason: r.closedReason,
-    actions: canAct ? ACTIONS[r.status] || [] : [],
+    actions: (ACTIONS[r.status] || []).filter(may),
   };
   if (!canManage) return base;
   const reachable = r.open || (r.closedAt && now - r.closedAt < (r.limits.contactDays || 30) * DAY);
@@ -312,10 +315,12 @@ function editContact(user, id, body = {}, { key, now = Date.now() } = {}) {
 
 // ---- staff --------------------------------------------------------------------------------
 
-const abilities = ({ membership, org }) => {
-  const canManage = members.roleCan(membership.role, "reservations.manage");
-  return { canManage, canAct: canManage && org.status === "verified" };
+/** What this member may do: at the request's branch, or at any of theirs without one. */
+const abilities = ({ membership, org }, branch = null) => {
+  const canManage = members.can(membership, "reservations.manage", { branchId: branch && branch._id });
+  return { canManage, canAct: canManage && org.status === "verified" && !collectionsStopped(org, branch), canFinish: canManage && !collectionsStopped(org, branch) };
 };
+const abilitiesAt = async (ctx, r) => abilities(ctx, await Branch.findById(r.branchId).select("pauses").lean());
 
 async function staffAccess(user, orgId, id, permission) {
   await ready();
@@ -344,9 +349,11 @@ async function list(user, orgId, { branchId = null, tab = "waiting", page = 1, n
     Request.aggregate([{ $match: { ...scope, open: true } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
   ]);
   const can = abilities(ctx);
+  const branches = await Branch.find({ _id: { $in: rows.map((r) => r.branchId) } }).select("pauses").lean();
+  const at = (r) => abilities(ctx, branches.find((b) => String(b._id) === String(r.branchId)));
   const n = (s) => (counts.find((c) => c._id === s) || {}).n || 0;
   return {
-    items: rows.slice(0, PAGE).map((r) => staffView(r, { ...can, now })),
+    items: rows.slice(0, PAGE).map((r) => staffView(r, { ...at(r), now })),
     page: p, hasMore: rows.length > PAGE, ...can,
     counts: { waiting: n("sent") + n("checking"), needs_info: n("needs_info"), held: n("held"), ready: n("ready") },
     declineReasons: DECLINE_REASONS,
@@ -364,7 +371,7 @@ async function get(user, orgId, id, { now = Date.now() } = {}) {
   await closeDueWhere({ _id: id }, { now });
   const r = await Request.findById(id).lean();
   const bags = RESERVED.includes(r.status) ? await bagViews(await Unit.find({ holdId: r.holdId, state: "held" }).sort({ expiresAt: 1, _id: 1 }).lean()) : [];
-  return { request: staffView(r, { ...abilities(ctx), now }), bags, holdMinutes: r.limits.holdMinutes, maxHoldMinutes: r.limits.maxHoldMinutes, declineReasons: DECLINE_REASONS };
+  return { request: staffView(r, { ...(await abilitiesAt(ctx, r)), now }), bags, holdMinutes: r.limits.holdMinutes, maxHoldMinutes: r.limits.maxHoldMinutes, declineReasons: DECLINE_REASONS };
 }
 
 /** Bags that could be held for this request, earliest expiry first. */
@@ -381,15 +388,20 @@ async function bagsFor(user, orgId, id, { component, minutes, now = Date.now() }
   return { bags: await bagViews(rows.slice(0, 100)), more: rows.length > 100 };
 }
 
-/** A step taken by staff. */
+/** A step taken by staff. Finishing steps stay possible while the bank may not serve. */
 async function staff(user, orgId, id, name, input, { key, now, from, activityType }, work) {
-  const ctx = await staffAccess(user, orgId, id, "reservations.manage");
+  const finishing = FINISHING.includes(name);
+  const ctx = await staffAccess(user, orgId, id, finishing ? "reservations.finish" : "reservations.manage");
   const { r, replayed } = await perform({ user, key, now, action: name, input, requestId: String(id) }, async (session) => {
     const req = await take(session, { _id: id, organizationId: ctx.org._id }, from, now);
+    if (finishing && name !== "decline") {
+      const [org, branch] = [await Organization.findById(req.organizationId).session(session).lean(), await Branch.findById(req.branchId).session(session).lean()];
+      if (collectionsStopped(org, branch)) throw new ApplicationError(423, "COLLECTIONS_STOPPED", "The platform has stopped collections here. This blood can't be handed over.");
+    }
     return { request: await work(session, req) };
   });
   if (!replayed && activityType) await log(r, activityType, user, r.heldUnits ? { heldUnits: r.heldUnits } : {});
-  return { request: staffView(r, { ...abilities(ctx), now }), replayed };
+  return { request: staffView(r, { ...(await abilitiesAt(ctx, r)), now }), replayed };
 }
 
 /** Someone at the bank is looking at it. It promises nothing. */
@@ -456,6 +468,8 @@ function change(user, orgId, id, body = {}, { key, now = Date.now() } = {}) {
     removeTo: body.removeTo === undefined ? "free" : String(body.removeTo), reason: text(body.reason, 60), note: text(body.note, 300),
   };
   return staff(user, orgId, id, "change", input, { key, now, from: RESERVED, activityType: "blood_request_bags_changed" }, async (session, r) => {
+    // Taking a bag out is always possible. Putting one in is a new promise.
+    if (input.addUnitIds.length || input.addUnits) await requireServing(r.branchId, now, session);
     const h = await holds.change(session, { requestId: r._id, organizationId: r.organizationId, ...input, actor: user, now });
     if (h.units > r.units) throw invalid({ addUnits: `Only ${r.units} bag(s) were asked for.` });
     return save(session, r, "bags_changed", { status: h.added ? "held" : r.status, set: { heldUnits: h.units }, by: "staff", user, now, reason: input.reason, note: input.note, units: h.units });
@@ -541,12 +555,17 @@ async function closeDueWhere(filter = {}, { now = Date.now(), limit = 200 } = {}
   return forEachOne(due.map((r) => r._id), (id) => closeDue(id, now));
 }
 
-/** Closes requests nobody can answer any more. Bags already held stay for collection. */
-async function closeWaitingWhere(filter, reason, { now = Date.now() } = {}) {
-  const rows = await Request.find({ ...filter, status: { $in: WAITING } }).select("_id").lean();
+/**
+ * Closes requests nobody can answer any more. Bags already held stay for collection, unless
+ * `held` says that must stop too: then they go back to stock in the same step.
+ */
+async function closeWaitingWhere(filter, reason, { now = Date.now(), held = false } = {}) {
+  const status = { $in: held ? [...WAITING, ...RESERVED] : WAITING };
+  const rows = await Request.find({ ...filter, status }).select("_id").lean();
   return forEachOne(rows.map((r) => r._id), async (id) => {
     const done = await run(async (session) => {
-      const r = await Request.findOne({ _id: id, status: { $in: WAITING } }).session(session).lean();
+      const r = await Request.findOne({ _id: id, status }).session(session).lean();
+      if (r && RESERVED.includes(r.status)) await holds.release(session, { requestId: r._id, organizationId: r.organizationId, reason, actor: null, now });
       return r && save(session, r, "bank_closed", { status: "not_provided", set: closing(now, reason), by: "system", now, reason });
     });
     if (done) alerts.flush(done._id, now);
@@ -609,10 +628,10 @@ async function remindDue({ now = Date.now(), limit = 500 } = {}) {
 /** Every minute: overdue requests, and requests at a branch that may no longer serve. */
 async function runDue({ now = Date.now() } = {}) {
   let closed = await closeDueWhere({}, { now, limit: 1000 });
-  for (const branchId of await Request.distinct("branchId", { status: { $in: WAITING } })) {
+  for (const branchId of await Request.distinct("branchId", { open: true })) {
     const branch = await Branch.findById(branchId).lean();
     const org = branch && (await Organization.findById(branch.organizationId).lean());
-    if (!mayServe(org, branch, now)) closed += await closeWaitingWhere({ branchId }, "bank_unavailable", { now });
+    if (!mayServe(org, branch, now)) closed += await closeWaitingWhere({ branchId }, "bank_unavailable", { now, held: collectionsStopped(org, branch) });
   }
   return closed;
 }

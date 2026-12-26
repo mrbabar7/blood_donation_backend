@@ -15,6 +15,7 @@ const Movement = require("../../models/inventoryMovementModel");
 const User = require("../../models/userMode");
 const activity = require("./activity");
 const v = require("./validation");
+const pause = require("./branchPause");
 const { ApplicationError } = require("./applications");
 const { isPublicListing } = require("./listing");
 
@@ -202,6 +203,7 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
         hasUnits: byGroup.length > 0,
         unitsByGroup: Object.fromEntries(byGroup.map((u) => [u._id.g, u.units])),
         closedReason: b.closedReason || "",
+        ...pause.view(b, { platform: true }),
       };
     }),
     team: memberships.map((m) => {
@@ -213,6 +215,7 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
         phone: u.phone || "",
         role: m.role,
         branchIds: (m.branchIds || []).map(String),
+        branchRoles: (m.branchRoles || []).map((r) => ({ branchId: String(r.branchId), role: r.role })),
         since: m.createdAt,
       };
     }),

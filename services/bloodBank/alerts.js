@@ -45,7 +45,7 @@ function alertsOf(type, before, after) {
     case "extended": return [person("extended")];
     case "collected": return [person("collected")];
     case "declined": return [person(wasReserved ? "not_held_any_more" : "declined")];
-    case "bank_closed": return [person("bank_unavailable")];
+    case "bank_closed": return [person(wasReserved ? "not_held_any_more" : "bank_unavailable")];
     case "not_answered": return after.closedReason === "no_reply_to_bank" ? [person("no_reply")] : [person("not_answered"), staff("missed")];
     case "not_collected": return [person("not_collected"), staff("not_collected")];
     default: return [];
@@ -69,8 +69,8 @@ const queue = (session, type, before, after, now) => add(session, after._id, ale
 
 /** Everyone who may answer requests at the branch, except those the person has blocked or who blocked them. */
 async function staffOf(r) {
-  const list = await Membership.find({ organizationId: r.organizationId, status: "active" }).select("userId role branchIds").lean();
-  const ids = list.filter((m) => members.roleCan(m.role, "reservations.manage", "bloodbank") && members.coversBranch(m, r.branchId)).map((m) => m.userId);
+  const list = await Membership.find({ organizationId: r.organizationId, status: "active" }).select("userId role branchIds branchRoles").lean();
+  const ids = list.filter((m) => members.can(m, "reservations.manage", { branchId: r.branchId, type: "bloodbank" })).map((m) => m.userId);
   const blocks = await Block.find({ $or: [{ blockerId: r.userId, blockedId: { $in: ids } }, { blockedId: r.userId, blockerId: { $in: ids } }] }).lean();
   const blocked = new Set(blocks.flatMap((x) => [String(x.blockerId), String(x.blockedId)]));
   return ids.filter((id) => !blocked.has(String(id)));

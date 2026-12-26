@@ -85,9 +85,10 @@ async function accessFor(user, ctx, { as = null, now = Date.now() } = {}) {
     membership = await Membership.findOne({ userId, organizationId: ctx.organizationId, status: "active" }).lean();
     if (membership && members.coversBranch(membership, ctx.branchId)) {
       const type = ctx.orgType;
-      if (members.roleCan(membership.role, ctx.readPerm, type)) {
+      const at = { branchId: ctx.branchId, type };
+      if (members.can(membership, ctx.readPerm, at)) {
         side = "org";
-        canWriteRole = members.roleCan(membership.role, ctx.writePerm, type);
+        canWriteRole = members.can(membership, ctx.writePerm, at);
       } else if (ctx.kind === "ambulance_trip" && same(ctx.driverUserId, userId) && members.roleCan(membership.role, "trips.drive", type)) {
         side = "org";
         canWriteRole = true;
@@ -109,7 +110,7 @@ async function accessFor(user, ctx, { as = null, now = Date.now() } = {}) {
   else if (!contexts.inWritableWindow(ctx, now)) writeBlock = "CLOSED";
   else if (await OrgBlock.exists({ userId: ctx.userId, organizationId: ctx.organizationId })) writeBlock = "BLOCKED";
   else if (user.chatMutedUntil && new Date(user.chatMutedUntil).getTime() > now) writeBlock = "CHAT_MUTED";
-  return { side, membership, role: side === "user" ? "requester" : membership ? membership.role : "", canWrite: !writeBlock, writeBlock };
+  return { side, membership, role: side === "user" ? "requester" : membership ? members.roleAt(membership, ctx.branchId) : "", canWrite: !writeBlock, writeBlock };
 }
 
 async function conversationFor(user, id, opts = {}) {
@@ -285,13 +286,12 @@ async function delivered(user, id, { as = null, now = Date.now() } = {}) {
 async function orgAudience(conv, { reply = false } = {}) {
   const ctx = await contexts.loadContext(conv.kind, conv.refId);
   if (!ctx) return [];
-  const ms = await Membership.find({ organizationId: conv.organizationId, status: "active" }).select("userId role branchIds").lean();
+  const ms = await Membership.find({ organizationId: conv.organizationId, status: "active" }).select("userId role branchIds branchRoles").lean();
   const out = [];
   for (const m of ms) {
     if (same(m.userId, conv.userId)) continue;
-    if (!members.coversBranch(m, conv.branchId)) continue;
     const perm = reply ? ctx.writePerm : ctx.readPerm;
-    if (members.roleCan(m.role, perm, ctx.orgType)) out.push(m.userId);
+    if (members.can(m, perm, { branchId: conv.branchId, type: ctx.orgType })) out.push(m.userId);
   }
   if (ctx.kind === "ambulance_trip" && ctx.driverUserId && !out.some((u) => same(u, ctx.driverUserId))) {
     const driver = ms.find((m) => same(m.userId, ctx.driverUserId));
@@ -565,8 +565,12 @@ async function inbox(user, { before = null, limit = 30 } = {}) {
 }
 
 const READ_PERM_OF_TYPE = { bloodbank: "reservations.view", ambulance: "dispatch.view", hospital: "intake.view" };
-/** The conversations of an organization this role may read. */
-const kindsFor = (org, role) => contexts.KINDS.filter((k) => contexts.ADAPTERS[k].orgType === org.type && members.roleCan(role, contexts.ADAPTERS[k].readPerm, org.type));
+/** The conversations of an organization this member may read, each limited to their branches. */
+const readableKinds = (org, membership, branchId) =>
+  contexts.KINDS.filter((k) => contexts.ADAPTERS[k].orgType === org.type && members.can(membership, contexts.ADAPTERS[k].readPerm, { branchId, type: org.type })).map((kind) => {
+    const { branchIds } = members.limitTo(membership, contexts.ADAPTERS[kind].readPerm, org.type);
+    return { kind, ...(branchId ? { branchId } : branchIds && branchIds.length ? { branchId: { $in: branchIds } } : {}) };
+  });
 
 /** The organization's conversations this staff member may read, newest first. */
 async function orgInbox(user, orgId, { branchId = null, unread = false, before = null, limit = 30 } = {}) {
@@ -578,13 +582,10 @@ async function orgInbox(user, orgId, { branchId = null, unread = false, before =
   if (!membership || !["verified", "suspended"].includes(org.status)) throw notFound();
   const perm = READ_PERM_OF_TYPE[org.type];
   const filter = { organizationId: org._id, messageCount: { $gt: 0 } };
-  if (members.roleCan(membership.role, perm, org.type)) {
-    filter.kind = { $in: kindsFor(org, membership.role) };
-    if (membership.branchIds && membership.branchIds.length) filter.branchId = { $in: membership.branchIds };
-    if (branchId && isId(branchId)) {
-      if (!members.coversBranch(membership, branchId)) throw new ApplicationError(403, "NOT_YOUR_BRANCH", "You don't work at this branch.");
-      filter.branchId = branchId;
-    }
+  if (members.can(membership, perm, { type: org.type })) {
+    const only = branchId && isId(branchId) ? new mongoose.Types.ObjectId(String(branchId)) : null;
+    if (only && !members.coversBranch(membership, only)) throw new ApplicationError(403, "NOT_YOUR_BRANCH", "You don't work at this branch.");
+    filter.$or = readableKinds(org, membership, only);
   } else if (org.type === "ambulance" && members.roleCan(membership.role, "trips.drive", org.type)) {
     const Trip = require("../../models/ambulanceTripModel");
     const trips = await Trip.find({ organizationId: org._id, driverUserId: user._id }).select("_id").sort({ createdAt: -1 }).limit(200).lean();

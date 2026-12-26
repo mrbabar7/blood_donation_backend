@@ -5,6 +5,7 @@ const BloodBank = require("../../models/bankModel");
 const Organization = require("../../models/organizationModel");
 const Branch = require("../../models/organizationBranchModel");
 const config = require("./config");
+const { isPaused } = require("./branchPause");
 const { invalidate } = require("../../utils/ttlCache");
 
 // Public directory caches (utils/directoryList.js, DirectoryCounts.js), cleared whenever
@@ -91,6 +92,7 @@ function hiddenReason(org, branch, now) {
   if (org.status !== "verified") return "Not verified";
   if (branch.status === "closed") return "Branch closed";
   if (branch.status !== "active") return "Branch not verified";
+  if (isPaused(branch)) return "Branch paused";
   if (!branch.licence || !branch.licence.expiryDate || branch.licence.expiryDate <= pktToday(now)) return "Branch licence expired";
   return "";
 }

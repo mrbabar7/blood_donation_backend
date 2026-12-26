@@ -127,13 +127,15 @@ router.post("/organization-requests/:id/reject", canReview, orgRequests.reject);
 router.post("/organizations/:orgId/ownership-transfer", canReview, orgRequests.startOwnershipTransfer);
 
 // Oversight of verified blood banks: standing, branches, team, stock, reservations, and a
-// report for a period (F9). Read-only.
+// report for a period (F9). Read-only, except for pausing one branch.
 const orgOversight = require("../controllers/admin/organizationOversightController");
 router.get("/organization-oversight", canReview, orgOversight.list);
 router.get("/organization-oversight/reservations", canReview, orgOversight.reservations);
 router.get("/organization-oversight/report", canReview, orgOversight.report);
 router.get("/organization-oversight/report.csv", canReview, orgOversight.reportCsv);
 router.get("/organization-oversight/:orgId", canReview, orgOversight.detail);
+router.post("/organization-oversight/:orgId/branches/:branchId/pause", canReview, orgOversight.pauseBranch);
+router.post("/organization-oversight/:orgId/branches/:branchId/resume", canReview, orgOversight.resumeBranch);
 // Oversight of verified ambulance services, and the platform check of each ambulance's
 // Rescue 1122 registration (services/organizations/ambulanceOversight.js).
 router.get("/ambulance-oversight", canReview, orgOversight.ambulanceList);

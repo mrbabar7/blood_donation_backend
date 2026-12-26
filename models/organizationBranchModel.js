@@ -42,6 +42,18 @@ const branchSchema = new mongoose.Schema(
     dedupeActive: { type: Boolean, default: true },
     // Branches added after verification come from a reviewed new-branch request (F5).
     requestId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationRequest", default: null },
+    // Paused for now (services/organizations/branchPause.js): no new requests. The owner's pause
+    // and the platform's are separate, so lifting one never lifts the other.
+    pauses: {
+      owner: { at: { type: Date, default: null }, by: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null }, reason: { type: String, default: "", maxlength: 500 } },
+      platform: {
+        at: { type: Date, default: null },
+        by: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+        reason: { type: String, default: "", maxlength: 500 },
+        // Blood already held may not be handed over either.
+        stopCollections: { type: Boolean, default: false },
+      },
+    },
     closedAt: { type: Date, default: null },
     closedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     closedReason: { type: String, default: "", maxlength: 500 },

@@ -38,6 +38,8 @@ exports.listMine = handle(async (req) => {
       suspension: org.status === "suspended" ? { reason: org.suspension.reason, code: org.suspension.code, at: org.suspension.at } : null,
       role: membership.role,
       branchIds: (membership.branchIds || []).map(String),
+      // The role and permissions at each branch, when they differ.
+      branchRoles: (membership.branchRoles || []).map((r) => ({ branchId: String(r.branchId), role: r.role, permissions: members.permissionsOf(r.role, org.type) })),
       permissions: members.permissionsOf(membership.role, org.type),
     })),
   };
@@ -71,6 +73,8 @@ exports.declineInvitation = handle(async (req) => team.decline(req.user, req.par
 exports.startNewBranch = handle(async (req) => ({ request: await requests.startNewBranch(req.user, req.params.orgId, body(req)) }), 201);
 exports.branches = handle(async (req) => branches.list(req.user, req.params.orgId));
 exports.updateBranch = handle(async (req) => ({ branch: await branches.update(req.user, req.params.orgId, req.params.branchId, body(req)) }));
+exports.pauseBranch = handle(async (req) => branches.setPause(req.user, req.params.orgId, req.params.branchId, true, body(req)));
+exports.resumeBranch = handle(async (req) => branches.setPause(req.user, req.params.orgId, req.params.branchId, false));
 exports.closeBranch = handle(async (req) => branches.close(req.user, req.params.orgId, req.params.branchId, body(req)));
 
 // Blood inventory (F6).

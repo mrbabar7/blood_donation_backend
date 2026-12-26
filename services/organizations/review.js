@@ -640,16 +640,18 @@ async function suspend(admin, id, body = {}, { now = Date.now() } = {}) {
   const org = await loadApprovedOrg(app);
   const reason = str(body.reason, 500);
   if (reason.length < 10) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { reason: "Give a reason (at least 10 characters). The owner sees it." });
+  // Held blood can normally still be collected. For a safety problem it must stop as well.
+  const stopCollections = body.stopCollections === true && org.type === "bloodbank";
   const done = await Organization.findOneAndUpdate(
     { _id: org._id, status: "verified" },
-    { $set: { status: "suspended", suspension: { reason, code: "admin", at: new Date(now), by: admin._id } } },
+    { $set: { status: "suspended", suspension: { reason, code: "admin", at: new Date(now), by: admin._id, stopCollections } } },
     { new: true },
   );
   if (!done) throw new ApplicationError(409, "NOT_VERIFIED", "Only a verified organization can be suspended.");
   await syncListing(app, now);
   // Requests nobody answered yet go back to the requester; trips under way are finished.
-  await require("./typeHooks").closeWaiting(org, "service_suspended", { now });
-  await record(app, admin, "suspended", { reason });
+  await require("./typeHooks").closeWaiting(org, "service_suspended", { now, held: stopCollections });
+  await record(app, admin, "suspended", { reason, ...(stopCollections ? { stopCollections } : {}) });
   await auditLog(admin, `Suspended the ${kindOf(app)} ${displayName(app)}: ${reason}`);
   await tellApplicant(app, `Your ${kindOf(app)} is suspended`, `${displayName(app)} has been suspended and is hidden from the platform. Open the app to see why.`);
   return getForAdmin(id, { now });

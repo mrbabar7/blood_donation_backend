@@ -12,6 +12,7 @@ const members = require("./members");
 const activity = require("./activity");
 const listing = require("./listing");
 const v = require("./validation");
+const pause = require("./branchPause");
 const { ApplicationError } = require("./applications");
 
 const isId = (x) => mongoose.isValidObjectId(x);
@@ -49,21 +50,25 @@ async function list(user, orgId, { now = Date.now() } = {}) {
   const mine = all.filter((b) => members.coversBranch(membership, b._id));
   const listings = await listing.listingModelFor(org.type).find({ branchId: { $in: mine.map((b) => b._id) } }).select("branchId isVerified isSuspended organizationId suspendReason").lean();
   const pending = await Request.find({ organizationId: org._id, type: "new_branch", open: true }).select("status data.branch.name data.branch.city").lean();
-  const can = members.roleCan(membership.role, "branch.manage");
+  const can = (branchId) => members.can(membership, "branch.manage", { branchId });
+  const mayPause = pause.available(org) && members.can(membership, "branch.pause");
   return {
     branches: mine.map((b) => ({
       ...view(b, listings.find((l) => String(l.branchId) === String(b._id)), now),
-      canEdit: can && b.status === "active",
-      canClose: can && b.status === "active" && !b.isMain && !(membership.branchIds || []).length,
+      ...pause.view(b),
+      canPause: mayPause && b.status === "active" && !pause.view(b).pausedByOwner,
+      canResume: mayPause && b.status === "active" && !!pause.view(b).pausedByOwner,
+      canEdit: can(b._id) && b.status === "active",
+      canClose: can(b._id) && b.status === "active" && !b.isMain && !(membership.branchIds || []).length,
     })),
     pendingBranches: pending.map((r) => ({ requestId: String(r._id), status: r.status, name: (r.data && r.data.branch && r.data.branch.name) || "", city: (r.data && r.data.branch && r.data.branch.city) || "" })),
-    canAdd: can && !(membership.branchIds || []).length && org.status === "verified",
+    canAdd: can() && !(membership.branchIds || []).length && org.status === "verified",
   };
 }
 
-async function loadBranch(user, orgId, branchId) {
+async function loadBranch(user, orgId, branchId, permission = "branch.manage") {
   if (!isId(branchId)) throw new ApplicationError(404, "NOT_FOUND", "Branch not found.");
-  const ctx = await members.requireOrgPermission(user._id, orgId, "branch.manage", { branchId });
+  const ctx = await members.requireOrgPermission(user._id, orgId, permission, { branchId });
   const branch = await Branch.findOne({ _id: branchId, organizationId: ctx.org._id }).lean();
   if (!branch) throw new ApplicationError(404, "NOT_FOUND", "Branch not found.");
   return { ...ctx, branch };
@@ -97,6 +102,16 @@ async function update(user, orgId, branchId, body = {}, { now = Date.now() } = {
   await activity.record({ organizationId: org._id, branchId: branch._id, type: "branch_updated", actor: user, data: { fields: Object.keys(set) } });
   const l = await listing.listingModelFor(org.type).findOne({ branchId: branch._id }).select("isVerified isSuspended organizationId suspendReason").lean();
   return view(saved, l, now);
+}
+
+/** The owner pauses a branch, or lifts their own pause. See branchPause.js. */
+async function setPause(user, orgId, branchId, paused, body = {}, { now = Date.now() } = {}) {
+  const { org, branch } = await loadBranch(user, orgId, branchId, "branch.pause");
+  if (!pause.available(org)) throw new ApplicationError(404, "NOT_FOUND", "This isn't part of this organization.");
+  const done = paused
+    ? await pause.pause(org, branch, "owner", { by: user._id, reason: pause.reasonOf(body, 5) }, { actor: user, now })
+    : await pause.resume(org, branch, "owner", { actor: user, now });
+  return { branch: { id: String(branch._id), name: branch.name, ...pause.view(done.branch) }, ...(paused ? { requestsClosed: done.requestsClosed } : {}) };
 }
 
 /**
@@ -160,4 +175,4 @@ async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}
   return { branch: view(done, null, now), reservationsClosed: closed };
 }
 
-module.exports = { EDITABLE, list, update, close, setNotifier };
+module.exports = { EDITABLE, list, update, setPause, close, setNotifier };

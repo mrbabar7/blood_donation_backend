@@ -42,9 +42,9 @@ async function notify(n) {
 /** Members who see reservations at this branch. */
 async function notifyBranchStaff(r, { title, message, exceptUserId = null }) {
   if (!r.organizationId) return;
-  const ms = await Membership.find({ organizationId: r.organizationId, status: "active" }).select("userId role branchIds").lean();
+  const ms = await Membership.find({ organizationId: r.organizationId, status: "active" }).select("userId role branchIds branchRoles").lean();
   for (const m of ms) {
-    if (!members.roleCan(m.role, "reservations.view") || !members.coversBranch(m, r.branchId)) continue;
+    if (!members.can(m, "reservations.view", { branchId: r.branchId })) continue;
     if (exceptUserId && String(m.userId) === String(exceptUserId)) continue;
     await notify({
       userId: m.userId,
@@ -337,7 +337,7 @@ async function fulfil(user, orgId, id, body = {}, { now = Date.now() } = {}) {
   const inventory = require("./inventory");
   const issued = [];
   if (body.issueFromStock === true) {
-    if (!members.roleCan((await Membership.findOne({ userId: user._id, organizationId: org._id, status: "active" }).lean()).role, "inventory.update")) {
+    if (!members.can(await Membership.findOne({ userId: user._id, organizationId: org._id, status: "active" }).lean(), "inventory.update", { branchId: r.branchId })) {
       throw new ApplicationError(403, "NOT_ALLOWED", "Taking units from stock needs inventory permission. Hand over without it, and ask the inventory team to record the issue.");
     }
     const today = v.pktToday(now);
