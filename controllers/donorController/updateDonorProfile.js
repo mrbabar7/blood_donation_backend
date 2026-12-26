@@ -1,5 +1,6 @@
 const { Donor } = require("../../models/formModel");
 const { recheckDonorAlerts } = require("../../services/availabilityAlerts");
+const { checkPlace } = require("../../services/places");
 const { localize } = require("../../utils/localizedMessages");
 
 exports.updateDonorProfile = async (req, res) => {
@@ -50,6 +51,17 @@ exports.updateDonorProfile = async (req, res) => {
     }
     delete updatedData.availabilitySwitch;
     if (switchValue !== null) donor.availabilitySwitch = switchValue;
+
+    // A city of its own province; one saved before the list changed may stay as it is
+    const province = updatedData.province ?? donor.province;
+    const district = updatedData.district ?? donor.district;
+    if (province !== donor.province || district !== donor.district) {
+      const place = await checkPlace(province, district);
+      if (!place.ok) return res.status(400).json({ success: false, field: place.field, message: localize(req, `${place.field}NotListed`) });
+      Object.assign(updatedData, { province: place.province, district: place.city });
+      // The position belongs to the place before, unless a new one is sent
+      if (updatedData.location === undefined) updatedData.location = { latitude: null, longitude: null };
+    }
 
     Object.keys(updatedData).forEach((key) => {
       if (!["nextAvailableDate", "userId", "donorCode", "cardIssuedAt", "cardVerifiedAt"].includes(key)) {

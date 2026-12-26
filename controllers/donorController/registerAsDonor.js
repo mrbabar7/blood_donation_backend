@@ -1,6 +1,7 @@
 const { Donor } = require("../../models/formModel");
 const User = require("../../models/userMode");
 const UserRestriction = require("../../models/userRestrictionModel");
+const { checkPlace } = require("../../services/places");
 const { localize } = require("../../utils/localizedMessages");
 const { sendToUser } = require("../../email-sender/mailer");
 const { createNotification } = require("../notificationController");
@@ -40,6 +41,11 @@ exports.registerAsDonor = async (req, res) => {
     }
 
     const { donorCode, cardIssuedAt, cardVerifiedAt, nextAvailableDate, ...body } = req.body;
+    if (body.province && body.district) {
+      const place = await checkPlace(body.province, body.district);
+      if (!place.ok) return res.status(400).json({ success: false, field: place.field, message: localize(req, `${place.field}NotListed`) });
+      Object.assign(body, { province: place.province, district: place.city });
+    }
     const newDonor = new Donor({ ...body, userId: userIdFromToken });
     await newDonor.save();
     await continueLimits(userIdFromToken, newDonor);

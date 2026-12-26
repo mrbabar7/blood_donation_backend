@@ -170,6 +170,21 @@ test("only signed-in, verified people can start; only open types; at most 3 open
   assert.equal(r4.body.code, "TOO_MANY_OPEN");
 });
 
+test("a branch's city must be on the list of its province; a stored one stays valid", async (t) => {
+  if (skipIfNoDb(t)) return;
+  const u = await makeUser();
+  const app = await createApp(u);
+  const put = (data) => call(u, "PUT", `/organizations/applications/${app.id}/sections/branch`, { data });
+  const bad = await put({ province: "Punjab", city: "Karachi" });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.errors.city, /Punjab/);
+  assert.equal((await put({ province: "Punjab" })).status, 200, "a draft may still be without a city");
+  const ok = await put({ city: "renala khurd" });
+  assert.equal(ok.body.application.branch.city, "Renala Khurd");
+  await M.Application.updateOne({ _id: app.id }, { $set: { "branch.city": "Old Name" } });
+  assert.equal((await put({ province: "Punjab", city: "Old Name", fullAddress: "12 Mall Road" })).status, 200);
+});
+
 test("a draft saves section by section, resumes later, and lists what is still missing", async (t) => {
   if (skipIfNoDb(t)) return;
   const u = await makeUser();

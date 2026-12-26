@@ -362,8 +362,9 @@ test("distance between the donor and the request (UI/UX G.5): both sides of a li
 test("an address keeps its place on the map only while its text stays the same", async () => {
   const Address = require("../models/addressModel");
   const ctl = require("../controllers/authController/addressController");
-  const keep = Address.findOneAndUpdate;
+  const keep = [Address.findOneAndUpdate, Address.findOne];
   let set = null;
+  Address.findOne = () => ({ select: () => ({ lean: async () => ({ province: "Punjab", city: "Okara", addressLine: "1 Road" }) }) });
   Address.findOneAndUpdate = async (_q, u) => ((set = u.$set), { _id: "a1" });
   const put = async (body) => {
     await ctl.updateAddress({ params: { id: "a1" }, user: { id: "u1" }, body }, { status: () => ({ json: () => {} }) });
@@ -371,12 +372,12 @@ test("an address keeps its place on the map only while its text stays the same",
   };
   try {
     const at = { latitude: 31.5, longitude: 74.3 };
-    assert.deepEqual(await put({ city: "Lahore", coords: at }), { city: "Lahore", coords: at });
-    assert.deepEqual(await put({ city: "Multan" }), { city: "Multan", coords: { latitude: null, longitude: null } });
+    assert.deepEqual(await put({ city: "Lahore", coords: at }), { province: "Punjab", city: "Lahore", coords: at });
+    assert.deepEqual(await put({ city: "Multan" }), { province: "Punjab", city: "Multan", coords: { latitude: null, longitude: null } });
     assert.deepEqual(await put({ phone: "0300", user: "someone-else", isPrimary: true }), { phone: "0300" });
-    assert.deepEqual((await put({ city: "X", coords: { latitude: 200, longitude: "a" } })).coords, { latitude: null, longitude: null });
+    assert.deepEqual((await put({ addressLine: "2 Road", coords: { latitude: 200, longitude: "a" } })).coords, { latitude: null, longitude: null });
   } finally {
-    Address.findOneAndUpdate = keep;
+    [Address.findOneAndUpdate, Address.findOne] = keep;
   }
 });
 

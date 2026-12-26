@@ -15,6 +15,7 @@ const OrgDocument = require("../../models/organizationDocumentModel");
 const OrgEvent = require("../../models/organizationEventModel");
 const config = require("./config");
 const v = require("./validation");
+const { checkPlace } = require("../places");
 const storage = require("./documentStorage");
 const reviewConfig = require("./reviewConfig");
 
@@ -41,6 +42,16 @@ const SECTIONS = {
 
 // Within this distance of another organization's active branch, the reviewer is told.
 const NEARBY_BRANCH_METRES = 25;
+
+/** A city that is sent must be on the list of its province. What is already stored stays valid. */
+async function checkCity(branch, stored) {
+  const province = branch.province ?? stored?.province;
+  const city = branch.city ?? stored?.city;
+  if (!province || !city || (stored?.province === province && stored?.city === city)) return;
+  const place = await checkPlace(province, city);
+  if (!place.ok) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { city: `Choose a city of ${province} from the list.` });
+  if (branch.city) branch.city = place.city;
+}
 
 const isId = (x) => mongoose.isValidObjectId(x);
 
@@ -241,6 +252,7 @@ async function saveSection(userId, id, section, data, { revision, now = Date.now
   }
   const r = def.validate(data || {}, app, now);
   if (!r.ok) throw new ApplicationError(400, "INVALID", "Some details need fixing.", r.errors);
+  if (section === "branch") await checkCity(r.value, app.branch);
 
   let value = r.value;
   if (app.status === "changes_requested") {
@@ -705,6 +717,7 @@ async function closeForAccount(userId, { now = Date.now() } = {}) {
 }
 
 module.exports = {
+  checkCity,
   ApplicationError,
   EDITABLE,
   UNDER_REVIEW,

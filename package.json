@@ -15,6 +15,7 @@
     "test:scale": "node --test tests/ttlCache.test.js tests/clusterReady.test.js",
     "test:session": "node --test tests/sessionLogic.test.js tests/sessionService.test.js",
     "test:heroes": "node --test tests/ourHeroes.test.js",
+    "test:places": "node --test tests/places.db.test.js",
     "test:organizations": "node --test tests/organizationValidation.test.js tests/organizationApplications.db.test.js tests/organizationReview.db.test.js tests/organizationGovernance.db.test.js tests/organizationDashboard.db.test.js tests/organizationTeam.db.test.js tests/organizationBranches.db.test.js tests/organizationInventory.db.test.js tests/bloodBankDiscovery.db.test.js tests/organizationReservations.db.test.js tests/organizationOversight.db.test.js tests/bloodBankJourney.db.test.js tests/organizationAmbulance.db.test.js tests/organizationHospital.db.test.js",
     "test:conversations": "node --test tests/conversations.db.test.js",
     "test:authprovider": "node --test tests/authProvider.test.js",
