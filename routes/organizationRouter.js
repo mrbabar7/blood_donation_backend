@@ -52,6 +52,8 @@ router.get("/workspace/:orgId/branches", protect, w.branches);
 router.put("/workspace/:orgId/branches/:branchId", protect, perUser("org:save", 120, 10 * 60 * 1000), w.updateBranch);
 router.post("/workspace/:orgId/branches/:branchId/close", protect, w.closeBranch);
 router.post("/workspace/:orgId/requests/new-branch", protect, perUser("org:request", 20, 60 * 60 * 1000), w.startNewBranch);
+// The new Blood Bank stock (switched off by default). The routes below it are the current one.
+router.use("/workspace/:orgId/blood-stock", require("./bloodStockRouter"));
 const inv = perUser("org:inventory", 300, 10 * 60 * 1000);
 router.get("/workspace/:orgId/inventory", protect, w.inventory);
 router.get("/workspace/:orgId/inventory/lots", protect, w.inventoryLots);
