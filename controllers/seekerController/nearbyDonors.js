@@ -152,3 +152,29 @@ exports.getNearbyDonors = async (req, res) => {
     return res.status(500).json({ success: false, message: "Search failed" });
   }
 };
+
+// GET /seeker/nearby-donors/count - how many donors the same search matches on all its pages.
+exports.countNearbyDonors = async (req, res) => {
+  try {
+    const parsed = parseNearbyParams(req.query);
+    if (!parsed.ok) return res.status(400).json({ success: false, code: parsed.code, message: parsed.message });
+    const p = parsed.params;
+    let count = 0;
+    if (p.bloodGroups.length) {
+      const currentUserId = req.user.id || req.user._id;
+      const ctx = { currentUserId, blockedIds: await blockedEitherWay(currentUserId), toId };
+      const filter = areaSegmentFilter(p, ctx);
+      const [geo, area] = await Promise.all([
+        // the first two stages match; the rest only sort and page
+        p.seeker ? Donor.aggregate([...geoSegmentPipeline(p, ctx, { skip: 0, take: 1 }).slice(0, 2), { $count: "n" }]) : [],
+        filter ? Donor.countDocuments(filter) : 0,
+      ]);
+      count = (geo[0]?.n || 0) + area;
+    }
+    res.set("Cache-Control", "private, no-store");
+    return res.status(200).json({ success: true, count });
+  } catch (error) {
+    console.error("countNearbyDonors error:", error);
+    return res.status(500).json({ success: false, message: "Server error" });
+  }
+};
