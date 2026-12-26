@@ -25,6 +25,7 @@ const { DAY, invalid, text } = require("./rules");
 const { mayServe, requireServing } = require("./serving");
 const settings = require("./settings");
 const holds = require("./holds");
+const alerts = require("./alerts");
 
 const { BLOOD_GROUPS, COMPONENTS } = Batch;
 const { WAITING, RESERVED, CLOSED, ANY_COMPONENT, URGENCIES } = Request;
@@ -33,7 +34,6 @@ const PKT_MS = 5 * 3600 * 1000;
 const MAX_REQUEST_UNITS = 20;
 const MAX_QUESTIONS = 10;
 const SHORTEST_HOLD = 5; // minutes
-const PHONE_DAYS_AFTER_CLOSE = 30; // how long staff still see the phone number
 const PAGE = 20;
 // Why a bank can't provide: before a hold, or after one.
 const DECLINE_REASONS = Object.freeze(["no_stock", "needs_doctor_paper", "cannot_reach", "outside_hours", "bag_problem", "other"]);
@@ -69,7 +69,7 @@ async function take(session, filter, allowed, now) {
   return r;
 }
 
-/** Saves the step and its line in the request's history. */
+/** Saves the step, its line in the request's history and the alerts about it. */
 async function save(session, r, type, { status = r.status, set = {}, by, user = null, now, ...line }) {
   const next = await Request.findOneAndUpdate(
     { _id: r._id, revision: r.revision },
@@ -81,11 +81,12 @@ async function save(session, r, type, { status = r.status, set = {}, by, user = 
     { new: true, session },
   ).lean();
   if (!next) throw new ApplicationError(409, "ALREADY_CHANGED", "This request just changed. Reload it.");
+  await alerts.queue(session, type, r, next, now);
   return next;
 }
 
 /** What every closed request looks like: no deadline, no code. */
-const closing = (now, reason, note = "") => ({ open: false, dueAt: null, code: "", answerMsLeft: null, closedAt: new Date(now), closedReason: reason, closedNote: note });
+const closing = (now, reason, note = "") => ({ open: false, dueAt: null, nextAlertAt: null, code: "", answerMsLeft: null, closedAt: new Date(now), closedReason: reason, closedNote: note });
 
 /**
  * Runs a step once per key. The stored answer holds only the request's id, so no phone
@@ -99,6 +100,7 @@ async function perform({ user, key, action, input, requestId, now }, work) {
     });
     const r = await Request.findById(result.id).lean();
     if (!r) throw notFound();
+    if (!replayed) alerts.flush(r._id, now);
     return { r, replayed };
   } catch (err) {
     // The time ran out and the job hasn't come by yet: close it now, so everyone sees it.
@@ -158,7 +160,7 @@ function staffView(r, { canManage, canAct, now }) {
     actions: canAct ? ACTIONS[r.status] || [] : [],
   };
   if (!canManage) return base;
-  const reachable = r.open || (r.closedAt && now - r.closedAt < PHONE_DAYS_AFTER_CLOSE * DAY);
+  const reachable = r.open || (r.closedAt && now - r.closedAt < (r.limits.contactDays || 30) * DAY);
   return {
     ...base,
     contactName: r.contactName, hospital: r.hospital, contactPhone: reachable ? r.contactPhone : "",
@@ -194,6 +196,14 @@ function validateRequest(body, now) {
   return out;
 }
 
+/** When staff are told again about an urgent request, or null when it closes before that. */
+const askAgainAt = (r, now, dueAt = r.dueAt) => {
+  const at = now + r.limits.urgentAlertMinutes * MINUTE;
+  return r.urgency === "urgent" && at < +dueAt ? new Date(at) : null;
+};
+/** When the person is reminded to collect: before the deadline, or half way through a short hold. */
+const remindAt = (r, until, now) => new Date(+until - Math.min((r.limits.reminderMinutes || 60) * MINUTE, (+until - now) / 2));
+
 /** The time to answer. A planned request also ends with the day the blood was needed. */
 function answerBy(limits, { urgency, neededOn }, now) {
   if (urgency === "urgent") return new Date(now + limits.urgentCloseMinutes * MINUTE);
@@ -223,14 +233,16 @@ async function create(user, body = {}, { key, now = Date.now() } = {}) {
     }
     if (open.length >= limits.openPerPerson) throw new ApplicationError(409, "TOO_MANY_OPEN", `You already have ${open.length} open requests. Cancel one you no longer need first.`);
     const at = new Date(now);
+    const dueAt = answerBy(limits, data, now);
     const [doc] = await Request.create(
       [{
         ...data, number: newNumber(), userId: user._id, organizationId: bank._id, branchId: branch._id, bankName: bank.tradingName || bank.legalName, branchName: branch.name,
-        consentAt: at, status: "sent", open: true, priority: data.urgency === "urgent" ? 0 : 1, dueAt: answerBy(limits, data, now), limits,
+        consentAt: at, status: "sent", open: true, priority: data.urgency === "urgent" ? 0 : 1, dueAt, nextAlertAt: askAgainAt({ ...data, limits }, now, dueAt), limits,
         history: [{ type: "sent", status: "sent", at, by: "requester", byId: user._id }],
       }],
       { session },
     );
+    await alerts.queue(session, "sent", null, doc, now);
     return { request: doc };
   });
   if (!replayed) await log(r, "blood_request_received", null, { urgency: r.urgency });
@@ -287,7 +299,7 @@ function answer(user, id, body = {}, { key, now = Date.now() } = {}) {
     const questions = r.questions.map((q, i) => (i === r.questions.length - 1 ? { ...q, answer: words, answeredAt: new Date(now) } : q));
     // At least one alert period, so staff can still read an answer that came late.
     const left = Math.max(r.answerMsLeft || 0, r.limits.urgentAlertMinutes * MINUTE);
-    return save(session, r, "answered", { status: "checking", set: { questions, answerMsLeft: null, dueAt: new Date(now + left) }, by: "requester", user, now });
+    return save(session, r, "answered", { status: "checking", set: { questions, answerMsLeft: null, dueAt: new Date(now + left), nextAlertAt: askAgainAt(r, now, now + left) }, by: "requester", user, now });
   });
 }
 
@@ -392,7 +404,7 @@ function ask(user, orgId, id, body = {}, { key, now = Date.now() } = {}) {
   if (words.length < 5) throw invalid({ question: "Write what you need to know." });
   return staff(user, orgId, id, "ask", { words }, { key, now, from: WAITING, activityType: "blood_request_question" }, (session, r) => {
     const question = { text: words, askedAt: new Date(now), askedBy: String(user.name || "").slice(0, 120), answer: "", answeredAt: null };
-    const set = { openedAt: r.openedAt || new Date(now) };
+    const set = { openedAt: r.openedAt || new Date(now), nextAlertAt: null };
     if (r.status === "needs_info") {
       // Rewording a question that is still open doesn't give anyone more time.
       set.questions = [...r.questions.slice(0, -1), question];
@@ -427,7 +439,7 @@ function hold(user, orgId, id, body = {}, { key, now = Date.now() } = {}) {
       requestId: r._id, organizationId: r.organizationId, branchId: r.branchId, bloodGroup: r.bloodGroup, component, units, unitIds: input.unitIds,
       until, closesAt: until + r.limits.graceMinutes * MINUTE, actor: user, now,
     });
-    const set = { holdId: h.id, heldComponent: component, heldUnits: h.units, heldAt: new Date(now), holdUntil: h.until, dueAt: h.closesAt, code: newCode(), answerMsLeft: null, openedAt: r.openedAt || new Date(now) };
+    const set = { holdId: h.id, heldComponent: component, heldUnits: h.units, heldAt: new Date(now), holdUntil: h.until, dueAt: h.closesAt, code: newCode(), answerMsLeft: null, nextAlertAt: remindAt(r, h.until, now), openedAt: r.openedAt || new Date(now) };
     return save(session, r, "held", { status: "held", set, by: "staff", user, now, units: h.units });
   });
 }
@@ -458,7 +470,7 @@ function extend(user, orgId, id, body = {}, { key, now = Date.now() } = {}) {
     if (until <= +r.holdUntil) throw invalid({ minutes: "Choose a later time than the current deadline." });
     if (until > latest) throw new ApplicationError(409, "HOLD_TOO_LONG", "That is longer than this bank may hold blood for one request.");
     const h = await holds.extend(session, { requestId: r._id, organizationId: r.organizationId, until, closesAt: until + r.limits.graceMinutes * MINUTE, actor: user, now });
-    return save(session, r, "extended", { set: { holdUntil: h.until, dueAt: h.closesAt }, by: "staff", user, now });
+    return save(session, r, "extended", { set: { holdUntil: h.until, dueAt: h.closesAt, nextAlertAt: remindAt(r, h.until, now) }, by: "staff", user, now });
   });
 }
 
@@ -505,18 +517,19 @@ async function closeDue(id, now = Date.now()) {
     const reason = r.status === "needs_info" ? "no_reply_to_bank" : "bank_did_not_answer";
     return save(session, r, "not_answered", { status: "not_answered", set: closing(now, reason), by: "system", now, reason });
   });
+  if (done) alerts.flush(done._id, now);
   if (done) await log(done, done.status === "not_collected" ? "blood_request_not_collected" : "blood_request_not_answered", null);
   return done;
 }
 
-async function closeEach(ids, close) {
+async function forEachOne(ids, close) {
   let closed = 0;
   for (const id of ids) {
     try {
       if (await close(id)) closed += 1;
     } catch (err) {
-      // One that can't be closed must not keep the others open. It is tried again next minute.
-      console.error(`[blood-bank] request ${id} could not be closed:`, err.message);
+      // One that fails must not hold up the others. It is tried again next minute.
+      console.error(`[blood-bank] request ${id} could not be updated by the job:`, err.message);
     }
   }
   return closed;
@@ -525,17 +538,18 @@ async function closeEach(ids, close) {
 /** Closes what is overdue, optionally only for one person or branch. */
 async function closeDueWhere(filter = {}, { now = Date.now(), limit = 200 } = {}) {
   const due = await Request.find({ ...filter, open: true, dueAt: { $lte: new Date(now) } }).sort({ dueAt: 1 }).limit(limit).select("_id").lean();
-  return closeEach(due.map((r) => r._id), (id) => closeDue(id, now));
+  return forEachOne(due.map((r) => r._id), (id) => closeDue(id, now));
 }
 
 /** Closes requests nobody can answer any more. Bags already held stay for collection. */
 async function closeWaitingWhere(filter, reason, { now = Date.now() } = {}) {
   const rows = await Request.find({ ...filter, status: { $in: WAITING } }).select("_id").lean();
-  return closeEach(rows.map((r) => r._id), async (id) => {
+  return forEachOne(rows.map((r) => r._id), async (id) => {
     const done = await run(async (session) => {
       const r = await Request.findOne({ _id: id, status: { $in: WAITING } }).session(session).lean();
       return r && save(session, r, "bank_closed", { status: "not_provided", set: closing(now, reason), by: "system", now, reason });
     });
+    if (done) alerts.flush(done._id, now);
     if (done) await log(done, "blood_request_bank_unavailable", null);
     return done;
   });
@@ -545,6 +559,22 @@ async function closeWaitingWhere(filter, reason, { now = Date.now() } = {}) {
 const closeWaiting = (organizationId, reason, options) => closeWaitingWhere({ organizationId }, "bank_unavailable", options);
 const closeForBranch = (branchId, reason, options) => closeWaitingWhere({ branchId }, "bank_unavailable", options);
 
+/** The person's account is being deleted: their open requests end and held bags go back. */
+async function closeForPerson(userId, { now = Date.now() } = {}) {
+  const rows = await Request.find({ userId, open: true }).select("_id").lean();
+  return forEachOne(rows.map((r) => r._id), async (id) => {
+    const done = await run(async (session) => {
+      const r = await Request.findOne({ _id: id, open: true }).session(session).lean();
+      if (!r) return null;
+      if (RESERVED.includes(r.status)) await holds.release(session, { requestId: r._id, organizationId: r.organizationId, reason: "account_closed", actor: null, now });
+      return save(session, r, "cancelled", { status: "cancelled", set: closing(now, "account_closed"), by: "system", now });
+    });
+    if (done) alerts.flush(done._id, now);
+    if (done) await log(done, "blood_request_cancelled", null);
+    return done;
+  });
+}
+
 /** Before a branch closes: held blood must be handed over or let go, and stock dealt with. */
 async function requireBranchEmpty(branchId, { now = Date.now() } = {}) {
   await closeDueWhere({ branchId }, { now });
@@ -553,6 +583,27 @@ async function requireBranchEmpty(branchId, { now = Date.now() } = {}) {
   if (await Unit.exists({ branchId, state: { $in: ["testing", "free", "held"] }, expiresAt: { $gt: new Date(now) } })) {
     throw new ApplicationError(409, "STOCK_LEFT", "This branch still has blood in stock. Move it to another branch or discard it first.");
   }
+}
+
+/** Tells staff again about an urgent request nobody answered, and reminds people to collect. */
+async function remindDue({ now = Date.now(), limit = 500 } = {}) {
+  const due = { open: true, nextAlertAt: { $lte: new Date(now) } };
+  const rows = await Request.find(due).sort({ nextAlertAt: 1 }).limit(limit).select("_id").lean();
+  return forEachOne(rows.map((r) => r._id), async (id) => {
+    const done = await run(async (session) => {
+      const r = await Request.findOne({ _id: id, ...due }).session(session).lean();
+      if (!r) return null;
+      const waiting = WAITING.includes(r.status);
+      const list = !waiting
+        ? [{ side: "requester", event: "collect_soon" }]
+        // The person is told once that nobody has answered, early enough to try elsewhere.
+        : [{ side: "staff", event: "still_waiting" }, ...(r.reminded ? [] : [{ side: "requester", event: "try_others" }])];
+      await alerts.add(session, r._id, list, now);
+      return Request.findOneAndUpdate({ _id: r._id }, { $set: { reminded: r.reminded || waiting, nextAlertAt: waiting ? askAgainAt(r, now) : null } }, { new: true, session }).lean();
+    });
+    if (done) alerts.flush(done._id, now);
+    return done;
+  });
 }
 
 /** Every minute: overdue requests, and requests at a branch that may no longer serve. */
@@ -570,5 +621,5 @@ module.exports = {
   DECLINE_REASONS,
   create, mine, getMine, cancel, answer, editContact,
   list, get, bagsFor, open, ask, hold, markReady, change, extend, handover, decline,
-  closeWaiting, closeForBranch, requireBranchEmpty, runDue,
+  closeWaiting, closeForBranch, closeForPerson, requireBranchEmpty, runDue, remindDue,
 };

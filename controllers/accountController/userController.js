@@ -728,6 +728,8 @@ exports.deleteAccount = async (req, res) => {
     // Cascade Delete Donor Record
     await Donor.findOneAndDelete({ userId });
 
+    await require("../../services/bloodBank/privacy").forgetPersonQuietly(userId);
+
     // Delete User
     await userModel.findByIdAndDelete(userId);
     await purgeUserSessions(userId);

@@ -20,6 +20,9 @@ const LIMITS = Object.freeze({
   holdMinutes: { value: 6 * HOURS, min: 30, max: 24 * HOURS, label: "Usual hold" },
   maxHoldMinutes: { value: 24 * HOURS, min: HOURS, max: 72 * HOURS, label: "Longest hold" },
   graceMinutes: { value: 30, min: 0, max: 4 * HOURS, label: "Extra time after the deadline" },
+  reminderMinutes: { value: HOURS, min: 10, max: 12 * HOURS, label: "Remind the person before the deadline" },
+  // The end of this time erases the details, so it is the platform's decision.
+  contactDays: { value: 30, min: 1, max: 365, label: "Days a person's contact details are kept after a request closed", platformOnly: true },
   openPerPerson: { value: 5, min: 1, max: 20, label: "Open requests per person", platformOnly: true },
 });
 const KEYS = Object.keys(LIMITS);
@@ -145,7 +148,7 @@ async function updatePlatform(admin, body = {}) {
     }
     const next = { ...now[k], ...Object.fromEntries(["value", "min", "max"].filter((f) => change[f] !== undefined).map((f) => [f, change[f]])) };
     const floor = k === "graceMinutes" ? 0 : 1;
-    if (![next.value, next.min, next.max].every(whole) || next.min < Math.max(floor, OUTER.min) || next.max > OUTER.max || next.min > next.max) errors[k] = "Enter whole numbers, up to 7 days.";
+    if (![next.value, next.min, next.max].every(whole) || next.min < Math.max(floor, OUTER.min) || next.max > OUTER.max || next.min > next.max) errors[k] = "Enter whole numbers, no more than 7 days for times.";
     else if (next.value < next.min || next.value > next.max) errors[k] = "The default must be inside the range.";
     else {
       now[k] = next;

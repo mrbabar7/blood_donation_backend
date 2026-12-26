@@ -99,6 +99,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
     require("../../services/organizations/branches").setNotifier(capture);
     require("../../services/organizations/reservations").setNotifier(capture);
     require("../../services/organizations/trips").setNotifier(capture);
+    require("../../services/bloodBank/alerts").setSender(async (n) => { h.notes.push(n); return true; });
     require("../../services/organizations/careRequests").setNotifier(capture);
     require("../../services/organizations/hospitalOversight").setAuditWriter(auditCapture);
     require("../../services/organizations/oversight").setAuditWriter(auditCapture);

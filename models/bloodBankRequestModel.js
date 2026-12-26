@@ -34,7 +34,7 @@ const requestSchema = new mongoose.Schema(
     urgency: { type: String, enum: URGENCIES, required: true },
     neededOn: { type: String, default: "" }, // YYYY-MM-DD, planned only
     contactName: { type: String, default: "", maxlength: 80 },
-    contactPhone: { type: String, required: true, maxlength: 20 },
+    contactPhone: { type: String, default: "", maxlength: 20 },
     hospital: { type: String, default: "", maxlength: 120 },
     consentAt: { type: Date, required: true },
 
@@ -44,6 +44,9 @@ const requestSchema = new mongoose.Schema(
     priority: { type: Number, required: true },
     // When this step ends by itself: the time to answer, or the end of the hold.
     dueAt: { type: Date, default: null },
+    // The next alert the job sends: staff again about an urgent request, or a reminder to collect.
+    nextAlertAt: { type: Date, default: null },
+    reminded: { type: Boolean, default: false },
     // Time limits as they were when the request was sent; later changes don't touch it.
     limits: { type: mongoose.Schema.Types.Mixed, required: true },
 
@@ -69,6 +72,9 @@ const requestSchema = new mongoose.Schema(
     closedReason: { type: String, default: "" },
     closedNote: { type: String, default: "", maxlength: 300 },
 
+    // When the personal details were removed (services/bloodBank/privacy.js).
+    erasedAt: { type: Date, default: null },
+
     history: {
       type: [{ type: { type: String }, status: String, at: Date, by: String, byId: id, byName: String, reason: String, note: String, units: Number, _id: false }],
       default: [],
@@ -85,6 +91,8 @@ requestSchema.index({ branchId: 1, status: 1, priority: 1, neededOn: 1, createdA
 requestSchema.index({ branchId: 1, open: 1, closedAt: -1 });
 requestSchema.index({ branchId: 1, _id: 1 }); // the daily check
 requestSchema.index({ dueAt: 1 }, { partialFilterExpression: { open: true } });
+requestSchema.index({ nextAlertAt: 1 }, { partialFilterExpression: { open: true } });
+requestSchema.index({ erasedAt: 1, closedAt: 1 });
 
 module.exports = mongoose.model("BloodBankRequest", requestSchema);
 Object.assign(module.exports, { WAITING, RESERVED, CLOSED, STATUSES, URGENCIES, ANY_COMPONENT });

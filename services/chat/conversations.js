@@ -565,7 +565,8 @@ async function inbox(user, { before = null, limit = 30 } = {}) {
 }
 
 const READ_PERM_OF_TYPE = { bloodbank: "reservations.view", ambulance: "dispatch.view", hospital: "intake.view" };
-const KIND_OF_TYPE = { bloodbank: "bloodbank_reservation", ambulance: "ambulance_trip", hospital: "hospital_request" };
+/** The conversations of an organization this role may read. */
+const kindsFor = (org, role) => contexts.KINDS.filter((k) => contexts.ADAPTERS[k].orgType === org.type && members.roleCan(role, contexts.ADAPTERS[k].readPerm, org.type));
 
 /** The organization's conversations this staff member may read, newest first. */
 async function orgInbox(user, orgId, { branchId = null, unread = false, before = null, limit = 30 } = {}) {
@@ -576,8 +577,9 @@ async function orgInbox(user, orgId, { branchId = null, unread = false, before =
   const membership = await Membership.findOne({ userId: user._id, organizationId: orgId, status: "active" }).lean();
   if (!membership || !["verified", "suspended"].includes(org.status)) throw notFound();
   const perm = READ_PERM_OF_TYPE[org.type];
-  const filter = { organizationId: org._id, kind: KIND_OF_TYPE[org.type], messageCount: { $gt: 0 } };
+  const filter = { organizationId: org._id, messageCount: { $gt: 0 } };
   if (members.roleCan(membership.role, perm, org.type)) {
+    filter.kind = { $in: kindsFor(org, membership.role) };
     if (membership.branchIds && membership.branchIds.length) filter.branchId = { $in: membership.branchIds };
     if (branchId && isId(branchId)) {
       if (!members.coversBranch(membership, branchId)) throw new ApplicationError(403, "NOT_YOUR_BRANCH", "You don't work at this branch.");
@@ -586,6 +588,7 @@ async function orgInbox(user, orgId, { branchId = null, unread = false, before =
   } else if (org.type === "ambulance" && members.roleCan(membership.role, "trips.drive", org.type)) {
     const Trip = require("../../models/ambulanceTripModel");
     const trips = await Trip.find({ organizationId: org._id, driverUserId: user._id }).select("_id").sort({ createdAt: -1 }).limit(200).lean();
+    filter.kind = "ambulance_trip";
     filter.refId = { $in: trips.map((t) => t._id) };
   } else {
     throw new ApplicationError(403, "NOT_ALLOWED", "Your role doesn't include messages.");

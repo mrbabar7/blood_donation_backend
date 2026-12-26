@@ -711,6 +711,8 @@ async function closeForAccount(userId, { now = Date.now() } = {}) {
       }
     }
   }
+  // Requests to blood banks end, held bags go back, and the contact details are erased.
+  await require("../bloodBank/privacy").forgetPersonQuietly(userId);
   // Memberships end; an organization this person owned is suspended until a new owner is confirmed.
   const lost = await require("./members").handleMemberLost(userId, "account_deleted", { now });
   return { closed: apps.length, ...lost };
