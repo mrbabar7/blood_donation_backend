@@ -3,13 +3,14 @@ const cron = require("node-cron");
 const { ready } = require("./setup");
 
 let running = false;
-/** Closes expired bags, then checks the records. Safe to run again at any time. */
+/** Closes expired bags, brings the public levels up to date, then checks the records. Safe to run again at any time. */
 async function runDaily({ now = Date.now() } = {}) {
   if (running) return null;
   running = true;
   try {
     await ready();
     const expired = await require("./stock").expireDue({ now });
+    await require("./levels").refresh({ now });
     const check = await require("./reconcile").runDaily({ now });
     const erased = await require("./privacy").runDaily({ now });
     const { identityDays } = await require("./settings").forPlatform();

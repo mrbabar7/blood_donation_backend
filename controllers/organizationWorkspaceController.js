@@ -84,28 +84,7 @@ exports.pauseBranch = handle(async (req) => branches.setPause(req.user, req.para
 exports.resumeBranch = handle(async (req) => branches.setPause(req.user, req.params.orgId, req.params.branchId, false));
 exports.closeBranch = handle(async (req) => branches.close(req.user, req.params.orgId, req.params.branchId, body(req)));
 
-// Blood inventory (F6).
-const inventory = require("../services/organizations/inventory");
 const q = (req) => req.query || {};
-exports.inventory = handle(async (req) => inventory.summary(req.user, req.params.orgId, { branchId: q(req).branchId || null }));
-exports.inventoryLots = handle(async (req) =>
-  inventory.lots(req.user, req.params.orgId, {
-    branchId: q(req).branchId || null,
-    bloodGroup: q(req).bloodGroup,
-    component: q(req).component,
-    status: q(req).status || "available",
-    page: q(req).page,
-  }),
-);
-exports.inventoryMovements = handle(async (req) =>
-  inventory.movements(req.user, req.params.orgId, { branchId: q(req).branchId || null, before: q(req).before, limit: q(req).limit }),
-);
-exports.receiveLot = handle(async (req) => ({ lot: await inventory.receive(req.user, req.params.orgId, body(req)) }), 201);
-exports.issueLot = handle(async (req) => ({ lot: await inventory.issue(req.user, req.params.orgId, req.params.lotId, body(req)) }));
-exports.discardLot = handle(async (req) => ({ lot: await inventory.discard(req.user, req.params.orgId, req.params.lotId, body(req)) }));
-exports.countLot = handle(async (req) => ({ lot: await inventory.count(req.user, req.params.orgId, req.params.lotId, body(req)) }));
-exports.transferLot = handle(async (req) => inventory.transfer(req.user, req.params.orgId, req.params.lotId, body(req)));
-exports.setLevels = handle(async (req) => inventory.setLevels(req.user, req.params.orgId, body(req)));
 
 // Blood reservations (F8).
 const reservations = require("../services/organizations/reservations");

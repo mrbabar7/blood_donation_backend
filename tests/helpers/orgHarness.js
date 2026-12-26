@@ -72,8 +72,6 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
       Activity: require("../../models/organizationActivityModel"),
       Invitation: require("../../models/organizationInvitationModel"),
       Notification: require("../../models/notificationModel"),
-      Lot: require("../../models/inventoryLotModel"),
-      Movement: require("../../models/inventoryMovementModel"),
       Ambulance: require("../../models/ambulanceModel"),
       Vehicle: require("../../models/ambulanceVehicleModel"),
       Trip: require("../../models/ambulanceTripModel"),

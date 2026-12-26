@@ -1,14 +1,12 @@
 // Blood reservations at verified blood banks (F8): a seeker asks a branch to hold units
 // of a blood group; the branch's staff confirm with a hold time, decline with a reason,
-// hand the blood over (optionally taking the units from the branch inventory, earliest
-// expiry first) or mark a no-show. Unanswered and uncollected reservations expire.
+// hand the blood over or mark a no-show. Unanswered and uncollected reservations expire.
 // Every change is atomic on the current status and is kept in the reservation's history.
 const mongoose = require("mongoose");
 const Reservation = require("../../models/reservationModel");
 const BloodBank = require("../../models/bankModel");
 const Membership = require("../../models/organizationMembershipModel");
 const userModel = require("../../models/userMode");
-const Lot = require("../../models/inventoryLotModel");
 const members = require("./members");
 const activity = require("./activity");
 const v = require("./validation");
@@ -237,20 +235,7 @@ async function list(user, orgId, { branchId = null, status = "open", before = nu
 async function get(user, orgId, id) {
   const { r, membership, org } = await access(user, orgId, "reservations.view", id);
   const canManage = members.roleCan(membership.role, "reservations.manage") && org.status === "verified";
-  return { reservation: staffView(r, { canManage }), canManage, available: await availableUnits(r.branchId, r.bloodGroup) };
-}
-
-/** Usable whole blood and red cell units of a group at a branch, or null if it doesn't count units. */
-async function availableUnits(branchId, bloodGroup, { now = Date.now() } = {}) {
-  if (!branchId) return null;
-  const counts = await Lot.exists({ branchId });
-  if (!counts) return null;
-  const today = v.pktToday(now);
-  const [row] = await Lot.aggregate([
-    { $match: { branchId: new mongoose.Types.ObjectId(String(branchId)), bloodGroup, component: { $in: ["whole_blood", "red_cells"] }, status: "available", units: { $gt: 0 }, expiresOn: { $gt: today } } },
-    { $group: { _id: null, units: { $sum: "$units" } } },
-  ]);
-  return row ? row.units : 0;
+  return { reservation: staffView(r, { canManage }), canManage };
 }
 
 /** Moves a reservation from one status to the next, only if nobody else did first. */
@@ -282,10 +267,6 @@ async function confirm(user, orgId, id, body = {}, { now = Date.now() } = {}) {
   if (!Number.isInteger(hours) || hours < 1 || hours > LIMITS.holdHoursMax) {
     throw new ApplicationError(400, "INVALID", "Some details need fixing.", { holdHours: `Hold for 1 to ${LIMITS.holdHoursMax} hours.` });
   }
-  const available = await availableUnits(r.branchId, r.bloodGroup, { now });
-  if (available !== null && available < r.units && body.confirmAnyway !== true) {
-    throw new ApplicationError(409, "LOW_STOCK", `Only ${available} usable unit(s) of ${r.bloodGroup} are in stock here.`, { available: String(available) });
-  }
   const staffNote = String(body.note || "").trim().slice(0, 300);
   const next = await transition(r, "pending", "confirmed", user, { set: { holdUntil: new Date(now + hours * HOUR), staffNote }, note: staffNote, revision: body.revision, now });
   await activity.record({ organizationId: org._id, branchId: r.branchId, type: "reservation_confirmed", actor: user, data: { reservationId: String(r._id), bloodGroup: r.bloodGroup, units: r.units } });
@@ -298,7 +279,7 @@ async function confirm(user, orgId, id, body = {}, { now = Date.now() } = {}) {
     data: { reservationId: String(r._id) },
     critical: true,
   });
-  return { reservation: staffView(next, { canManage: true }), available };
+  return { reservation: staffView(next, { canManage: true }) };
 }
 
 async function decline(user, orgId, id, body = {}, { now = Date.now() } = {}) {
@@ -327,75 +308,12 @@ async function decline(user, orgId, id, body = {}, { now = Date.now() } = {}) {
   return { reservation: staffView(next, { canManage: true }) };
 }
 
-/**
- * The seeker collected the blood. With `issueFromStock`, the units are taken from the
- * branch inventory, earliest expiry first, all or nothing.
- */
+/** The seeker collected the blood. */
 async function fulfil(user, orgId, id, body = {}, { now = Date.now() } = {}) {
   const { r, org } = await access(user, orgId, "reservations.manage", id);
   if (r.status !== "confirmed") throw new ApplicationError(409, "STALE", "Only a confirmed reservation can be handed over.");
-  const inventory = require("./inventory");
-  const issued = [];
-  if (body.issueFromStock === true) {
-    if (!members.can(await Membership.findOne({ userId: user._id, organizationId: org._id, status: "active" }).lean(), "inventory.update", { branchId: r.branchId })) {
-      throw new ApplicationError(403, "NOT_ALLOWED", "Taking units from stock needs inventory permission. Hand over without it, and ask the inventory team to record the issue.");
-    }
-    const today = v.pktToday(now);
-    const lots = await Lot.find({ branchId: r.branchId, bloodGroup: r.bloodGroup, component: { $in: ["whole_blood", "red_cells"] }, status: "available", units: { $gt: 0 }, expiresOn: { $gt: today } })
-      .sort({ expiresOn: 1, createdAt: 1 })
-      .lean();
-    if (lots.reduce((a, l) => a + l.units, 0) < r.units) throw new ApplicationError(409, "NOT_ENOUGH_UNITS", "There aren't enough usable units in stock for this reservation.");
-    let left = r.units;
-    try {
-      for (const lot of lots) {
-        if (left === 0) break;
-        const take = Math.min(left, lot.units);
-        try {
-          await inventory.takeUnits(lot, take, { now });
-        } catch (err) {
-          if (err && err.code === "NOT_ENOUGH_UNITS") continue; // someone took them; try the next batch
-          throw err;
-        }
-        issued.push({ lot, units: take });
-        left -= take;
-      }
-      if (left > 0) throw new ApplicationError(409, "NOT_ENOUGH_UNITS", "There aren't enough usable units in stock for this reservation.");
-    } catch (err) {
-      // Put back what was taken so stock stays right.
-      for (const x of issued) {
-        await Lot.updateOne({ _id: x.lot._id }, { $inc: { units: x.units, revision: 1 }, $set: { status: "available" } });
-      }
-      throw err;
-    }
-  }
-  let next;
-  try {
-    next = await transition(r, "confirmed", "fulfilled", user, { set: { issued: issued.map((x) => ({ lotId: x.lot._id, units: x.units })) }, revision: body.revision, now });
-  } catch (err) {
-    for (const x of issued) await Lot.updateOne({ _id: x.lot._id }, { $inc: { units: x.units, revision: 1 }, $set: { status: "available" } });
-    throw err;
-  }
-  if (issued.length) {
-    const Movement = require("../../models/inventoryMovementModel");
-    for (const x of issued) {
-      await Movement.create({
-        organizationId: org._id,
-        branchId: r.branchId,
-        lotId: x.lot._id,
-        type: "issued",
-        bloodGroup: x.lot.bloodGroup,
-        component: x.lot.component,
-        units: -x.units,
-        reservationId: r._id,
-        note: `Reservation for ${r.requesterName || "a seeker"}`,
-        actorType: "user",
-        actorId: user._id,
-        actorName: nameOf(user),
-      });
-    }
-    await inventory.syncLevels(r.branchId, { now });
-  }
-  await activity.record({ organizationId: org._id, branchId: r.branchId, type: "reservation_fulfilled", actor: user, data: { reservationId: String(r._id), bloodGroup: r.bloodGroup, units: r.units, fromStock: issued.length > 0 } });
+  const next = await transition(r, "confirmed", "fulfilled", user, { revision: body.revision, now });
+  await activity.record({ organizationId: org._id, branchId: r.branchId, type: "reservation_fulfilled", actor: user, data: { reservationId: String(r._id), bloodGroup: r.bloodGroup, units: r.units } });
   await notify({
     userId: r.userId,
     title: "Blood collected",
@@ -471,7 +389,6 @@ module.exports = {
   fulfil,
   noShow,
   expireDue,
-  availableUnits,
   staffView,
   seekerView,
 };

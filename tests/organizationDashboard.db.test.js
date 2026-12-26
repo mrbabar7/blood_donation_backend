@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const h = require("./helpers/orgHarness")({ dbName: "orgdashboard" });
+const b = require("./helpers/bloodBank")(h);
 
 const D = (orgId, q = "") => `/organizations/workspace/${orgId}/dashboard${q}`;
 
@@ -53,27 +54,27 @@ test("reservations and stock changes reach the dashboard and the feed", async (t
 
   r = await h.call(user, "POST", `/organizations/workspace/${orgId}/reservations/${resId}/confirm`, { confirmAnyway: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  r = await h.call(user, "PUT", `/organizations/workspace/${orgId}/inventory/levels`, { branchId: String(listing.branchId), stock: [{ bloodGroup: "O-", level: "none" }, { bloodGroup: "A+", level: "high" }] });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await b.stock(user, orgId, listing.branchId, { bloodGroup: "A+", units: 15, expiresOn: h.day(2) });
 
   d = (await h.call(user, "GET", D(orgId))).body.dashboard;
   assert.equal(d.reservations.pending, 0);
   assert.equal(d.reservations.confirmedToday, 1);
   assert.ok(d.branches[0].stockUpdatedAt);
   assert.equal(d.branches[0].stock.find((s) => s.bloodGroup === "A+").level, "high");
+  assert.equal(d.branches[0].expiringUnits, 15);
   const codes = d.alerts.map((a) => a.code);
   assert.ok(!codes.includes("STOCK_NEVER_SET"));
   const low = d.alerts.find((a) => a.code === "STOCK_LOW");
   assert.ok(low.data.empty.includes("O-"));
   const types = d.activity.map((a) => a.type);
-  assert.deepEqual(types.slice(0, 3), ["stock_updated", "reservation_confirmed", "reservation_received"]);
-  assert.equal(d.activity[1].actorName, user.name);
+  assert.deepEqual(types.slice(0, 4), ["blood_cleared", "blood_received", "reservation_confirmed", "reservation_received"]);
+  assert.equal(d.activity[2].actorName, user.name);
 
   // The full feed pages backwards.
-  const page1 = await h.call(user, "GET", `/organizations/workspace/${orgId}/activity?limit=2`);
-  assert.equal(page1.body.items.length, 2);
+  const page1 = await h.call(user, "GET", `/organizations/workspace/${orgId}/activity?limit=3`);
+  assert.equal(page1.body.items.length, 3);
   assert.equal(page1.body.hasMore, true);
-  const page2 = await h.call(user, "GET", `/organizations/workspace/${orgId}/activity?limit=2&before=${page1.body.items[1].id}`);
+  const page2 = await h.call(user, "GET", `/organizations/workspace/${orgId}/activity?limit=2&before=${page1.body.items[2].id}`);
   assert.equal(page2.body.items[0].type, "reservation_received");
 });
 

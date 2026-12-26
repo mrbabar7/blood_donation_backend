@@ -43,13 +43,14 @@ const BloodBankSchema = new mongoose.Schema(
     open24h: { type: Boolean, default: false },
     openMinutes: { type: Number, default: null, min: 0, max: 1439 },
     closeMinutes: { type: Number, default: null, min: 0, max: 1439 },
-    // Live per-blood-group stock (PDF screen 29), owner-editable via the app.
+    // Public level per blood group. Written only by services/bloodBank/levels.js.
     stock: {
       type: [{ bloodGroup: String, level: { type: String, enum: ["high", "medium", "low", "none"], default: "none" } }],
       default: [],
     },
-    // When the stock levels last changed (F3 dashboard shows stale stock).
+    // When the branch's stock last changed (the dashboard points out stale stock).
     stockUpdatedAt: { type: Date, default: null },
+    stockRevision: { type: Number, default: 0 },
 
     // The verified blood bank and branch behind the listing.
     organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", default: null },

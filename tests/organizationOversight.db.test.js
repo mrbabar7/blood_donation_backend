@@ -5,6 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const h = require("./helpers/orgHarness")({ dbName: "orgoversight" });
+const b = require("./helpers/bloodBank")(h);
 
 const O = (rest = "") => `/admin/organization-oversight${rest}`;
 const W = (orgId, rest = "") => `/organizations/workspace/${orgId}${rest}`;
@@ -60,11 +61,12 @@ test("period report and CSV export", async (t) => {
   const admin = await h.makeAdmin();
   const { user, orgId, branch, listing } = await h.approvedOrg(admin);
   const seeker = await h.makeUser();
-  await h.call(user, "POST", W(orgId, "/inventory/lots"), { branchId: String(branch._id), bloodGroup: "A+", component: "red_cells", units: 4, collectedOn: h.day(-1), expiresOn: h.day(20) });
+  const batchId = await b.stock(user, orgId, branch._id, { bloodGroup: "A+", units: 4 });
+  await b.post(user, orgId, `/batches/${batchId}/discard`, { units: 2, reason: "damaged" });
   let r = await h.call(seeker, "POST", "/reservations", { bankId: String(listing._id), bloodGroup: "A+", units: 2 });
   const id = r.body.reservation.id;
   await h.call(user, "POST", W(orgId, `/reservations/${id}/confirm`), {});
-  await h.call(user, "POST", W(orgId, `/reservations/${id}/fulfil`), { issueFromStock: true });
+  await h.call(user, "POST", W(orgId, `/reservations/${id}/fulfil`), {});
   r = await h.call(seeker, "POST", "/reservations", { bankId: String(listing._id), bloodGroup: "B+", units: 1 });
   await h.call(user, "POST", W(orgId, `/reservations/${r.body.reservation.id}/decline`), { reason: "no_stock" });
 
@@ -75,7 +77,7 @@ test("period report and CSV export", async (t) => {
   assert.equal(row.fulfilled, 1);
   assert.equal(row.declined, 1);
   assert.equal(row.unitsReceived, 4);
-  assert.equal(row.unitsIssued, 2);
+  assert.equal(row.unitsDiscarded, 2);
   assert.ok(r.body.report.totals.declineReasons.no_stock >= 1);
   assert.ok(row.medianAnswerMinutes !== null);
 

@@ -58,7 +58,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
     .select("branchId stock stockUpdatedAt createdAt isVerified isSuspended organizationId")
     .lean();
   const listingOf = (b) => listings.find((l) => String(l.branchId) === String(b._id)) || null;
-  const expiring = can("inventory.view") ? await require("./inventory").expiringByBranch(myBranches.map((b) => b._id), { now }) : new Map();
+  const expiring = can("inventory.view") ? await require("../bloodBank/levels").expiringByBranch(myBranches.map((b) => b._id), now) : new Map();
 
   const branches = myBranches.map((b) => {
     const l = listingOf(b);

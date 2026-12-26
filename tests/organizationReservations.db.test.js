@@ -1,6 +1,5 @@
 // F8 reservations on a real MongoDB: seeker limits, staff roles and branches, confirm with
-// a hold and a stock check, decline with a reason, hand-over that takes units from stock
-// earliest expiry first, no-shows, cancelling, races, and the expiry timer.
+// a hold, decline with a reason, hand-over, no-shows, cancelling, races, and the expiry timer.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
@@ -10,10 +9,8 @@ const W = (orgId, rest = "") => `/organizations/workspace/${orgId}${rest}`;
 const RS = (orgId, id = "", rest = "") => W(orgId, `/reservations${id ? `/${id}` : ""}${rest}`);
 const oid = (x) => new mongoose.Types.ObjectId(String(x));
 const reserve = (who, listing, over = {}) => h.call(who, "POST", "/reservations", { bankId: String(listing._id), bloodGroup: "O+", units: 2, ...over });
-const addLot = (user, orgId, branchId, over = {}) =>
-  h.call(user, "POST", W(orgId, "/inventory/lots"), { branchId: String(branchId), bloodGroup: "O+", component: "red_cells", units: 3, collectedOn: h.day(-1), expiresOn: h.day(20), ...over });
 
-test("seeker asks, staff confirm with a hold, hand over from stock earliest expiry first", async (t) => {
+test("seeker asks, staff confirm with a hold, hand over", async (t) => {
   if (h.skip(t)) return;
   const admin = await h.makeAdmin();
   const { user, orgId, org, branch, listing } = await h.approvedOrg(admin);
@@ -51,11 +48,6 @@ test("seeker asks, staff confirm with a hold, hand over from stock earliest expi
   assert.ok(r.body.items[0].requesterPhone);
   assert.equal(r.body.items[0].note, "Ward 4, Mayo Hospital");
 
-  // Stock check: the branch counts units and has only 1 usable O+.
-  await addLot(user, orgId, branch._id, { units: 1, expiresOn: h.day(10) });
-  r = await h.call(desk, "POST", RS(orgId, id, "/confirm"), { holdHours: 12 });
-  assert.equal(r.body.code, "LOW_STOCK");
-  await addLot(user, orgId, branch._id, { units: 3, expiresOn: h.day(5) });
   r = await h.call(desk, "POST", RS(orgId, id, "/confirm"), { holdHours: 100 });
   assert.ok(r.body.errors.holdHours);
   r = await h.call(desk, "POST", RS(orgId, id, "/confirm"), { holdHours: 12, note: "Bring CNIC" });
@@ -70,17 +62,9 @@ test("seeker asks, staff confirm with a hold, hand over from stock earliest expi
   assert.ok(mine.bank && mine.bank.phone !== undefined, "contact details after confirming");
   assert.equal(mine.staffNote, "Bring CNIC");
 
-  // Hand-over from stock needs inventory permission.
-  r = await h.call(desk, "POST", RS(orgId, id, "/fulfil"), { issueFromStock: true });
-  assert.equal(r.status, 403);
-  r = await h.call(user, "POST", RS(orgId, id, "/fulfil"), { issueFromStock: true });
+  r = await h.call(user, "POST", RS(orgId, id, "/fulfil"), {});
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.reservation.status, "fulfilled");
-  assert.equal(r.body.reservation.issuedUnits, 2);
-  const lots = await h.M.Lot.find({ branchId: branch._id }).sort({ expiresOn: 1 }).lean();
-  assert.deepEqual(lots.map((l) => l.units), [1, 1], "the batch expiring first was used first");
-  const moves = await h.M.Movement.find({ reservationId: oid(id) }).lean();
-  assert.equal(moves.reduce((a, m) => a + m.units, 0), -2);
   r = await h.call(desk, "GET", RS(orgId, id));
   assert.deepEqual(r.body.reservation.history.map((x) => x.status), ["pending", "confirmed", "fulfilled"]);
   assert.equal(r.body.reservation.history[1].byName, "Desk Person");

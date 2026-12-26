@@ -54,23 +54,14 @@ router.post("/workspace/:orgId/branches/:branchId/close", protect, w.closeBranch
 router.post("/workspace/:orgId/branches/:branchId/pause", protect, perUser("org:pause", 30, 60 * 60 * 1000), w.pauseBranch);
 router.post("/workspace/:orgId/branches/:branchId/resume", protect, perUser("org:pause", 30, 60 * 60 * 1000), w.resumeBranch);
 router.post("/workspace/:orgId/requests/new-branch", protect, perUser("org:request", 20, 60 * 60 * 1000), w.startNewBranch);
-// The Blood Bank stock and requests, bag by bag. The inventory and reservation routes below
-// it go when the app's new pages replace theirs.
+// The Blood Bank stock and requests, bag by bag. The reservation routes below go when the
+// app's request pages replace theirs.
 const { guard: bloodBankReady } = require("../services/bloodBank/setup");
 router.get("/workspace/:orgId/branches/:branchId/blood-profile", protect, bloodBankReady, w.bloodProfile);
 router.put("/workspace/:orgId/branches/:branchId/blood-profile", protect, bloodBankReady, perUser("org:save", 120, 10 * 60 * 1000), w.updateBloodProfile);
 router.use("/workspace/:orgId/blood-stock", require("./bloodStockRouter"));
 router.use("/workspace/:orgId/blood-requests", require("./bloodRequestStaffRouter"));
 const inv = perUser("org:inventory", 300, 10 * 60 * 1000);
-router.get("/workspace/:orgId/inventory", protect, w.inventory);
-router.get("/workspace/:orgId/inventory/lots", protect, w.inventoryLots);
-router.get("/workspace/:orgId/inventory/movements", protect, w.inventoryMovements);
-router.post("/workspace/:orgId/inventory/lots", protect, inv, w.receiveLot);
-router.post("/workspace/:orgId/inventory/lots/:lotId/issue", protect, inv, w.issueLot);
-router.post("/workspace/:orgId/inventory/lots/:lotId/discard", protect, inv, w.discardLot);
-router.post("/workspace/:orgId/inventory/lots/:lotId/count", protect, inv, w.countLot);
-router.post("/workspace/:orgId/inventory/lots/:lotId/transfer", protect, inv, w.transferLot);
-router.put("/workspace/:orgId/inventory/levels", protect, inv, w.setLevels);
 router.get("/workspace/:orgId/reservations", protect, w.reservations);
 router.get("/workspace/:orgId/reservations/:id", protect, w.reservation);
 router.post("/workspace/:orgId/reservations/:id/confirm", protect, inv, w.confirmReservation);

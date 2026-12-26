@@ -10,14 +10,15 @@ const Membership = require("../../models/organizationMembershipModel");
 const Request = require("../../models/organizationRequestModel");
 const BloodBank = require("../../models/bankModel");
 const Reservation = require("../../models/reservationModel");
-const Lot = require("../../models/inventoryLotModel");
-const Movement = require("../../models/inventoryMovementModel");
+const Unit = require("../../models/bloodUnitModel");
+const Operation = require("../../models/bloodStockOperationModel");
 const User = require("../../models/userMode");
 const activity = require("./activity");
 const v = require("./validation");
 const pause = require("./branchPause");
 const { ApplicationError } = require("./applications");
 const { isPublicListing } = require("./listing");
+const { freeByGroup } = require("../bloodBank/levels");
 const { standingOf, standingsOf } = require("./standing");
 
 const DAY = 24 * 3600 * 1000;
@@ -41,8 +42,9 @@ async function auditLog(admin, action) {
 /** Facts per organization that drive flags, in a few grouped queries. */
 async function factsFor(orgIds, { now = Date.now() } = {}) {
   const today = v.pktToday(now);
-  const [branches, listings, members, openRes, slowRes, lots] = await Promise.all([
-    Branch.find({ organizationId: { $in: orgIds }, status: { $in: ["active", "under_review"] } }).select("organizationId name isMain licence.expiryDate status").lean(),
+  const branches = await Branch.find({ organizationId: { $in: orgIds }, status: { $in: ["active", "under_review"] } }).select("organizationId name isMain licence.expiryDate status").lean();
+  const branchIds = branches.map((b) => b._id);
+  const [listings, members, openRes, slowRes, bags] = await Promise.all([
     BloodBank.find({ organizationId: { $in: orgIds } }).select("organizationId branchId stockUpdatedAt isVerified isSuspended").lean(),
     Membership.aggregate([{ $match: { organizationId: { $in: orgIds }, status: "active" } }, { $group: { _id: "$organizationId", n: { $sum: 1 } } }]),
     Reservation.aggregate([{ $match: { organizationId: { $in: orgIds }, status: { $in: ["pending", "confirmed"] } } }, { $group: { _id: { o: "$organizationId", s: "$status" }, n: { $sum: 1 } } }]),
@@ -50,9 +52,9 @@ async function factsFor(orgIds, { now = Date.now() } = {}) {
       { $match: { organizationId: { $in: orgIds }, status: "pending", createdAt: { $lte: new Date(now - LIMITS.slowAnswerMinutes * 60000) } } },
       { $group: { _id: "$organizationId", n: { $sum: 1 } } },
     ]),
-    Lot.aggregate([
-      { $match: { organizationId: { $in: orgIds }, status: "available", units: { $gt: 0 }, expiresOn: { $gt: today } } },
-      { $group: { _id: "$organizationId", units: { $sum: "$units" } } },
+    Unit.aggregate([
+      { $match: { branchId: { $in: branchIds }, state: "free", expiresAt: { $gt: new Date(now) } } },
+      { $group: { _id: "$organizationId", units: { $sum: 1 } } },
     ]),
   ]);
   const out = new Map();
@@ -73,7 +75,7 @@ async function factsFor(orgIds, { now = Date.now() } = {}) {
       pending: count("pending"),
       held: count("confirmed"),
       slow: (slowRes.find((r) => String(r._id) === key) || {}).n || 0,
-      unitsInStock: (lots.find((l) => String(l._id) === key) || {}).units || 0,
+      unitsInStock: (bags.find((l) => String(l._id) === key) || {}).units || 0,
     });
   }
   return out;
@@ -148,7 +150,7 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
   if (!org || !["verified", "suspended", "closed"].includes(org.status)) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const today = v.pktToday(now);
   const since = new Date(now - 30 * DAY);
-  const [branches, listings, memberships, requests, feed, resStats, answerTimes, units, outflow] = await Promise.all([
+  const [branches, listings, memberships, requests, feed, resStats, answerTimes, outflow] = await Promise.all([
     Branch.find({ organizationId: org._id }).sort({ isMain: -1, createdAt: 1 }).lean(),
     BloodBank.find({ organizationId: org._id }).lean(),
     Membership.find({ organizationId: org._id, status: "active" }).lean(),
@@ -160,15 +162,12 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
       { $project: { mins: { $divide: [{ $subtract: ["$respondedAt", "$createdAt"] }, 60000] } } },
       { $sort: { mins: 1 } },
     ]),
-    Lot.aggregate([
-      { $match: { organizationId: org._id, status: "available", units: { $gt: 0 }, expiresOn: { $gt: today } } },
-      { $group: { _id: { b: "$branchId", g: "$bloodGroup" }, units: { $sum: "$units" } } },
-    ]),
-    Movement.aggregate([
-      { $match: { organizationId: org._id, createdAt: { $gte: since }, type: { $in: ["issued", "discarded", "expired"] } } },
+    Operation.aggregate([
+      { $match: { organizationId: org._id, at: { $gte: since }, type: { $in: ["issued", "discarded", "expired"] } } },
       { $group: { _id: { t: "$type", r: "$reason" }, units: { $sum: "$units" } } },
     ]),
   ]);
+  const free = await freeByGroup(branches.map((b) => b._id), now);
   const users = await User.find({ _id: { $in: memberships.map((m) => m.userId) } }).select("name email phone").lean();
   const median = answerTimes.length ? Math.round(answerTimes[Math.floor(answerTimes.length / 2)].mins) : null;
   await auditLog(admin, `Opened the oversight page of ${org.tradingName || org.legalName}`);
@@ -190,7 +189,6 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
     },
     branches: branches.map((b) => {
       const l = listings.find((x) => String(x.branchId) === String(b._id));
-      const byGroup = units.filter((u) => String(u._id.b) === String(b._id));
       return {
         id: String(b._id),
         name: b.name,
@@ -206,8 +204,8 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
         listingId: l ? String(l._id) : null,
         stock: l ? l.stock : [],
         stockUpdatedAt: l ? l.stockUpdatedAt : null,
-        hasUnits: byGroup.length > 0,
-        unitsByGroup: Object.fromEntries(byGroup.map((u) => [u._id.g, u.units])),
+        hasUnits: org.type === "bloodbank",
+        unitsByGroup: free.get(String(b._id)),
         closedReason: b.closedReason || "",
         ...pause.view(b, { platform: true }),
       };
@@ -230,7 +228,7 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
       byStatus: Object.fromEntries(resStats.map((x) => [x._id, x.n])),
       medianAnswerMinutes: median,
     },
-    stock30d: outflow.map((x) => ({ type: x._id.t, reason: x._id.r || "", units: Math.abs(x.units) })),
+    stock30d: outflow.map((x) => ({ type: x._id.t, reason: x._id.r || "", units: x.units })),
     activity: feed.items,
   };
 }
@@ -290,14 +288,14 @@ async function report({ from, to, now = Date.now() } = {}) {
       { $project: { o: "$organizationId", mins: { $divide: [{ $subtract: ["$respondedAt", "$createdAt"] }, 60000] } } },
       { $sort: { mins: 1 } },
     ]),
-    Movement.aggregate([{ $match: { organizationId: { $in: ids }, createdAt: { $gte: gte, $lt: lt } } }, { $group: { _id: { o: "$organizationId", t: "$type" }, units: { $sum: "$units" } } }]),
+    Operation.aggregate([{ $match: { organizationId: { $in: ids }, type: { $in: ["received", "issued", "discarded", "expired"] }, at: { $gte: gte, $lt: lt } } }, { $group: { _id: { o: "$organizationId", t: "$type" }, units: { $sum: "$units" } } }]),
     Reservation.aggregate([{ $match: { organizationId: { $in: ids }, createdAt: { $gte: gte, $lt: lt }, status: "declined" } }, { $group: { _id: "$declineReason", n: { $sum: 1 } } }]),
     Organization.countDocuments({ type: "bloodbank", verifiedAt: { $gte: gte, $lt: lt } }),
     Branch.aggregate([{ $match: { organizationId: { $in: ids }, status: "active" } }, { $group: { _id: "$organizationId", n: { $sum: 1 } } }]),
   ]);
   const med = (list) => (list.length ? Math.round(list[Math.floor(list.length / 2)].mins) : null);
   const stat = (o, s) => res.filter((r) => (!o || String(r._id.o) === String(o)) && (!s || r._id.s === s)).reduce((a, r) => a + r.n, 0);
-  const move = (o, t) => Math.abs(moves.filter((m) => (!o || String(m._id.o) === String(o)) && m._id.t === t).reduce((a, m) => a + m.units, 0));
+  const move = (o, t) => moves.filter((m) => (!o || String(m._id.o) === String(o)) && m._id.t === t).reduce((a, m) => a + m.units, 0);
   const rowFor = (o) => {
     const received = stat(o._id);
     const fulfilled = stat(o._id, "fulfilled");
