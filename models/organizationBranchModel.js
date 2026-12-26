@@ -14,6 +14,7 @@ const branchSchema = new mongoose.Schema(
     isMain: { type: Boolean, default: false },
     // The licence expiry date the owner was last warned about (F2 daily job), so each expiry warns once.
     expiryWarnedFor: { type: String, default: "" },
+    expiredToldFor: { type: String, default: "" }, // the same, for the day it expired (blood banks)
     name: { type: String, required: true, trim: true, maxlength: 120 },
     phone: { type: String, required: true, trim: true },
     address: {

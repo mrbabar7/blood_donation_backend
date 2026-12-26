@@ -18,6 +18,11 @@ const v = require("./validation");
 const { checkPlace } = require("../places");
 const storage = require("./documentStorage");
 const reviewConfig = require("./reviewConfig");
+const bloodBank = require("../bloodBank/registration");
+const { NEW_FORM } = require("./identityFiles");
+
+/** Blood banks answer more questions with the new form. A draft moves to it once it is on. */
+const usesNewForm = (app) => app.type === "bloodbank" && (app.form === NEW_FORM || (app.status === "draft" && require("../bloodBank/switch").isOn()));
 
 // Statuses the applicant can still edit: a draft, or the items a reviewer sent back.
 const EDITABLE = ["draft", "changes_requested"];
@@ -37,7 +42,25 @@ const SECTIONS = {
   organization: { validate: (data) => v.validateOrganization(data) },
   branch: { validate: (data) => v.validateBranch(data) },
   representative: { validate: (data) => v.validateRepresentative(data) },
-  licence: { validate: (data, app, now) => v.validateLicence(data, { province: app.branch && app.branch.province, type: app.type, now }) },
+  licence: {
+    validate: (data, app, now) => {
+      const r = v.validateLicence(data, { province: app.branch && app.branch.province, type: app.type, now });
+      if (!usesNewForm(app)) return r;
+      const kind = bloodBank.validateLicenceKind(data);
+      return { errors: { ...r.errors, ...kind.errors }, value: { ...r.value, ...kind.value }, ok: r.ok && kind.ok };
+    },
+  },
+  services: { newForm: true, validate: (data) => bloodBank.validateServices(data) },
+  doctor: { newForm: true, validate: (data) => bloodBank.validateDoctor(data) },
+};
+const sectionFor = (app, section) => {
+  const def = Object.prototype.hasOwnProperty.call(SECTIONS, section) ? SECTIONS[section] : null;
+  return def && (!def.newForm || usesNewForm(app)) ? def : null;
+};
+
+const missingFrom = (app, docs, now) => {
+  const items = v.missingItems(app, docs, { now });
+  return usesNewForm(app) ? [...items, ...bloodBank.missingServices(app.services, app.doctor)] : items;
 };
 
 // Within this distance of another organization's active branch, the reviewer is told.
@@ -119,6 +142,8 @@ function applicantReview(app, organization) {
         : null,
     decidedAt: r.decidedAt || null,
     organizationStatus: organization ? organization.status : null,
+    // In one word, with an expired licence apart from a suspension (standing.js).
+    standing: organization ? organization.standing || null : null,
     suspension:
       organization && organization.status === "suspended"
         ? { reason: (organization.suspension && organization.suspension.reason) || "", at: organization.suspension && organization.suspension.at }
@@ -129,11 +154,12 @@ function applicantReview(app, organization) {
 function toView(app, documents, { now = Date.now(), organization = null } = {}) {
   const authority = app.branch && app.branch.province ? config.licensingAuthorityFor(app.branch.province, app.type) : null;
   const editable = EDITABLE.includes(app.status);
-  const missing = editable ? v.missingItems(app, documents, { now }) : [];
+  const missing = editable ? missingFrom(app, documents, now) : [];
   return {
     id: String(app._id),
     type: app.type,
     status: app.status,
+    form: usesNewForm(app) ? NEW_FORM : 1,
     revision: app.revision,
     organization: { ...app.organization },
     branch: { ...app.branch, location: app.branch && app.branch.location ? { ...app.branch.location } : null },
@@ -142,6 +168,7 @@ function toView(app, documents, { now = Date.now(), organization = null } = {}) 
       cnic: v.formatCnic(app.representative && app.representative.cnic),
     },
     licence: { ...app.licence, authority },
+    ...(usesNewForm(app) ? { services: { ...app.services }, doctor: { ...app.doctor } } : {}),
     documents: documents.map((d) => ({
       id: String(d._id),
       kind: d.kind,
@@ -200,8 +227,13 @@ function documentUnlocked(app, kind) {
 
 const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
 
+async function withStanding(orgs) {
+  const standings = await require("./standing").standingsOf(orgs);
+  return orgs.map((o) => o && { ...o, standing: standings.get(String(o._id)) });
+}
+
 async function organizationOf(app) {
-  return app.organizationId ? Organization.findById(app.organizationId).select("status suspension").lean() : null;
+  return app.organizationId ? (await withStanding([await Organization.findById(app.organizationId).select("status suspension").lean()]))[0] : null;
 }
 
 // ---- operations -----------------------------------------------------------------
@@ -218,7 +250,7 @@ async function createApplication(user, { type } = {}, { now = Date.now() } = {})
   if (open >= config.MAX_OPEN_APPLICATIONS) {
     throw new ApplicationError(409, "TOO_MANY_OPEN", `You can have up to ${config.MAX_OPEN_APPLICATIONS} open applications. Finish or discard one first.`);
   }
-  const app = await Application.create({ applicantId: user._id, type });
+  const app = await Application.create({ applicantId: user._id, type, form: usesNewForm({ type, status: "draft" }) ? NEW_FORM : 1 });
   await logEvent(app, user._id, "created", { type });
   return toView(app.toObject(), [], { now });
 }
@@ -227,7 +259,7 @@ async function listMine(userId, { now = Date.now() } = {}) {
   const apps = await Application.find({ applicantId: userId }).sort({ updatedAt: -1 }).limit(20).lean();
   const docs = await OrgDocument.find({ applicationId: { $in: apps.map((a) => a._id) }, status: "current" }).lean();
   const orgIds = apps.map((a) => a.organizationId).filter(Boolean);
-  const orgs = orgIds.length ? await Organization.find({ _id: { $in: orgIds } }).select("status suspension").lean() : [];
+  const orgs = orgIds.length ? await withStanding(await Organization.find({ _id: { $in: orgIds } }).select("status suspension").lean()) : [];
   const orgOf = (a) => orgs.find((o) => String(o._id) === String(a.organizationId)) || null;
   return apps.map((a) => toView(a, docs.filter((d) => String(d.applicationId) === String(a._id)), { now, organization: orgOf(a) }));
 }
@@ -243,9 +275,9 @@ async function getMine(userId, id, { now = Date.now() } = {}) {
  * the stored one so an older screen can't overwrite a newer save.
  */
 async function saveSection(userId, id, section, data, { revision, now = Date.now() } = {}) {
-  const def = SECTIONS[section];
-  if (!def) throw new ApplicationError(400, "BAD_SECTION", "Unknown section.");
   const app = await loadOwn(userId, id);
+  const def = sectionFor(app, section);
+  if (!def) throw new ApplicationError(400, "BAD_SECTION", "Unknown section.");
   requireEditable(app);
   if (revision !== undefined && revision !== null && Number(revision) !== app.revision) {
     throw new ApplicationError(409, "STALE", "This application was changed elsewhere. Reload it and try again.");
@@ -269,7 +301,7 @@ async function saveSection(userId, id, section, data, { revision, now = Date.now
     if (Object.keys(locked).length) throw new ApplicationError(400, "NOT_REQUESTED", "Only the items our team sent back can be changed.", locked);
   }
 
-  const $set = {};
+  const $set = usesNewForm(app) ? { form: NEW_FORM } : {};
   for (const [k, val] of Object.entries(value)) $set[`${section}.${k}`] = val;
   const updated = await Application.findOneAndUpdate(
     { _id: app._id, applicantId: userId, status: app.status, revision: app.revision },
@@ -368,7 +400,9 @@ async function documentLink(userId, id, documentId) {
 /** Re-checks every section as a whole, as if all fields were sent again. */
 function revalidateAll(app, now) {
   const errors = {};
-  for (const [section, def] of Object.entries(SECTIONS)) {
+  for (const section of Object.keys(SECTIONS)) {
+    const def = sectionFor(app, section);
+    if (!def) continue;
     const r = def.validate(app[section] || {}, app, now);
     if (!r.ok) errors[section] = r.errors;
   }
@@ -410,7 +444,7 @@ async function submit(userId, id, { declarationAccepted, revision, now = Date.no
     throw new ApplicationError(400, "DECLARATION_REQUIRED", "Confirm the declaration before submitting.");
   }
   const docs = await currentDocuments(app._id);
-  const missing = v.missingItems(app, docs, { now });
+  const missing = missingFrom(app, docs, now);
   if (missing.length) throw new ApplicationError(400, "INCOMPLETE", "Some required details or documents are missing.", { missing });
   const errors = revalidateAll(app, now);
   if (Object.keys(errors).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", errors);
@@ -500,6 +534,7 @@ async function submit(userId, id, { declarationAccepted, revision, now = Date.no
     {
       $set: {
         status: "submitted",
+        form: usesNewForm(app) ? NEW_FORM : 1,
         submittedAt: new Date(now),
         declarationAccepted: true,
         organizationId: org._id,
@@ -532,7 +567,7 @@ async function resubmit(userId, app, { declarationAccepted, revision, now }) {
     throw new ApplicationError(400, "DECLARATION_REQUIRED", "Confirm the declaration before submitting.");
   }
   const docs = await currentDocuments(app._id);
-  const missing = v.missingItems(app, docs, { now });
+  const missing = missingFrom(app, docs, now);
   if (missing.length) throw new ApplicationError(400, "INCOMPLETE", "Some required details or documents are missing.", { missing });
   const errors = revalidateAll(app, now);
   if (Object.keys(errors).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", errors);

@@ -159,6 +159,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
       name: org.tradingName || org.legalName,
       legalName: org.legalName,
       status: org.status,
+      standing: (await require("./standing").standingsOf([org], now)).get(String(org._id)),
       suspension: org.status === "suspended" ? { reason: org.suspension.reason, code: org.suspension.code, at: org.suspension.at } : null,
       verifiedAt: org.verifiedAt || null,
     },

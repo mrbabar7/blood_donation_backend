@@ -200,6 +200,8 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
         operatingDays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], ...(over.branch || {}),
       },
       representative: { fullName: "Ayesha Khan", designation: "Managing Trustee", cnic: "35202-1234567-1", isOwner: true, ...(over.representative || {}) },
+      // The new blood bank form asks for more.
+      ...((over.type || "bloodbank") === "bloodbank" && require("../../services/bloodBank/switch").isOn() ? { services: { components: ["whole_blood", "red_cells"], ...(over.services || {}) }, ...(over.doctor ? { doctor: over.doctor } : {}) } : {}),
       licence: { number: `PBTA/LHR/${5000 + licSeq}`, issueDate: h.day(-100), expiryDate: h.day(265), ...(over.licence || {}) },
     };
   };
@@ -242,6 +244,9 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
     return { ...s, view: r.body.application };
   };
 
+  /** What the second admin confirms for a new blood bank. Ignored for the others. */
+  h.CONFIRMED = { confirmations: { licence: true, video: true, location: true } };
+
   h.passAllChecks = async (admin, id) => {
     for (const key of ["licence_details", "licence_document", "legal_registration", "representative_identity"]) {
       const r = await h.call(admin, "PUT", A(id, `/checks/${key}`), { result: "passed" });
@@ -273,7 +278,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
     let r = await h.call(admin, "POST", A(app.id, "/approve"), {});
     assert.equal(r.status, 200, JSON.stringify(r.body));
     if (r.body.application.status !== "approved") {
-      r = await h.call(await h.makeAdmin(), "POST", A(app.id, "/approve/confirm"), {});
+      r = await h.call(await h.makeAdmin(), "POST", A(app.id, "/approve/confirm"), h.CONFIRMED);
       assert.equal(r.status, 200, JSON.stringify(r.body));
     }
     const stored = await h.M.Application.findById(app.id).lean();

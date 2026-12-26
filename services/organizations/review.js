@@ -20,6 +20,9 @@ const storage = require("./documentStorage");
 const rc = require("./reviewConfig");
 const { ApplicationError } = require("./applications");
 const listing = require("./listing");
+const { requireNoConflict } = require("./conflict");
+const { NEW_FORM } = require("./identityFiles");
+const { standingsOf, licenceState } = require("./standing");
 
 const isId = (x) => mongoose.isValidObjectId(x);
 const nameOf = (admin) => String((admin && admin.name) || "Reviewer");
@@ -126,16 +129,9 @@ function requireMine(app, admin) {
 /** Two different admins must approve every organization. There is no switch to turn this off. */
 const twoPersonApproval = () => true;
 
-/** A staff member can't review an application made from their own user account. */
-async function requireNoConflict(app, admin) {
-  const email = String((admin && admin.email) || "").toLowerCase();
-  if (!email) return;
-  const User = require("../../models/userMode");
-  const applicant = await User.findById(app.applicantId).select("email").lean();
-  if (applicant && String(applicant.email || "").toLowerCase() === email) {
-    throw new ApplicationError(403, "CONFLICT_OF_INTEREST", "You can't review an application made from your own account.");
-  }
-}
+const noConflict = (app, admin) => requireNoConflict(admin, { organizationId: app.organizationId, userIds: [app.applicantId] });
+/** The new Blood Bank. Its approvals are saved in one transaction, with the branch's profile. */
+const newBloodBank = (org) => !!org && org.type === "bloodbank" && require("../bloodBank/switch").isOn();
 
 const NO_APPROVAL = { "review.approval.requestedBy": null, "review.approval.requestedByName": "", "review.approval.requestedAt": null };
 
@@ -144,13 +140,13 @@ const NO_APPROVAL = { "review.approval.requestedBy": null, "review.approval.requ
  * withdraws a pending approval proposal, so the second admin always confirms exactly
  * what was proposed (unless `keepApproval`).
  */
-async function commit(app, filter, update, { keepApproval = false } = {}) {
+async function commit(app, filter, update, { keepApproval = false, session = null } = {}) {
   const pending = app.review && app.review.approval && app.review.approval.requestedBy;
   const $set = { ...(update.$set || {}), ...(pending && !keepApproval ? NO_APPROVAL : {}) };
   const next = await Application.findOneAndUpdate(
     { _id: app._id, revision: app.revision, ...filter },
     { ...update, ...(Object.keys($set).length ? { $set } : {}), $inc: { revision: 1 } },
-    { new: true, lean: true },
+    { new: true, lean: true, session },
   );
   if (!next) throw new ApplicationError(409, "STALE", "This application changed since you opened it. Reload it and try again.");
   return next;
@@ -189,12 +185,13 @@ const TABS = {
   withdrawn: { status: "withdrawn" },
 };
 
-function queueRow(app, org) {
+function queueRow(app, org, standing = null) {
   return {
     id: String(app._id),
     type: app.type,
     status: app.status,
     organizationStatus: org ? org.status : null,
+    standing,
     name: app.organization.tradingName || app.organization.legalName,
     legalName: app.organization.legalName,
     city: app.branch.city,
@@ -207,17 +204,28 @@ function queueRow(app, org) {
     flags: (app.reviewFlags || []).map((f) => f.code),
     reviewer: app.review && app.review.assignedName ? app.review.assignedName : "",
     video: app.review && app.review.video ? { status: app.review.video.status, scheduledAt: app.review.video.scheduledAt } : null,
+    approvalProposedBy: (app.review && app.review.approval && app.review.approval.requestedByName) || "",
+    sentBack: !!(app.review && app.review.sentBack && app.review.sentBack.by),
     decidedAt: app.review ? app.review.decidedAt : null,
   };
 }
 
-async function listQueue({ tab = "new", q = "", city = "", type = "", page = 1, limit = 25 } = {}) {
+/** Approved organizations whose licences have all expired, suspended for it or not. */
+async function licenceExpiredIds(now) {
+  const orgs = await Organization.find({ $or: [{ status: "verified", type: "bloodbank" }, { status: "suspended", "suspension.code": "licence_expired" }] }).select("status suspension applicationId").lean();
+  const standings = await standingsOf(orgs, now);
+  return orgs.filter((o) => o.applicationId && standings.get(String(o._id)) === "licence_expired").map((o) => o.applicationId);
+}
+
+async function listQueue({ tab = "new", q = "", city = "", type = "", page = 1, limit = 25, now = Date.now() } = {}) {
   const and = [];
   if (config.ORGANIZATION_TYPES.includes(type)) and.push({ type });
   let suspendedOnly = false;
   if (tab === "suspended") {
     and.push({ status: "approved" });
     suspendedOnly = true;
+  } else if (tab === "licence_expired") {
+    and.push({ status: "approved", _id: { $in: await licenceExpiredIds(now) } });
   } else if (TABS[tab]) and.push(TABS[tab]);
   else and.push({ status: { $ne: "draft" } });
   if (city) and.push({ "branch.city": String(city).slice(0, 80) });
@@ -243,16 +251,18 @@ async function listQueue({ tab = "new", q = "", city = "", type = "", page = 1, 
     Application.find(filter).sort(sort).skip(skip).limit(size).lean(),
     Application.countDocuments(filter),
   ]);
-  const orgs = await Organization.find({ _id: { $in: apps.map((a) => a.organizationId).filter(Boolean) } }).select("status").lean();
+  const orgs = await Organization.find({ _id: { $in: apps.map((a) => a.organizationId).filter(Boolean) } }).select("status suspension").lean();
+  const standings = await standingsOf(orgs, now);
   const orgOf = (a) => orgs.find((o) => String(o._id) === String(a.organizationId)) || null;
-  return { items: apps.map((a) => queueRow(a, orgOf(a))), total, page: Math.max(Number(page) || 1, 1), limit: size };
+  return { items: apps.map((a) => queueRow(a, orgOf(a), standings.get(String(a.organizationId)) || null)), total, page: Math.max(Number(page) || 1, 1), limit: size };
 }
 
-async function queueCounts() {
+async function queueCounts({ now = Date.now() } = {}) {
   const out = {};
   for (const [k, f] of Object.entries(TABS)) out[k] = await Application.countDocuments(f);
   out.approved = await Organization.countDocuments({ status: "verified", applicationId: { $ne: null } });
   out.suspended = await Organization.countDocuments({ status: "suspended" });
+  out.licence_expired = (await licenceExpiredIds(now)).length;
   return out;
 }
 
@@ -281,6 +291,8 @@ async function getForAdmin(id, { now = Date.now() } = {}) {
     applicantId: String(app.applicantId),
     organization: { ...app.organization, legalFormLabel: legalForm ? legalForm.label : app.organization.legalForm },
     branch: app.branch,
+    form: app.form || 1,
+    ...(app.form === NEW_FORM ? { services: app.services, doctor: app.doctor } : {}),
     representative: { ...app.representative, cnic: v.formatCnic(app.representative.cnic) },
     licence: { ...app.licence, authority, expired: !app.licence.expiryDate || app.licence.expiryDate <= v.pktToday(now) },
     documents: docs.map((d) => ({
@@ -292,6 +304,7 @@ async function getForAdmin(id, { now = Date.now() } = {}) {
       originalName: d.originalName,
       uploadedAt: d.createdAt,
       endedAt: d.endedAt || null,
+      erasedAt: d.erasedAt || null,
     })),
     reviewFlags: (app.reviewFlags || []).map((f) => {
       const b = related.find((x) => String(x._id) === String(f.relatedBranchId));
@@ -305,9 +318,11 @@ async function getForAdmin(id, { now = Date.now() } = {}) {
     twoPersonApproval: twoPersonApproval(),
     review: app.review,
     requiredChecks: requiredChecks(app),
+    // What the second admin has to confirm, and who may (after it was sent back once).
+    secondChecks: app.form === NEW_FORM ? Object.keys(rc.SECOND_CHECKS) : [],
     approvalBlockers: approvalBlockers(app, { now }),
     organizationRecord: org
-      ? { id: String(org._id), status: org.status, verifiedAt: org.verifiedAt, suspension: org.suspension }
+      ? { id: String(org._id), status: org.status, standing: (await standingsOf([org], now)).get(String(org._id)), verifiedAt: org.verifiedAt, suspension: org.suspension }
       : null,
     history: events.map((e) => ({ type: e.type, actorType: e.actorType, at: e.at, data: e.data })),
     submittedAt: app.submittedAt,
@@ -322,6 +337,7 @@ async function documentLinkForAdmin(admin, id, documentId) {
   if (!isId(documentId)) throw new ApplicationError(404, "NOT_FOUND", "Document not found.");
   const doc = await OrgDocument.findOne({ _id: documentId, applicationId: app._id }).lean();
   if (!doc) throw new ApplicationError(404, "NOT_FOUND", "Document not found.");
+  if (doc.status === "erased") throw new ApplicationError(410, "ERASED", "This picture was deleted after the decision, to protect the person's identity.");
   if (doc.status === "removed" && app.status === "draft") throw new ApplicationError(404, "NOT_FOUND", "Document not found.");
   const link = await require("./documentAccess").issue(doc, { type: "admin", id: admin._id }, {
     organizationId: app.organizationId,
@@ -345,7 +361,7 @@ async function claim(admin, id, { revision } = {}) {
     }
     throw new ApplicationError(409, "NOT_CLAIMABLE", "Only an application waiting for review can be claimed.");
   }
-  await requireNoConflict(app, admin);
+  await noConflict(app, admin);
   const next = await commit(app, { status: "submitted" }, {
     $set: { status: "in_review", "review.assignedTo": admin._id, "review.assignedName": nameOf(admin), "review.assignedAt": new Date() },
   });
@@ -473,15 +489,17 @@ async function recordVideo(admin, id, body = {}, { now = Date.now() } = {}) {
   return getForAdmin(id, { now });
 }
 
-function validCorrections(items) {
+function validCorrections(items, newForm) {
   const list = Array.isArray(items) ? items : [];
   const out = [];
   const seen = new Set();
   for (const it of list) {
     const section = it && it.section;
     const field = it && it.field;
+    // The applicant's form doesn't have these.
+    if (!newForm && (["services", "doctor"].includes(section) || (section === "licence" && field === "kind"))) return { error: "Choose items from the list." };
     const reason = str(it && it.reason, 300);
-    if (!rc.CORRECTABLE[section] || !rc.CORRECTABLE[section].includes(field)) return { error: "Choose items from the list." };
+    if (!Object.prototype.hasOwnProperty.call(rc.CORRECTABLE, section) || !rc.CORRECTABLE[section].includes(field)) return { error: "Choose items from the list." };
     if (reason.length < 5) return { error: "Give a reason for each item (at least 5 characters)." };
     const key = `${section}.${field}`;
     if (seen.has(key)) continue;
@@ -497,7 +515,7 @@ async function requestCorrections(admin, id, body = {}, { now = Date.now() } = {
   const app = await load(id);
   requireRevision(app, body.revision);
   requireMine(app, admin);
-  const r = validCorrections(body.items);
+  const r = validCorrections(body.items, app.form === NEW_FORM);
   if (r.error) throw new ApplicationError(400, "INVALID", r.error, { items: r.error });
   const message = str(body.message, 1000);
   const next = await commit(app, { status: "in_review" }, {
@@ -522,6 +540,7 @@ async function approve(admin, id, body = {}, { now = Date.now() } = {}) {
   const app = await load(id);
   requireRevision(app, body.revision);
   requireMine(app, admin);
+  await noConflict(app, admin);
   const blockers = approvalBlockers(app, { now });
   if (blockers.length) throw new ApplicationError(400, "NOT_READY", "This application can't be approved yet.", { blockers });
   if (app.review.approval && app.review.approval.requestedBy) {
@@ -544,17 +563,55 @@ async function approve(admin, id, body = {}, { now = Date.now() } = {}) {
   return getForAdmin(id, { now });
 }
 
-/** The second admin confirms a proposed approval. They can't be the one who proposed it. */
-async function confirmApproval(admin, id, body = {}, { now = Date.now() } = {}) {
+/** Loads an application whose approval waits for `admin`, who can't be the one who proposed it. */
+async function awaitingSecond(admin, id, revision) {
   const app = await load(id);
-  requireRevision(app, body.revision);
+  requireRevision(app, revision);
   if (app.status !== "in_review" || !app.review.approval || !app.review.approval.requestedBy) {
     throw new ApplicationError(409, "NO_APPROVAL_PENDING", "No approval is waiting for confirmation.");
   }
   if (String(app.review.approval.requestedBy) === String(admin._id)) {
     throw new ApplicationError(403, "SAME_ADMIN", "A different admin must confirm the approval.");
   }
-  await requireNoConflict(app, admin);
+  await noConflict(app, admin);
+  return app;
+}
+
+/**
+ * The second admin doesn't agree and says why. The organization stays hidden and the
+ * reviewer goes on with it. If approval is proposed again, only the admin who sent it back or
+ * a platform admin can confirm it, so nobody can look for someone who says yes.
+ */
+async function sendBack(admin, id, body = {}, { now = Date.now() } = {}) {
+  const app = await awaitingSecond(admin, id, body.revision);
+  const reason = str(body.reason, 1000);
+  if (reason.length < 10) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { reason: "Say what the reviewer should look at (at least 10 characters)." });
+  const next = await commit(app, { status: "in_review" }, { $set: { ...NO_APPROVAL, "review.sentBack": { by: admin._id, byName: nameOf(admin), at: new Date(now), reason } } }, { keepApproval: true });
+  await record(next, admin, "approval_sent_back", { reason });
+  await auditLog(admin, `Sent back the approval of the ${kindOf(app)} ${displayName(app)}: ${reason}`);
+  try {
+    await require("../adminNotificationService").notifyAdmins({
+      title: "An approval was sent back",
+      message: `${nameOf(admin)} didn't confirm ${displayName(app)}. ${app.review.assignedName || "The reviewer"} needs to look again.`,
+      link: `/organization-applications/${app._id}`,
+      category: "verification",
+    });
+  } catch (_) { /* best effort */ }
+  return getForAdmin(id, { now });
+}
+
+/** The second admin confirms a proposed approval. They can't be the one who proposed it. */
+async function confirmApproval(admin, id, body = {}, { now = Date.now() } = {}) {
+  const app = await awaitingSecond(admin, id, body.revision);
+  const back = app.review.sentBack;
+  if (back && back.by && String(back.by) !== String(admin._id) && admin.role !== "platform_admin") {
+    throw new ApplicationError(403, "SENT_BACK", `${back.byName || "Another admin"} sent this back. Only they or a platform admin can confirm it now.`);
+  }
+  if (app.form === NEW_FORM) {
+    const seen = body.confirmations || {};
+    const open = Object.keys(rc.SECOND_CHECKS).filter((k) => seen[k] !== true);
+    if (open.length) throw new ApplicationError(400, "INVALID", "Confirm each point before you approve.", Object.fromEntries(open.map((k) => [k, "Not confirmed yet."])));
+  }
   const blockers = approvalBlockers(app, { now });
   if (blockers.length) throw new ApplicationError(400, "NOT_READY", "This application can't be approved yet.", { blockers });
   return finalizeApproval(app, admin, now, { proposedBy: app.review.approval.requestedByName });
@@ -575,20 +632,28 @@ async function cancelApproval(admin, id, body = {}, { now = Date.now() } = {}) {
 
 async function finalizeApproval(app, admin, now, { proposedBy = "" } = {}) {
   const id = String(app._id);
-  const next = await commit(app, { status: "in_review" }, {
-    $set: {
-      status: "approved",
-      "review.decidedAt": new Date(now),
-      "review.decidedBy": admin._id,
-      "review.decidedByName": proposedBy ? `${proposedBy} and ${nameOf(admin)}` : nameOf(admin),
-    },
-  }, { keepApproval: true });
-  await Organization.updateOne(
-    { _id: app.organizationId },
-    { $set: { status: "verified", verifiedAt: new Date(now), verifiedBy: admin._id, suspension: { reason: "", code: "", at: null, by: null } } },
-  );
-  await Branch.updateMany({ organizationId: app.organizationId, status: "under_review" }, { $set: { status: "active" } });
-  await Membership.updateMany({ organizationId: app.organizationId, role: "owner", status: "pending" }, { $set: { status: "active" } });
+  const save = async (session) => {
+    const done = await commit(app, { status: "in_review" }, {
+      $set: {
+        status: "approved",
+        "review.decidedAt": new Date(now),
+        "review.decidedBy": admin._id,
+        "review.decidedByName": proposedBy ? `${proposedBy} and ${nameOf(admin)}` : nameOf(admin),
+      },
+    }, { keepApproval: true, session });
+    await Organization.updateOne(
+      { _id: app.organizationId },
+      { $set: { status: "verified", verifiedAt: new Date(now), verifiedBy: admin._id, suspension: { reason: "", code: "", at: null, by: null } } },
+      { session },
+    );
+    await Branch.updateMany({ organizationId: app.organizationId, status: "under_review" }, { $set: { status: "active" } }, { session });
+    await Membership.updateMany({ organizationId: app.organizationId, role: "owner", status: "pending" }, { $set: { status: "active" } }, { session });
+    if (app.form === NEW_FORM) {
+      await require("../bloodBank/profile").createFor(session, { _id: app.branchId, organizationId: app.organizationId }, { services: app.services, doctor: app.doctor, licenceKind: app.licence.kind });
+    }
+    return done;
+  };
+  const next = app.form === NEW_FORM ? await require("../bloodBank/transaction").run(save) : await save(null);
   await syncListing(next, now);
   await record(next, admin, "approved", proposedBy ? { proposedBy } : {});
   await auditLog(admin, `Approved the ${kindOf(app)} ${displayName(app)} (licence ${app.licence.number})${proposedBy ? `, proposed by ${proposedBy}` : ""}`);
@@ -660,9 +725,13 @@ async function suspend(admin, id, body = {}, { now = Date.now() } = {}) {
 async function reinstate(admin, id, body = {}, { now = Date.now() } = {}) {
   const app = await load(id);
   const org = await loadApprovedOrg(app);
-  const branch = await Branch.findOne({ organizationId: org._id, isMain: true }).select("licence").lean();
-  const expiry = branch && branch.licence ? branch.licence.expiryDate : app.licence.expiryDate;
-  if (!expiry || expiry <= v.pktToday(now)) {
+  await noConflict(app, admin);
+  const branches = await Branch.find({ organizationId: org._id, status: { $ne: "closed" } }).select("licence isMain").lean();
+  const main = branches.find((b) => b.isMain);
+  const expiry = main && main.licence ? main.licence.expiryDate : app.licence.expiryDate;
+  // Each blood bank branch has its own licence, so one that is valid is enough.
+  const valid = newBloodBank(org) ? branches.some((b) => licenceState(b, now).state !== "expired") : !!expiry && expiry > v.pktToday(now);
+  if (!valid) {
     throw new ApplicationError(400, "LICENCE_EXPIRED", `The licence has expired. It must be renewed before the ${kindOf(app)} can be reinstated.`);
   }
   // Separation of duties: whoever suspended a blood bank doesn't lift their own suspension.
@@ -691,16 +760,52 @@ async function reinstate(admin, id, body = {}, { now = Date.now() } = {}) {
 // ---- licence expiry (daily job) ---------------------------------------------------------
 
 /**
+ * New Blood Bank: each branch has its own licence. A branch whose licence expired is hidden
+ * and takes no requests (every search and request checks the date itself), and the others go
+ * on. The team is told once before and once when it happens. Returns how many were told.
+ */
+async function bloodBankLicences(org, now) {
+  const members = require("./members");
+  let told = 0;
+  for (const b of await Branch.find({ organizationId: org._id, status: "active" }).lean()) {
+    const { state, expiryDate } = licenceState(b, now);
+    const expired = state === "expired";
+    const field = expired ? "expiredToldFor" : "expiryWarnedFor";
+    if (state === "valid" || !expiryDate) continue;
+    // Marked first, so two servers can't tell people twice.
+    const mine = await Branch.updateOne({ _id: b._id, "licence.expiryDate": expiryDate, [field]: { $ne: expiryDate } }, { $set: { [field]: expiryDate } });
+    if (!mine.modifiedCount) continue;
+    told += 1;
+    if (expired) await require("./typeHooks").closeForBranch(org, b._id, "licence_expired", { now });
+    await require("./activity").record({ organizationId: org._id, branchId: b._id, type: expired ? "branch_licence_expired" : "organization_licence_expiry_warning", data: { name: b.name, expiryDate } });
+    await members.notifyMembers(org._id, {
+      title: expired ? "A licence has expired" : "A licence expires soon",
+      message: expired
+        ? `The licence of ${b.name} expired on ${expiryDate}. This branch is hidden and takes no requests until a renewal is approved. Blood already held can still be collected.`
+        : `The licence of ${b.name} expires on ${expiryDate}. Send the renewal in time to stay visible.`,
+      link: `/organization/org/${org._id}`,
+      roles: ["owner", "manager"],
+      branchId: b._id,
+    });
+  }
+  return told;
+}
+
+/**
  * Verified organizations whose main-branch licence has expired are suspended; owners are
  * warned once when expiry is within LICENCE_WARNING_DAYS. Safe to run any number of times.
  */
 async function runLicenceExpiry({ now = Date.now() } = {}) {
   const today = v.pktToday(now);
   const warnBy = v.pktToday(now + rc.LICENCE_WARNING_DAYS * 24 * 3600 * 1000);
-  const orgs = await Organization.find({ status: "verified" }).select("_id applicationId").lean();
+  const orgs = await Organization.find({ status: "verified" }).select("_id type applicationId tradingName legalName").lean();
   let suspended = 0;
   let warned = 0;
   for (const org of orgs) {
+    if (newBloodBank(org)) {
+      warned += await bloodBankLicences(org, now);
+      continue;
+    }
     const branch = await Branch.findOne({ organizationId: org._id, isMain: true }).select("licence expiryWarnedFor").lean();
     if (!branch || !branch.licence) continue;
     const expiry = branch.licence.expiryDate;
@@ -751,6 +856,7 @@ module.exports = {
   approve,
   confirmApproval,
   cancelApproval,
+  sendBack,
   reject,
   suspend,
   reinstate,

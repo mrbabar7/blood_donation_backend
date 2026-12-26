@@ -90,7 +90,7 @@ function createCloudinaryDocumentStorage() {
     },
     async remove(storage) {
       const c = configure();
-      await c.uploader.destroy(storage.publicId, { type: "authenticated", resource_type: "image", invalidate: true });
+      return c.uploader.destroy(storage.publicId, { type: "authenticated", resource_type: "image", invalidate: true });
     },
   };
 }

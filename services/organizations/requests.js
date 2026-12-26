@@ -24,6 +24,9 @@ const rc = require("./reviewConfig");
 const members = require("./members");
 const activity = require("./activity");
 const { ApplicationError, checkCity, logEvent } = require("./applications");
+const { requireNoConflict } = require("./conflict");
+const { NEW_FORM } = require("./identityFiles");
+const bloodBank = require("../bloodBank/registration");
 
 const isId = (x) => mongoose.isValidObjectId(x);
 const str = (x, max) => (typeof x === "string" ? x.trim().slice(0, max) : "");
@@ -89,15 +92,16 @@ function orgName(org) {
 }
 
 /** Applies an update only if nobody changed the request in between. */
-async function commit(reqDoc, filter, update) {
+async function commit(reqDoc, filter, update, session = null) {
   const next = await Request.findOneAndUpdate(
     { _id: reqDoc._id, revision: reqDoc.revision, ...filter },
     { ...update, $inc: { revision: 1 } },
-    { new: true, lean: true },
+    { new: true, lean: true, session },
   );
   if (!next) throw new ApplicationError(409, "STALE", "This request changed since you opened it. Reload it and try again.");
   const pushed = update.$push && update.$push.history;
-  if (pushed && FEED_EVENTS.has(pushed.type)) await feed(next, pushed);
+  // Work in a transaction can run twice, so its caller writes the feed afterwards.
+  if (!session && pushed && FEED_EVENTS.has(pushed.type)) await feed(next, pushed);
   return next;
 }
 
@@ -115,6 +119,9 @@ function feed(r, e) {
     data: { requestId: String(r._id), ...(r.type === "licence_renewal" && r.data && r.data.number ? { number: r.data.number } : {}), ...(r.targetName ? { targetName: r.targetName } : {}) },
   });
 }
+
+/** The new Blood Bank: more details, and a short video check of each new branch. */
+const newBloodBank = (org) => !!org && org.type === "bloodbank" && require("../bloodBank/switch").isOn();
 
 async function load(id) {
   if (!isId(id)) throw new ApplicationError(404, "NOT_FOUND", "Request not found.");
@@ -197,6 +204,9 @@ async function adminView(r) {
     review: r.review,
     flags: r.type === "new_branch" ? await flagsView((r.data && r.data.flags) || []) : [],
     twoPersonApproval: r.type === "ownership_transfer" && twoPersonApproval(),
+    // Approving a new blood bank branch also needs the short video check (`video`).
+    videoRequired: r.type === "new_branch" && r.status === "submitted" && newBloodBank(org),
+    identityErasedAt: r.identityErasedAt || null,
     history: (r.history || []).map((h) => ({ type: h.type, actorType: h.actorType, actorName: h.actorName, at: h.at, data: h.data })),
     submittedAt: r.submittedAt,
     createdAt: r.createdAt,
@@ -262,6 +272,15 @@ function validateRenewal(body, branch, org, now, { requireAll }) {
   for (const k of ["number", "issueDate", "expiryDate"]) if (k in body) input[k] = body[k];
   const res = v.validateLicence(input, { province: branch.address.province, type: org.type, now });
   const errors = { ...res.errors };
+  if (newBloodBank(org)) {
+    // The kind of licence, and the responsible doctor when it is another one than before.
+    const kind = bloodBank.validateLicenceKind(body);
+    const doctor = bloodBank.validateDoctor(body.doctor);
+    Object.assign(errors, kind.errors, doctor.errors);
+    Object.assign(res.value, kind.value);
+    if (body.doctor) res.value.doctor = doctor.value;
+    if (requireAll) for (const m of bloodBank.missingServices({ components: ["whole_blood"] }, body.doctor)) errors[m.field] = `${m.message} is required.`;
+  }
   if (requireAll) for (const k of ["number", "issueDate", "expiryDate"]) if (!res.value[k]) errors[k] = errors[k] || "Required.";
   const current = branch.licence && branch.licence.expiryDate;
   if (res.value.expiryDate && current && res.value.expiryDate <= current) {
@@ -391,6 +410,7 @@ async function startOwnershipTransfer(user, orgId, body = {}) {
     const r = await Request.create({
       type: "ownership_transfer",
       status: "awaiting_acceptance",
+      form: newBloodBank(org) ? NEW_FORM : 1,
       organizationId: org._id,
       requestedBy: user._id,
       requestedByName: nameOf(user),
@@ -485,6 +505,7 @@ async function adminList({ tab = "open", type = "", page = 1, limit = 25 } = {})
         requestedByName: r.requestedByName,
         targetName: r.targetName,
         approvalProposedBy: r.review && r.review.approval && r.review.approval.requestedByName ? r.review.approval.requestedByName : "",
+        sentBack: !!(r.review && r.review.sentBack && r.review.sentBack.by),
         submittedAt: r.submittedAt,
         createdAt: r.createdAt,
       };
@@ -504,6 +525,7 @@ async function adminFileLink(admin, id, fileId) {
   const r = await load(id);
   const f = (r.files || []).find((x) => String(x._id) === String(fileId));
   if (!f) throw new ApplicationError(404, "NOT_FOUND", "Document not found.");
+  if (f.status === "erased") throw new ApplicationError(410, "ERASED", "This picture was deleted after the decision, to protect the person's identity.");
   const link = await require("./documentAccess").issue(f, { type: "admin", id: admin._id }, { organizationId: r.organizationId, documentId: f._id, label: f.kind });
   await Request.updateOne({ _id: r._id }, { $push: { history: ev("document_viewed", { type: "admin", id: admin._id, name: nameOf(admin) }, { kind: f.kind }) } });
   return link;
@@ -521,6 +543,7 @@ async function adminStartOwnershipTransfer(admin, orgId, body = {}) {
     const r = await Request.create({
       type: "ownership_transfer",
       status: "awaiting_acceptance",
+      form: newBloodBank(org) ? NEW_FORM : 1,
       organizationId: org._id,
       requestedByAdmin: admin._id,
       requestedByName: nameOf(admin),
@@ -543,6 +566,7 @@ async function adminApprove(admin, id, body = {}, { now = Date.now() } = {}) {
   const r = await load(id);
   if (body.revision !== undefined && Number(body.revision) !== r.revision) throw new ApplicationError(409, "STALE", "This request changed since you opened it. Reload it.");
   if (r.status !== "submitted") throw new ApplicationError(409, "NOT_OPEN", "Only a submitted request can be approved.");
+  await requireNoConflict(admin, { organizationId: r.organizationId, userIds: [r.requestedBy, r.targetUserId] });
   if (r.type === "licence_renewal") return approveRenewal(admin, r, body, now);
   if (r.type === "new_branch") return approveNewBranch(admin, r, body, now);
   return approveTransfer(admin, r, body, now);
@@ -566,7 +590,8 @@ async function approveRenewal(admin, r, body, now) {
   if (await Branch.exists({ _id: { $ne: branch._id }, dedupeActive: true, "licence.key": key })) {
     throw new ApplicationError(409, "DUPLICATE_LICENCE", "Another organization's branch holds this licence number.");
   }
-  try {
+  const approved = ev("approved", { type: "admin", id: admin._id, name: nameOf(admin) }, { method });
+  const save = async (session) => {
     await Branch.updateOne(
       { _id: branch._id },
       {
@@ -580,22 +605,31 @@ async function approveRenewal(admin, r, body, now) {
           expiryWarnedFor: "",
         },
       },
+      { session },
     );
+    const done = await commit(r, { status: "submitted" }, {
+      $set: {
+        status: "approved",
+        open: false,
+        "review.checks": { licence: { result: "passed", method, reference, by: admin._id, byName: nameOf(admin), at: new Date(now) } },
+        "review.decidedAt": new Date(now),
+        "review.decidedBy": admin._id,
+        "review.decidedByName": nameOf(admin),
+      },
+      $push: { history: approved },
+    }, session);
+    if (session) await require("../bloodBank/profile").licenceRenewed(session, branch, d);
+    return done;
+  };
+  let next;
+  try {
+    // New Blood Bank: the licence, the branch's profile and the decision are saved together.
+    next = newBloodBank(org) ? await require("../bloodBank/transaction").run(save) : await save(null);
   } catch (err) {
     if (err && err.code === 11000) throw new ApplicationError(409, "DUPLICATE_LICENCE", "Another organization's branch holds this licence number.");
     throw err;
   }
-  const next = await commit(r, { status: "submitted" }, {
-    $set: {
-      status: "approved",
-      open: false,
-      "review.checks": { licence: { result: "passed", method, reference, by: admin._id, byName: nameOf(admin), at: new Date(now) } },
-      "review.decidedAt": new Date(now),
-      "review.decidedBy": admin._id,
-      "review.decidedByName": nameOf(admin),
-    },
-    $push: { history: ev("approved", { type: "admin", id: admin._id, name: nameOf(admin) }, { method }) },
-  });
+  if (newBloodBank(org)) await feed(next, approved);
   // Only a suspension caused by the licence lifts on its own; any other stays.
   let reinstated = false;
   if (org.status === "suspended" && org.suspension && org.suspension.code === "licence_expired") {
@@ -640,6 +674,10 @@ async function approveTransfer(admin, r, body, now) {
       return adminView(next);
     }
     if (String(approval.requestedBy) === String(admin._id)) throw new ApplicationError(403, "SAME_ADMIN", "A different admin must confirm this transfer.");
+    const back = r.review.sentBack;
+    if (back && back.by && String(back.by) !== String(admin._id) && admin.role !== "platform_admin") {
+      throw new ApplicationError(403, "SENT_BACK", `${back.byName || "Another admin"} sent this back. Only they or a platform admin can confirm it now.`);
+    }
   }
   const org = await Organization.findById(r.organizationId).lean();
   const formerOwners = await Membership.find({ organizationId: org._id, role: "owner", status: "active" }).lean();
@@ -725,6 +763,25 @@ async function adminReject(admin, id, body = {}, { now = Date.now() } = {}) {
   return adminView(next);
 }
 
+/** The second admin doesn't agree with a proposed ownership transfer. As review.sendBack. */
+async function adminSendBack(admin, id, body = {}, { now = Date.now() } = {}) {
+  const r = await load(id);
+  if (body.revision !== undefined && Number(body.revision) !== r.revision) throw new ApplicationError(409, "STALE", "This request changed since you opened it. Reload it.");
+  const a = r.review && r.review.approval;
+  if (r.status !== "submitted" || !a || !a.requestedBy) throw new ApplicationError(409, "NO_APPROVAL_PENDING", "No approval is waiting.");
+  if (String(a.requestedBy) === String(admin._id)) throw new ApplicationError(403, "SAME_ADMIN", "You proposed this approval. Withdraw it instead.");
+  await requireNoConflict(admin, { organizationId: r.organizationId, userIds: [r.requestedBy, r.targetUserId] });
+  const reason = str(body.reason, 1000);
+  if (reason.length < 10) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { reason: "Say what should be looked at again (at least 10 characters)." });
+  const next = await commit(r, { status: "submitted" }, {
+    $set: { "review.approval": { requestedBy: null, requestedByName: "", requestedAt: null }, "review.sentBack": { by: admin._id, byName: nameOf(admin), at: new Date(now), reason } },
+    $push: { history: ev("approval_sent_back", { type: "admin", id: admin._id, name: nameOf(admin) }, { reason }) },
+  });
+  await auditLog(admin, `Sent back an ownership transfer: ${reason}`);
+  await notifyReviewers("An ownership transfer was sent back", `${nameOf(admin)} didn't confirm it. ${a.requestedByName} needs to look again.`, `/organization-requests/${r._id}`);
+  return adminView(next);
+}
+
 async function adminCancelApproval(admin, id) {
   const r = await load(id);
   const a = r.review && r.review.approval;
@@ -758,6 +815,16 @@ function validateNewBranch(body, current, org, now, { requireAll }) {
   const lic = v.validateLicence(inLicence, { province: branch.province, type: org.type, now });
   const licence = { ...((current && current.licence) || {}), ...lic.value };
   const errors = { ...br.errors, ...lic.errors };
+  let extra = {};
+  if (newBloodBank(org)) {
+    const sv = bloodBank.validateServices(src.services);
+    const dr = bloodBank.validateDoctor(src.doctor);
+    const kind = bloodBank.validateLicenceKind(src.licence);
+    Object.assign(errors, sv.errors, dr.errors, kind.errors);
+    Object.assign(licence, kind.value);
+    extra = { services: { ...((current && current.services) || {}), ...sv.value }, doctor: { ...((current && current.doctor) || {}), ...dr.value } };
+    if (requireAll) for (const m of bloodBank.missingServices(extra.services, extra.doctor)) errors[m.field] = errors[m.field] || `${m.message} is required.`;
+  }
   if (requireAll) {
     const need = (k, label) => { if (branch[k] === undefined || branch[k] === null || branch[k] === "") errors[k] = errors[k] || `${label} is required.`; };
     need("name", "Branch name"); need("phone", "Branch phone"); need("province", "Province"); need("city", "City"); need("fullAddress", "Address");
@@ -769,7 +836,7 @@ function validateNewBranch(body, current, org, now, { requireAll }) {
     if (licence.expiryDate && licence.expiryDate <= v.pktToday(now)) errors.expiryDate = "This licence has expired.";
   }
   if (Object.keys(errors).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", errors);
-  return { branch, licence };
+  return { branch, licence, ...extra };
 }
 
 async function requireUnlimitedManager(user, orgId) {
@@ -807,7 +874,7 @@ async function updateNewBranch(user, r, org, body, now) {
   if (body.revision !== undefined && Number(body.revision) !== r.revision) throw new ApplicationError(409, "STALE", "This request changed elsewhere. Reload it.");
   const data = validateNewBranch(body, r.data, org, now, { requireAll: false });
   await checkCity(data.branch, r.data && r.data.branch);
-  const next = await commit(r, { status: "draft" }, { $set: { "data.branch": data.branch, "data.licence": data.licence } });
+  const next = await commit(r, { status: "draft" }, { $set: { "data.branch": data.branch, "data.licence": data.licence, ...(data.services ? { "data.services": data.services, "data.doctor": data.doctor } : {}) } });
   return memberView(next, org, { viewerId: user._id });
 }
 
@@ -857,6 +924,18 @@ async function flagsView(flags) {
   });
 }
 
+/** The short video call at a new blood bank branch, as the admin recorded it. */
+function branchVideo(body, now) {
+  const b = body || {};
+  const at = new Date(b.at || "");
+  const fields = {};
+  if (Number.isNaN(at.getTime()) || at.getTime() > now || at.getTime() < now - 60 * 24 * 3600 * 1000) fields.videoAt = "Say when the call took place, in the last 60 days.";
+  if (!rc.VIDEO_METHODS.includes(b.method)) fields.videoMethod = "Choose how the call took place.";
+  if (b.atBranch !== true || b.originalLicence !== true) fields.videoConfirmations = "Confirm the call was at the branch and showed the original licence.";
+  if (Object.keys(fields).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", fields);
+  return { result: "passed", at, method: b.method, atBranch: true, originalLicence: true };
+}
+
 async function approveNewBranch(admin, r, body, now) {
   const method = str(body.method, 40);
   const reference = str(body.reference, 120);
@@ -869,13 +948,15 @@ async function approveNewBranch(admin, r, body, now) {
   if (org && !rc.methodsFor(org.type).includes(method)) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { method: "Choose a method from the list." });
   if (!org) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   if (org.status !== "verified") throw new ApplicationError(409, "ORGANIZATION_NOT_ACTIVE", "The organization isn't active. Resolve that first.");
+  const video = newBloodBank(org) ? branchVideo(body.video, now) : null;
   const d = r.data || {};
   if (!d.licence || !d.licence.expiryDate || d.licence.expiryDate <= v.pktToday(now)) throw new ApplicationError(400, "LICENCE_EXPIRED", "The licence has expired.");
   const { authority, key } = licenceKeyFor(org, d);
   const apps = require("./applications");
-  let branch;
-  try {
-    branch = await Branch.create({
+  const approved = ev("approved", { type: "admin", id: admin._id, name: nameOf(admin) }, { method });
+  let branch = null;
+  const save = async (session) => {
+    [branch] = await Branch.create([{
       organizationId: org._id,
       status: "active",
       isMain: false,
@@ -890,14 +971,8 @@ async function approveNewBranch(admin, r, body, now) {
       licence: { number: d.licence.number, key, authorityCode: authority.code, authorityName: authority.name, issueDate: d.licence.issueDate, expiryDate: d.licence.expiryDate },
       dedupeActive: true,
       requestId: r._id,
-    });
-  } catch (err) {
-    if (err && err.code === 11000) throw new ApplicationError(409, "DUPLICATE_LICENCE", "This licence is already registered to a branch.");
-    throw err;
-  }
-  let next;
-  try {
-    next = await commit(r, { status: "submitted" }, {
+    }], { session });
+    const done = await commit(r, { status: "submitted" }, {
       $set: {
         status: "approved",
         open: false,
@@ -905,17 +980,27 @@ async function approveNewBranch(admin, r, body, now) {
         "review.checks": {
           licence: { result: "passed", method, reference, by: admin._id, byName: nameOf(admin), at: new Date(now) },
           location: { result: "passed", by: admin._id, byName: nameOf(admin), at: new Date(now) },
+          ...(video ? { video: { ...video, by: admin._id, byName: nameOf(admin) } } : {}),
         },
         "review.decidedAt": new Date(now),
         "review.decidedBy": admin._id,
         "review.decidedByName": nameOf(admin),
       },
-      $push: { history: ev("approved", { type: "admin", id: admin._id, name: nameOf(admin) }, { method }) },
-    });
+      $push: { history: approved },
+    }, session);
+    if (video) await require("../bloodBank/profile").createFor(session, branch, { services: d.services, doctor: d.doctor, licenceKind: d.licence.kind });
+    return done;
+  };
+  let next;
+  try {
+    // A blood bank branch, its profile and the decision are saved together.
+    next = video ? await require("../bloodBank/transaction").run(save) : await save(null);
   } catch (err) {
-    await Branch.deleteOne({ _id: branch._id }); // someone else decided first
+    if (!video && branch) await Branch.deleteOne({ _id: branch._id }); // someone else decided first
+    if (err && err.code === 11000) throw new ApplicationError(409, "DUPLICATE_LICENCE", "This licence is already registered to a branch.");
     throw err;
   }
+  if (video) await feed(next, approved);
   await require("./listing").syncOrganization(org._id, { now }).catch((e) => console.error("listing sync failed:", e.message));
   await auditLog(admin, `Approved a new branch for ${orgName(org)}: ${d.branch.name}, ${d.branch.city} (licence ${d.licence.number})`);
   await members.notifyMembers(org._id, {
@@ -971,6 +1056,7 @@ module.exports = {
   adminApprove,
   adminReject,
   adminCancelApproval,
+  adminSendBack,
   setNotifier,
   setAuditWriter,
   findTargetUser,

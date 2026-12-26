@@ -7,7 +7,7 @@ const AuditLog = require("../../models/auditLogModel");
 const Role = require("../../models/roleModel");
 const {
   PERMISSIONS, PERMISSION_CATALOG, ROLE_PERMISSIONS, SYSTEM_ROLE_LABELS,
-  isSystemRole, refreshCustomRoles, permissionsFor,
+  isSystemRole, permissionsOfRole, refreshCustomRoles, permissionsFor,
 } = require("../../config/adminPermissions");
 const { writeAuditLog } = require("./auditLogController");
 
@@ -28,7 +28,7 @@ exports.listTeam = async (req, res) => {
     const [team, custom] = await Promise.all([Admin.find().select("-password").sort({ createdAt: 1 }).lean(), Role.find().sort({ name: 1 }).lean()]);
     const roles = [
       ...Object.keys(ROLE_PERMISSIONS).map((key) => ({ key, name: SYSTEM_ROLE_LABELS[key], description: "Built-in role", permissions: ROLE_PERMISSIONS[key], isSystem: true })),
-      ...custom.map((r) => ({ _id: r._id, key: r.key, name: r.name, description: r.description, permissions: r.permissions, isSystem: false })),
+      ...custom.map((r) => ({ _id: r._id, key: r.key, name: r.name, description: r.description, permissions: permissionsOfRole(r), isSystem: false })),
     ];
     const counts = {};
     team.forEach((m) => { counts[m.role] = (counts[m.role] || 0) + 1; });
@@ -195,7 +195,7 @@ exports.createRole = async (req, res) => {
     const key = slug(req.body.key || name);
     if (key.length < 3) return res.status(400).json({ success: false, message: "The role name is too short." });
     if (isSystemRole(key) || (await Role.exists({ key }))) return res.status(409).json({ success: false, message: "A role with that name already exists." });
-    const role = await Role.create({ key, name: name.slice(0, 60), description: String(req.body.description || "").slice(0, 240), permissions: cleanPerms(req.body.permissions), createdBy: req.admin.name });
+    const role = await Role.create({ key, name: name.slice(0, 60), description: String(req.body.description || "").slice(0, 240), permissions: cleanPerms(req.body.permissions), organizationsSplit: true, createdBy: req.admin.name });
     await refreshCustomRoles();
     await writeAuditLog({ actorId: req.admin._id, actorName: req.admin.name, action: `Created role “${role.name}”`, category: "team" });
     res.status(201).json({ success: true, role });
@@ -212,7 +212,10 @@ exports.updateRole = async (req, res) => {
     if (!role) return res.status(404).json({ success: false, message: "Role not found." });
     if (req.body.name) role.name = String(req.body.name).trim().slice(0, 60);
     if (req.body.description !== undefined) role.description = String(req.body.description).slice(0, 240);
-    if (req.body.permissions !== undefined) role.permissions = cleanPerms(req.body.permissions);
+    if (req.body.permissions !== undefined) {
+      role.permissions = cleanPerms(req.body.permissions);
+      role.organizationsSplit = true;
+    }
     await role.save();
     require("../../utils/adminAuthCache").clearAll(); // role/status/session change takes effect immediately
     await refreshCustomRoles();

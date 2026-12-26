@@ -27,6 +27,8 @@ const applicationSchema = new mongoose.Schema(
     applicantId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     type: { type: String, enum: ["bloodbank", "ambulance", "hospital"], required: true },
     status: { type: String, enum: APPLICATION_STATUSES, default: "draft" },
+    // 2: the blood bank registration form with `services` and `doctor`. 1: the shared form.
+    form: { type: Number, default: 1 },
     // Increases on every change, so the app can refuse to overwrite a newer save.
     revision: { type: Number, default: 0 },
     organization: {
@@ -58,7 +60,21 @@ const applicationSchema = new mongoose.Schema(
       number: { type: String, default: "" },
       issueDate: { type: String, default: "" },
       expiryDate: { type: String, default: "" },
+      kind: { type: String, default: "" },
     },
+    // Blood banks only (services/bloodBank/registration.js).
+    services: {
+      components: { type: [String], default: [] },
+      facilities: { type: [String], default: [] },
+      hospitalBased: { type: Boolean, default: null },
+      parentHospital: { type: String, default: "" },
+      email: { type: String, default: "" },
+      website: { type: String, default: "" },
+      secondPhone: { type: String, default: "" },
+    },
+    doctor: { fullName: { type: String, default: "" }, pmdcNumber: { type: String, default: "" } },
+    // When the identity card pictures were deleted (services/organizations/identityFiles.js).
+    identityErasedAt: { type: Date, default: null },
     declarationAccepted: { type: Boolean, default: false },
     submittedAt: { type: Date, default: null },
     withdrawnAt: { type: Date, default: null },
@@ -111,6 +127,13 @@ const applicationSchema = new mongoose.Schema(
         requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
         requestedByName: { type: String, default: "" },
         requestedAt: { type: Date, default: null },
+      },
+      // The second admin didn't agree. Kept when approval is proposed again.
+      sentBack: {
+        by: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+        byName: { type: String, default: "" },
+        at: { type: Date, default: null },
+        reason: { type: String, default: "" },
       },
       decidedAt: { type: Date, default: null },
       decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },

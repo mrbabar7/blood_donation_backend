@@ -104,6 +104,7 @@ async function resumeByPlatform(admin, orgId, branchId, { now = Date.now() } = {
   const { org, branch } = await forAdmin(orgId, branchId);
   // As for a suspension: whoever paused it doesn't lift their own decision.
   if (on(branch, "platform") && String(branch.pauses.platform.by) === String(admin._id)) throw failure(403, "SAME_ADMIN", "A different admin must resume a branch you paused.");
+  await require("./conflict").requireNoConflict(admin, { organizationId: org._id });
   const done = await resume(org, branch, "platform", { now });
   await audit({ actorId: admin._id, actorName: admin.name, action: `Resumed the branch ${branch.name} of ${nameOf(org)}`, category: "verification" });
   return view(done.branch, { platform: true });

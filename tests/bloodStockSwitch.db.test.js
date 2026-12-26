@@ -25,9 +25,9 @@ test("off by default: 404, no job, no collections", async (t) => {
 
 test("on, but the database has no transactions: refuses with 503 and creates nothing", async (t) => {
   if (h.skip(t)) return;
+  const { user, orgId } = await h.approvedOrg(await h.makeAdmin());
   process.env.NEW_BLOOD_BANK = "on";
   t.after(() => delete process.env.NEW_BLOOD_BANK);
-  const { user, orgId } = await h.approvedOrg(await h.makeAdmin());
   const r = await h.call(user, "GET", `/organizations/workspace/${orgId}/blood-stock`);
   assert.deepEqual([r.status, r.body.code], [503, "BLOOD_BANK_UNAVAILABLE"]);
   assert.deepEqual(await names(), []);
