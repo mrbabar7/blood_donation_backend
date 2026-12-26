@@ -96,7 +96,7 @@ function createMongoRepo() {
         nextAvailableDate: { $not: { $gt: now } },
         availabilitySwitch: { $ne: false },
       };
-      const fields = "fullName bloodType district province city userId";
+      const fields = "fullName bloodType district province city userId location showExactDistance visibilityScope";
       const local = city
         ? await Donor.find({ ...base, $or: [{ district: exactAreaRegex(city) }, { city: exactAreaRegex(city) }] }).select(fields).limit(limit).lean()
         : [];
@@ -204,7 +204,7 @@ function createMongoRepo() {
       return Donor.updateOne({ _id: donorId }, [{ $set: { rating: { $round: [{ $divide: [sum, { $add: [total, 1] }] }, 2] }, totalRatings: { $add: [total, 1] } } }], { updatePipeline: true });
     },
     hideCampaign: (id, at) => BloodRequest.updateOne({ _id: id }, { $set: { seekerHiddenAt: at } }),
-    listDonors: (ids) => Donor.find({ _id: { $in: ids } }).select("fullName bloodType district province mobileNumber userId nextAvailableDate").lean(),
+    listDonors: (ids) => Donor.find({ _id: { $in: ids } }).select("fullName bloodType district province userId nextAvailableDate location showExactDistance").lean(),
     listOpenCardsOfSeeker: (seekerUserId) => DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.final.status": null }).lean(),
     listOpenCardsOfDonor: (donorId, exceptCardId) =>
       DonationRequest.find({ ...V2, donorId, "lc.final.status": null, _id: { $ne: exceptCardId } }).lean(),

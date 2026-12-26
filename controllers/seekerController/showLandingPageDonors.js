@@ -43,7 +43,7 @@ exports.showLandingPageDonors = async (req, res) => {
       return {
         ...donor.toObject(),
         daysRemaining: next && next > today ? Math.ceil((next - today) / (1000 * 60 * 60 * 24)) : 0,
-        // Only ever on the request card, from Arrangement Confirmed.
+        // Never sent: seekers use the in-app Chat and Calls.
         mobileNumber: null,
       };
     });

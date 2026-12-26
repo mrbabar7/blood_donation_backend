@@ -126,12 +126,11 @@ test("Accept: donor accepts, seeker notified once, chat opens, contact stays hid
   const donorView = await w.svc.getCard({ userId: w.donorUser, cardId: card.id });
   assert.equal(donorView.card.role, "donor");
   assert.deepEqual(names(donorView.card), ["accept", "cant_help_now"]);
-  // no seeker phone or full address for the donor before Arrangement Confirmed
-  assert.equal(donorView.card.seeker.phone, "");
+  // no full address for the donor before Arrangement Confirmed
   assert.equal(donorView.card.location.addressLine, "");
   assert.equal(donorView.card.location.city, "Lahore");
-  // and no donor phone for the seeker
-  assert.equal(card.donor.phone, "");
+  // and never a phone number on either side
+  assert.doesNotMatch(JSON.stringify([donorView.card, card]), /"phone"/);
 
   w.advance(1);
   const r = await act(w, w.donorUser, card.id, "accept", { version: 0 });
@@ -379,4 +378,38 @@ test("an address keeps its place on the map only while its text stays the same",
   } finally {
     Address.findOneAndUpdate = keep;
   }
+});
+
+test("Add Another Donor: beside a Pending and an Accepted donor, held once one is chosen; the card lists the unit's donors", async () => {
+  const w = makeWorld();
+  const [d2, d3, d4] = [w.addDonor(2), w.addDonor(3), w.addDonor(4)];
+  const ok = async (p) => {
+    const r = await p;
+    assert.equal(r.ok, true, r.code);
+    return r;
+  };
+  const first = (await ok(w.svc.createSimpleRequest({ seekerUserId: w.seeker, body: { donorId: "donor1", bloodGroup: "O+" } }))).card;
+  const add = (donor) => w.svc.addDonor({ seekerUserId: w.seeker, requestId: first.requestId, body: { donorId: donor._id } });
+  const names = async (id = first.id) => (await ok(w.svc.getCard({ userId: w.seeker, cardId: id }))).card.unitDonors.map((x) => [x.donorName, x.stage, x.holdReasons.length]);
+  assert.equal(first.callUserId, null, "no call before the donor accepts");
+  // The first donor is Pending
+  const second = (await ok(add(d2))).card;
+  assert.equal(second.unitId, first.unitId);
+  assert.deepEqual(await names(), [["Bilal", "pending", 0], ["Donor 2", "pending", 0]]);
+  // Asking the same donor twice is refused
+  assert.equal((await add(d2)).code, "ALREADY_REQUESTED");
+  // The first donor is Accepted: it stays Accepted and the new donor starts Pending
+  await ok(w.svc.act({ userId: w.donorUser, cardId: first.id, action: "accept" }));
+  await ok(add(d3));
+  assert.deepEqual(await names(), [["Bilal", "accepted", 0], ["Donor 2", "pending", 0], ["Donor 3", "pending", 0]]);
+  // In-app calls ring the other side once the chat is open
+  assert.equal((await w.svc.getCard({ userId: w.seeker, cardId: first.id })).card.callUserId, w.donorUser);
+  assert.equal((await w.svc.getCard({ userId: w.donorUser, cardId: first.id })).card.callUserId, w.seeker);
+  // The donor chose the seeker: one candidate is arranged, the others wait On Hold
+  await ok(w.svc.act({ userId: w.donorUser, cardId: first.id, action: "choose" }));
+  await ok(add(d4));
+  assert.deepEqual(await names(), [["Bilal", "seeker_selected", 0], ["Donor 2", "pending", 1], ["Donor 3", "pending", 1], ["Donor 4", "pending", 1]]);
+  // The donor's own view never names the other candidates, and lists skip them
+  assert.ok(!("unitDonors" in (await w.svc.getCard({ userId: w.donorUser, cardId: first.id })).card));
+  assert.ok(!("unitDonors" in (await w.svc.listCards({ userId: w.seeker })).items[0]));
 });

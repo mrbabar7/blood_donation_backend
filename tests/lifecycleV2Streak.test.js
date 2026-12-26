@@ -484,6 +484,33 @@ test("suggested donors: never active with the seeker, committed, resting or bloc
   assert.ok(fresh.donors.length >= 4);
 });
 
+test("suggested donors for a Simple Request: its own blood group and place, nearest city first, never a donor already asked", async () => {
+  const { makeWorld } = require("./helpers/lifecycleWorld");
+  const w = makeWorld();
+  Object.assign(w.db.addresses[0], { coords: { latitude: 31.52, longitude: 74.35 } });
+  const { card } = await must(w.svc.createSimpleRequest({ seekerUserId: w.seeker, body: { donorId: "donor1", bloodGroup: "O+" } }));
+  const place = (n, extra) => Object.assign(w.addDonor(n), extra);
+  place(2, { district: "Karachi", province: "Sindh" });
+  const local = place(3, { district: " lahore", province: "Punjab", location: { latitude: 31.53, longitude: 74.36 } });
+  const shy = place(4, { district: "Lahore", showExactDistance: false, location: { latitude: 31.53, longitude: 74.36 } });
+  place(5, { bloodType: "A+", district: "Lahore" });
+  // Shares their profile with nearby seekers only, and is far away
+  place(6, { visibilityScope: "nearby", district: "Karachi", location: { latitude: 24.86, longitude: 67.01 } });
+  const r = await must(w.svc.suggestDonors({ seekerUserId: w.seeker, query: { requestId: card.requestId, bloodGroup: "A+", city: "Karachi" } }));
+  assert.deepEqual(r.donors.map((d) => d._id), [local._id, shy._id, "donor2"]);
+  assert.ok(r.donors[0].distance.km > 0 && r.donors[0].distance.km < 3);
+  assert.equal(r.donors[1].distance.km, null);
+  assert.ok(r.donors[1].distance.band);
+  assert.doesNotMatch(JSON.stringify(r.donors), /mobileNumber|latitude/);
+  // Only the seeker who owns the request
+  w.addSeeker("other");
+  assert.equal((await w.svc.suggestDonors({ seekerUserId: "other", query: { requestId: card.requestId } })).code, "NOT_FOUND");
+  // A new request: the place of the chosen saved address, which must be the seeker's own
+  const fresh = await must(w.svc.suggestDonors({ seekerUserId: w.seeker, query: { bloodGroup: "O+", addressId: "addr2" } }));
+  assert.equal(fresh.donors[0]._id, "donor2");
+  assert.equal((await w.svc.suggestDonors({ seekerUserId: "other", query: { bloodGroup: "O+", addressId: "addr2" } })).code, "NOT_FOUND");
+});
+
 test("only the campaign's seeker can read or change it", async () => {
   const { w, id } = await streak({ units: 2, donors: 2 });
   assert.equal((await w.svc.getCampaign({ userId: "someone", requestId: id })).code, "NOT_FOUND");

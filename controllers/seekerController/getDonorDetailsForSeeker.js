@@ -1,5 +1,4 @@
 const mongoose = require("mongoose");
-const { donorPhoneForSeeker } = require("../../services/requestPrivacy");
 const { Donor, DonationRequest } = require("../../models/formModel");
 const DonationLog = require("../../models/donationLogModel");
 const AvailabilitySubscription = require("../../models/availabilitySubscriptionModel");
@@ -50,9 +49,6 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
     // This seeker's open request with the donor, the donor's workload and Seekability:
     // the same state as on the donor cards (services/requestLifecycle/discovery.js).
     const [{ lifecycle = null }] = await attachLifecycleState(seekerId, [donor.toObject()]);
-    const openCard = lifecycle && lifecycle.openCardId
-      ? await DonationRequest.findById(lifecycle.openCardId).select("contactRevealedAt").lean()
-      : null;
 
     const rated = { donorId, ...COMPLETED_CARDS, isRated: true, rating: { $gte: 1 } };
     const [donationCount, recentLogs, ratingRows, recentRatings, subscription, higherInCity] = await Promise.all([
@@ -115,6 +111,7 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
 
     // Explicit allow-list (the previous version spread the whole donor
     // document, which also exposed admin flags, exact GPS and the donor code).
+      // The phone number is never sent: seekers use the in-app Chat and Calls.
     const donorData = {
       _id: donor._id,
       fullName: donor.fullName,
@@ -133,9 +130,6 @@ exports.getDonorDetailsForSeeker = async (req, res) => {
       nextAvailableDate: availability.nextAvailableDate,
       memberSince: donor.createdAt || null,
       lifecycle,
-      // Hidden until Arrangement Confirmed (both directions).
-      mobileNumber: donorPhoneForSeeker(openCard, donor),
-
       availability,
       distanceKm,
       distanceBand: distanceBandLabel,

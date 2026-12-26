@@ -41,7 +41,7 @@ const EVENTS = {
   seeker_selected: { push: ["seeker"], text: { seeker: ["The donor chose you", "The donor chose you. Please confirm the arrangement[[ by {by}]]."], donor: ["You chose the seeker", "Waiting for the seeker to confirm the arrangement."] } },
   // Cancel Selection: In-App only (Q-NOT-20)
   selection_cancelled: { push: [], text: { seeker: ["Selection cancelled", "The donor cancelled the selection. The request is back to Accepted."], donor: ["Selection cancelled", "You cancelled the selection."] } },
-  arrangement_confirmed: { push: BOTH, text: { seeker: ["Arrangement confirmed", "The arrangement is confirmed. Phone numbers are now shared."], donor: ["Arrangement confirmed", "The seeker confirmed. Phone numbers are now shared.[[ Tap Donation Started by {by}.]]"] } },
+  arrangement_confirmed: { push: BOTH, text: { seeker: ["Arrangement confirmed", "The arrangement is confirmed. Use Chat or a call in the app to agree on the details."], donor: ["Arrangement confirmed", "The seeker confirmed. Use Chat or a call in the app to agree on the details.[[ Tap Donation Started by {by}.]]"] } },
   cancel_arrangement: { push: ["donor"], text: { seeker: ["Arrangement cancelled", "You cancelled the arrangement."], donor: ["Arrangement cancelled", "The seeker cancelled the arrangement."] } },
   cant_proceed: { push: ["seeker"], text: { seeker: ["Donor can't proceed", "The donor can't proceed. You can find another donor."], donor: ["Arrangement cancelled", "You told the seeker you can't proceed."] } },
   confirmation_time_ended: { push: BOTH, text: { seeker: ["Confirmation time ended", "The arrangement was not confirmed in time."], donor: ["Confirmation time ended", "The seeker did not confirm in time."] } },

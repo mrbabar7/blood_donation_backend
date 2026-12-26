@@ -154,7 +154,7 @@ exports.findAnotherDonor = handle(async (req) => {
 });
 exports.suggestDonors = handle(async (req) => {
   const q = req.query || {};
-  if (q.requestId && !validId(q.requestId)) return { ok: false, status: 404, code: "NOT_FOUND" };
+  if ([q.requestId, q.addressId].some((id) => id && !validId(id))) return { ok: false, status: 404, code: "NOT_FOUND" };
   return svc().suggestDonors({ seekerUserId: userIdOf(req), query: q });
 });
 

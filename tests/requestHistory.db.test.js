@@ -118,7 +118,7 @@ test("public stats and the Admin dashboard count cards only", async (t) => {
   assert.equal((await call(requests.listV2Requests, { query: { filter: "all" } })).body.pagination.total, 2);
 });
 
-test("the donor profile shows this seeker's open request, and the phone from Arrangement Confirmed", async (t) => {
+test("the donor profile shows this seeker's open request, and never a phone number", async (t) => {
   if (skip(t)) return;
   const s = await seeker();
   const d = await donor();
@@ -131,13 +131,12 @@ test("the donor profile shows this seeker's open request, and the phone from Arr
   };
   let p = await get();
   assert.equal(p.lifecycle.openCardId, c.id);
-  assert.equal(p.mobileNumber, null);
+  assert.ok(!("mobileNumber" in p));
   await svc.act({ userId: d.userId, cardId: c.id, action: "accept" });
   await svc.act({ userId: d.userId, cardId: c.id, action: "choose" });
-  assert.equal((await get()).mobileNumber, null);
   await svc.act({ userId: s, cardId: c.id, action: "confirm_arrangement" });
   p = await get();
-  assert.equal(p.mobileNumber, "03112222222", "from Arrangement Confirmed");
+  assert.doesNotMatch(JSON.stringify(p), /mobileNumber|03112222222/, "not after Arrangement Confirmed either");
 });
 
 test("merging donors is refused while the removed account has an open card", async (t) => {

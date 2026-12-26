@@ -116,7 +116,7 @@ test("sort, method, date and search filters; paging with a cursor", async () => 
 test("lists never leak contact details before Arrangement Confirmed", async () => {
   const { w } = await seekerWorld();
   const page = await must(w.svc.listCards({ userId: w.seeker, query: { chip: "all" } }));
-  for (const v of page.items) assert.equal(v.donor.phone, "");
+  assert.doesNotMatch(JSON.stringify(page.items), /"phone"/);
 });
 
 test("Home summary (seeker): counts, top item by priority, groups", async () => {

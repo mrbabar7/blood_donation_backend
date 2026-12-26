@@ -45,26 +45,27 @@ async function startedWorld(opts) {
   return x;
 }
 
-test("contact privacy: hidden both ways before Arrangement Confirmed, shown after (Q-DISC-2)", async () => {
+test("privacy: the address is shown from Arrangement Confirmed, a phone number never (Q-DISC-2)", async () => {
   const { w, id } = await selectedWorld();
-  for (const [user, role] of [[w.seeker, "seeker"], [w.donorUser, "donor"]]) {
-    const v = (await w.svc.getCard({ userId: user, cardId: id })).card;
-    assert.equal(v.contactShared, false, role);
-    if (role === "seeker") assert.equal(v.donor.phone, "");
-    else {
-      assert.equal(v.seeker.phone, "");
-      assert.equal(v.location.addressLine, "");
+  const noPhones = async (when) => {
+    for (const user of [w.seeker, w.donorUser]) {
+      const views = [(await w.svc.getCard({ userId: user, cardId: id })).card, await w.svc.home({ userId: user, role: user === w.seeker ? "seeker" : "donor" })];
+      assert.doesNotMatch(JSON.stringify(views), /"phone"|mobileNumber|seekerPhone|03\d\d-\d{7}/, `${when} ${user}`);
     }
-  }
+  };
+  await noPhones("seeker selected");
+  assert.equal((await w.svc.getCard({ userId: w.donorUser, cardId: id })).card.location.addressLine, "");
   w.advance(1);
   const r = await must(act(w, w.seeker, id, "confirm_arrangement"));
   assert.equal(r.card.stage, STAGE.ARRANGEMENT_CONFIRMED);
-  assert.equal(r.card.contactShared, true);
-  assert.equal(r.card.donor.phone, "0311-2222222");
   assert.ok(stored(w, id).contactRevealedAt);
   const donorView = (await w.svc.getCard({ userId: w.donorUser, cardId: id })).card;
-  assert.equal(donorView.seeker.phone, "0300-1111111");
   assert.equal(donorView.location.addressLine, "12 Mall Road");
+  await noPhones("confirmed");
+  await must(act(w, w.donorUser, id, "donation_started"));
+  await noPhones("donation started");
+  await must(act(w, w.seeker, id, "mark_complete"));
+  await noPhones("completed");
   // both parties told
   assert.equal(w.db.notes.filter((n) => n.eventKey.startsWith(`v2:${id}:arrangement_confirmed`)).length, 2);
 });

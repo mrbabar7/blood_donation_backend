@@ -341,7 +341,7 @@ function shapeNearbyDonor(donor, { now, distanceKmValue }) {
     rating: donor.rating || 0,
     totalRatings: donor.totalRatings || 0,
     // The seeker's own open request is in `lifecycle` (services/requestLifecycle/discovery.js).
-    // A donor's phone is only ever on the request card, from Arrangement Confirmed.
+    // A donor's phone is never sent: seekers use the in-app Chat and Calls.
     mobileNumber: null,
     distanceKm: distanceKmValue == null ? null : distanceKmValue,
     distanceBand: null,
