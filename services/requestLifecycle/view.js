@@ -125,6 +125,8 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
         : null,
     allowedActions: sm.allowedActions(lc, role, now).filter((a) => SERVED_ACTIONS.has(a.action)),
     chatState: sm.chatState(lc),
+    // Who an in-app call from this card rings; calls follow the chat rule (TB-2)
+    callUserId: sm.chatState(lc) === "open" ? String((seekerSees ? donor && donor.userId : card.seekerId) || "") || null : null,
     version: lc.version || 0,
     t3ExtensionsLeft: Math.max(0, 2 - (lc.t3Extensions || 0)),
     needsAttentionAt: iso(lc.needsAttentionAt),

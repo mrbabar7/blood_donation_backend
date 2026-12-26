@@ -128,7 +128,25 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     return null;
   }
 
-  async function view(card, role, now) {
+  /**
+   * Every donor asked for the Unit of this card, in the order they were asked, for the
+   * seeker of a request that takes several candidates per Unit (Simple, single-unit
+   * Appointment). Null for one card per Unit (Streak, multi-unit Appointment).
+   */
+  async function unitDonorsOf(card) {
+    if (card.lc.method === "streak" || (card.lc.appt && card.lc.appt.multiUnit)) return null;
+    const cards = (await repo.listCardsOfRequest(card.lc.parentRequestId)).filter((c) => sameId(c.lc.unitId, card.lc.unitId));
+    const names = new Map((await repo.listDonors(cards.map((c) => c.donorId))).map((x) => [String(x._id), x.fullName || ""]));
+    return cards.map((c) => ({
+      cardId: String(c._id),
+      donorName: names.get(String(c.donorId)) || "",
+      stage: c.lc.stage || null,
+      holdReasons: c.lc.holdReasons || [],
+      final: c.lc.final && c.lc.final.status ? { status: c.lc.final.status } : null,
+    }));
+  }
+
+  async function view(card, role, now, { inList = false } = {}) {
     const [donor, request] = await Promise.all([repo.getDonor(card.donorId), repo.getRequest(card.lc.parentRequestId)]);
     const v = cardView(card, role, now, { donor });
     v.notes = request ? request.notes || "" : "";
@@ -155,6 +173,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
       const unit = await repo.getUnit(card.lc.unitId);
       v.unitOpen = !!unit && !["filled", "removed"].includes(unit.state);
     }
+    if (role === "seeker" && !inList) v.unitDonors = await unitDonorsOf(card);
     return v;
   }
 
@@ -685,7 +704,7 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
       else if (moved.has(String(c.lc.parentRequestId))) live.push((await settleCard((await repo.getCard(c._id)) || c, now)).card);
       else live.push(sm.dueTrigger(c.lc, now) ? (await settleCard(c, now)).card : c);
     }
-    const items = await Promise.all(live.map(async (c) => ({ ...(await view(c, role, now)), kind: "card" })));
+    const items = await Promise.all(live.map(async (c) => ({ ...(await view(c, role, now, { inList: true })), kind: "card" })));
     if (role === "donor" && items.some((v) => !v.final && v.stage === "needs_attention")) {
       for (const v of items) if (!v.final && v.holdReasons.includes("donor_busy")) v.releasePrompt = true;
     }
