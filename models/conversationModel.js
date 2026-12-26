@@ -9,7 +9,7 @@ const mongoose = require("mongoose");
 //
 // Donor and seeker conversations keep their own proven storage (messageModel.js, one
 // thread per blood request); the inbox lists both kinds side by side.
-const KINDS = ["bloodbank_reservation", "ambulance_trip", "hospital_request"];
+const KINDS = ["bloodbank_reservation", "bloodbank_request", "ambulance_trip", "hospital_request"];
 
 const conversationSchema = new mongoose.Schema(
   {

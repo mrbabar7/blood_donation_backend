@@ -11,6 +11,8 @@ async function runDaily({ now = Date.now() } = {}) {
     await ready();
     const expired = await require("./stock").expireDue({ now });
     const check = await require("./reconcile").runDaily({ now });
+    const erased = await require("./privacy").runDaily({ now });
+    if (erased) console.log(`[blood-bank] personal details removed from ${erased} closed request(s)`);
     if (expired || check.branches || check.failed) console.log(`[blood-bank] daily: ${expired} bag(s) expired, ${check.branches} branch(es) checked, ${check.problems} difference(s)${check.failed ? `, ${check.failed} not checked` : ""}`);
     return { expired, ...check };
   } catch (err) {
@@ -22,13 +24,16 @@ async function runDaily({ now = Date.now() } = {}) {
 }
 
 let closing = false;
-/** Closes requests nobody answered and holds nobody collected. */
+/** Closes requests nobody answered and holds nobody collected, and sends reminders and alerts. */
 async function runMinute({ now = Date.now() } = {}) {
   if (!isOn() || closing) return null;
   closing = true;
   try {
     await ready();
-    const closed = await require("./requests").runDue({ now });
+    const requests = require("./requests");
+    const closed = await requests.runDue({ now });
+    await requests.remindDue({ now });
+    await require("./alerts").sendPending({ now });
     if (closed) console.log(`[blood-bank] closed ${closed} request(s)`);
     return closed;
   } catch (err) {

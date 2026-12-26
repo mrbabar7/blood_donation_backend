@@ -52,6 +52,37 @@ const ADAPTERS = {
       };
     },
   },
+  // The new Blood Bank (services/bloodBank). Only staff who answer requests take part: a
+  // stock officer may see what blood is needed, but not who asked or what they write.
+  bloodbank_request: {
+    orgType: "bloodbank",
+    readPerm: "reservations.manage",
+    writePerm: "reservations.manage",
+    async load(refId) {
+      if (!require("../bloodBank/switch").isOn()) return null;
+      const Request = require("../../models/bloodBankRequestModel");
+      const r = await Request.findById(refId).lean();
+      if (!r) return null;
+      // One line per new status; other steps don't change what the conversation is about.
+      const steps = r.history.filter((x, i) => i === 0 || x.status !== r.history[i - 1].status);
+      return {
+        userId: r.userId,
+        organizationId: r.organizationId,
+        branchId: r.branchId,
+        status: r.status,
+        open: r.open,
+        endedAt: r.closedAt,
+        history: steps.map((x) => ({ status: x.status, at: x.at, by: x.by })),
+        title: `${r.bloodGroup} blood, ${r.units} unit${r.units === 1 ? "" : "s"}`,
+        summary: {
+          number: r.number, bloodGroup: r.bloodGroup, component: r.heldComponent || r.component, units: r.units, heldUnits: r.heldUnits,
+          urgency: r.urgency, neededBy: r.neededOn, holdUntil: r.holdUntil, closedReason: r.closedReason,
+        },
+        userPath: `/blood-request/${r._id}`,
+        staffPath: (orgId) => `/organization/blood-requests/${orgId}?id=${r._id}&branchId=${r.branchId}`,
+      };
+    },
+  },
   ambulance_trip: {
     orgType: "ambulance",
     readPerm: "dispatch.view",

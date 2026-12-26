@@ -20,6 +20,7 @@ const models = () => [
   require("../../models/bloodBankRequestModel"),
   require("../../models/bloodRequesterModel"),
   require("../../models/bloodBankSettingsModel"),
+  require("../../models/bloodAlertModel"),
 ];
 
 let preparing = null;

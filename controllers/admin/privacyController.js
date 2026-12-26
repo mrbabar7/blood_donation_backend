@@ -84,6 +84,7 @@ exports.fulfillDataRequest = async (req, res) => {
         return res.status(409).json({ success: false, code: "ACCOUNT_COMMITTED", message: "This user is part of an active blood-request commitment. Fulfil the deletion once that request has ended." });
       }
       await Donor.deleteOne({ userId: request.userId });
+      await require("../../services/bloodBank/privacy").forgetPersonQuietly(request.userId);
       await User.findByIdAndDelete(request.userId);
     }
     // "export" fulfillment (assembling and sending a real data file) is a
