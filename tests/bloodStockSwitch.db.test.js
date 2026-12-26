@@ -9,7 +9,9 @@ const names = async () => (await require("mongoose").connection.db.listCollectio
 test("off by default: 404, no job, no collections", async (t) => {
   if (h.skip(t)) return;
   delete process.env.NEW_BLOOD_BANK;
-  const { user, orgId } = await h.approvedOrg(await h.makeAdmin());
+  const admin = await h.makeAdmin();
+  const { user, orgId } = await h.approvedOrg(admin);
+  assert.equal((await h.call(admin, "GET", `/admin/organization-oversight/${orgId}`)).body.newBloodBank, false);
   const url = `/organizations/workspace/${orgId}/blood-stock`;
   assert.equal((await h.call(user, "GET", url)).status, 404);
   assert.equal((await h.call(user, "POST", `${url}/batches`, {}, { "idempotency-key": "some-key-1" })).status, 404);
