@@ -349,12 +349,14 @@ const initSocket = (server) => {
         const p = payload || {};
         const key = String(p.key || "");
         if (!verifiedUserId || !CHAT_KEY.test(key)) return;
-        const k = `${key}:${p.typing ? 1 : 0}`;
+        const on = !!p.typing;
         const now = Date.now();
-        if (now - (lastChatTyping.get(k) || 0) < TYPING_MIN_GAP_MS) return;
+        const last = lastChatTyping.get(key) || { on: false, at: 0 };
+        // Repeats are thinned out; starting again after a sent message shows at once
+        if (on ? now - last.at < (last.on ? TYPING_MIN_GAP_MS : 50) : !last.on) return;
         if (lastChatTyping.size >= 50) lastChatTyping.clear();
-        lastChatTyping.set(k, now);
-        await require("./chat/hub").typing(verifiedUserId, key, !!p.typing);
+        lastChatTyping.set(key, { on, at: now });
+        await require("./chat/hub").typing(verifiedUserId, key, on);
       } catch (err) {
         console.error("Error relaying chat typing:", err.message);
       }

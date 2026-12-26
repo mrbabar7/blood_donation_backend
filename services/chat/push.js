@@ -90,7 +90,9 @@ function buildMessage({ user, key, title, photo, lines, unread, alert, otherUser
   const data = {
     ...legacyTarget(key, otherUserId),
     key,
-    title: clip(title, 80),
+    // Not "title": expo-notifications would draw a second notification from a data push
+    // that has one.
+    name: clip(title, 80),
     lines: JSON.stringify(lines),
     unread: String(unread),
     at: String(at),
@@ -164,7 +166,7 @@ async function clear({ userId, key, user = null, state = undefined }) {
   await ChatState.updateOne({ userId, key }, { $set: { notifiedAt: null } });
   const u = user || (await User.findById(userId).select(PUSH_FIELDS).lean());
   if (!u || u.chatPushVersion !== 2 || !u.fcmToken) return false;
-  return deliver(u, { token: u.fcmToken, data: { type: "chat_read", key }, android: { priority: "normal", ttl: TTL_MS } });
+  return deliver(u, { token: u.fcmToken, data: { type: "chat_read", key, at: String(Date.now()) }, android: { priority: "normal", ttl: TTL_MS } });
 }
 
 module.exports = { notify, clear, buildMessage, lineOf, setSenders, LINES };

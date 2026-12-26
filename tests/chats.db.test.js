@@ -431,14 +431,14 @@ test("notifications: one per conversation with the unread lines, no second one w
   assert.equal(h.pushes.length, 3);
   const [, b, c] = h.pushes;
   assert.equal(b.notification, undefined);
-  assert.deepEqual([b.data.type, b.data.key, b.data.title, b.data.unread, b.data.alert], ["chat_v2", p.key, "Ayesha", "2", "0"]);
+  assert.deepEqual([b.data.type, b.data.key, b.data.name, b.data.unread, b.data.alert], ["chat_v2", p.key, "Ayesha", "2", "0"]);
   assert.deepEqual(JSON.parse(b.data.lines).map((l) => l.t), ["First", "Second"]);
-  assert.deepEqual([c.data.key, c.data.title, c.data.unread, c.data.alert], [q.key, "Hina", "1", "1"]);
+  assert.deepEqual([c.data.key, c.data.name, c.data.unread, c.data.alert], [q.key, "Hina", "1", "1"]);
   // Read on any device: the notification goes away
   reset();
   await h.call(p.donor, "POST", `/chats/${p.key}/read`, {});
   await tick();
-  assert.deepEqual(h.pushes.map((x) => x.data), [{ type: "chat_read", key: p.key }]);
+  assert.deepEqual(h.pushes.map(({ data: { at, ...rest } }) => ({ ...rest, timed: Number(at) > 0 })), [{ type: "chat_read", key: p.key, timed: true }]);
   // On screen
   h.viewing.add(`${p.donor._id}:${p.key}`);
   reset();
