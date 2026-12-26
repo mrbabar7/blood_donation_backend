@@ -42,9 +42,10 @@ module.exports = {
   SESSION_MAX_AGE_DAYS,
   SESSION_MAX_AGE_MS,
   // A refresh response can be lost on a flaky mobile network after the server
-  // already rotated. Re-presenting the PREVIOUS token inside this window is
-  // treated as a retry; outside it, it is treated as token theft/replay and
-  // the whole session is revoked.
+  // already rotated. Until the new token is first used, the previous one is
+  // accepted as a retry at any time. Once the new token is in use, the previous
+  // one is accepted only inside this window (parallel requests); after it, it is
+  // treated as token theft/replay and the whole session is revoked.
   REFRESH_REUSE_GRACE_MS: 30 * 1000,
   // Google sign-in hands the app a one-time code (not the tokens) in the
   // redirect URL; the app exchanges it over HTTPS within this window.

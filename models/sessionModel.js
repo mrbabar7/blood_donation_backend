@@ -14,6 +14,10 @@ const sessionSchema = new mongoose.Schema(
     previousRefreshTokenHash: { type: String, default: null },
     previousRotatedAt: { type: Date, default: null },
     rotationCount: { type: Number, default: 0 },
+    // false from a renewal until its new access or refresh token is first used. While
+    // false, the tokens it replaced can still be exchanged (the reply may be lost).
+    rotationConfirmed: { type: Boolean, default: true },
+    outstandingRefreshTokenHashes: { type: [String], default: [] },
 
     // One-time Google hand-off code (hashed) + its expiry. Cleared on use.
     handoffHash: { type: String, default: null, index: true, sparse: true },
