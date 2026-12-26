@@ -9,7 +9,9 @@
 const PERMISSIONS = {
   VIEW_DONORS_REQUESTS: "view_donors_requests",
   MANAGE_DONORS: "manage_donors", // suspend/flag/edit/ban users
-  APPROVE_VERIFICATION: "approve_verification",
+  APPROVE_VERIFICATION: "approve_verification", // review applications and requests, open their documents
+  SUSPEND_ORGANIZATIONS: "suspend_organizations", // suspend, reinstate, pause a branch
+  MONITOR_ORGANIZATIONS: "monitor_organizations", // read-only, no documents, no contact details of staff
   SEND_BROADCASTS: "send_broadcasts",
   MANAGE_TEAM: "manage_team",
   EDIT_SETTINGS: "edit_settings",
@@ -27,7 +29,9 @@ const PERMISSIONS = {
 const PERMISSION_CATALOG = [
   { key: PERMISSIONS.VIEW_DONORS_REQUESTS, label: "View users, donors & requests", group: "People", description: "Read-only access to user lists, donor profiles, blood requests, analytics and logs." },
   { key: PERMISSIONS.MANAGE_DONORS, label: "Manage users & donors", group: "People", description: "Ban/unban users, suspend or flag donors, force sign-outs, edit account notes." },
-  { key: PERMISSIONS.APPROVE_VERIFICATION, label: "Approve verification", group: "Directories", description: "Review organization applications; suspend and reinstate verified blood banks, hospitals and ambulance services." },
+  { key: PERMISSIONS.APPROVE_VERIFICATION, label: "Review organizations", group: "Directories", description: "Review applications, licence renewals, new branches and ownership transfers, including their private documents." },
+  { key: PERMISSIONS.SUSPEND_ORGANIZATIONS, label: "Suspend organizations", group: "Directories", description: "Suspend and reinstate verified organizations, and pause a branch. Give it together with Monitor organizations, so they can be found." },
+  { key: PERMISSIONS.MONITOR_ORGANIZATIONS, label: "Monitor organizations", group: "Directories", description: "Read-only view of verified organizations, their branches, activity and reports. No documents, and no phone numbers or emails of staff." },
   { key: PERMISSIONS.MANAGE_REGIONS, label: "Manage regions", group: "Directories", description: "Edit provinces, districts and cities." },
   { key: PERMISSIONS.SUPPORT_INBOX, label: "Live chat support", group: "Support", description: "Answer user support chats, saved replies, assignments." },
   { key: PERMISSIONS.SUPPORT_CALLS, label: "Support calls", group: "Support", description: "Receive and handle in-app support calls from users." },
@@ -52,6 +56,8 @@ const ROLE_PERMISSIONS = {
   medical_reviewer: [
     PERMISSIONS.VIEW_DONORS_REQUESTS,
     PERMISSIONS.APPROVE_VERIFICATION,
+    PERMISSIONS.SUSPEND_ORGANIZATIONS,
+    PERMISSIONS.MONITOR_ORGANIZATIONS,
   ],
   support_agent: [
     PERMISSIONS.VIEW_DONORS_REQUESTS, // read-only by convention in controllers
@@ -72,12 +78,22 @@ let customRoles = {}; // key -> permissions[]
 let loadedAt = 0;
 const TTL_MS = 15000;
 
+/**
+ * What a stored role allows. A role saved before suspending and monitoring were separate
+ * could do both with "Approve verification", and keeps them until someone saves it again.
+ */
+function permissionsOfRole(doc) {
+  const known = (doc.permissions || []).filter((p) => Object.values(PERMISSIONS).includes(p));
+  if (doc.organizationsSplit || !known.includes(PERMISSIONS.APPROVE_VERIFICATION)) return known;
+  return [...new Set([...known, PERMISSIONS.SUSPEND_ORGANIZATIONS, PERMISSIONS.MONITOR_ORGANIZATIONS])];
+}
+
 async function refreshCustomRoles() {
   try {
     const Role = require("../models/roleModel");
-    const docs = await Role.find().select("key permissions").lean();
+    const docs = await Role.find().select("key permissions organizationsSplit").lean();
     const next = {};
-    docs.forEach((d) => { next[d.key] = (d.permissions || []).filter((p) => Object.values(PERMISSIONS).includes(p)); });
+    docs.forEach((d) => { next[d.key] = permissionsOfRole(d); });
     customRoles = next;
     loadedAt = Date.now();
   } catch (_) {
@@ -104,5 +120,5 @@ function isSystemRole(role) {
 
 module.exports = {
   PERMISSIONS, PERMISSION_CATALOG, ROLE_PERMISSIONS, SYSTEM_ROLE_LABELS,
-  roleHasPermission, permissionsFor, isSystemRole, refreshCustomRoles, ensureRolesFresh,
+  roleHasPermission, permissionsFor, isSystemRole, permissionsOfRole, refreshCustomRoles, ensureRolesFresh,
 };

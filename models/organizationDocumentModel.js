@@ -10,7 +10,7 @@ const documentSchema = new mongoose.Schema(
     applicationId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationApplication", required: true },
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     kind: { type: String, required: true },
-    status: { type: String, enum: ["current", "replaced", "removed"], default: "current" },
+    status: { type: String, enum: ["current", "replaced", "removed", "erased"], default: "current" },
     mimeType: { type: String, required: true },
     bytes: { type: Number, required: true },
     sha256: { type: String, required: true },
@@ -21,6 +21,7 @@ const documentSchema = new mongoose.Schema(
       format: { type: String, required: true },
     },
     endedAt: { type: Date, default: null },
+    erasedAt: { type: Date, default: null }, // the file is gone, this line stays
   },
   { timestamps: true },
 );

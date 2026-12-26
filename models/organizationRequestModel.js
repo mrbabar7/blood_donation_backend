@@ -20,7 +20,7 @@ const REQUEST_STATUSES = [
 const fileSchema = new mongoose.Schema(
   {
     kind: { type: String, required: true },
-    status: { type: String, enum: ["current", "replaced"], default: "current" },
+    status: { type: String, enum: ["current", "replaced", "erased"], default: "current" },
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     mimeType: { type: String, required: true },
     bytes: { type: Number, required: true },
@@ -52,6 +52,8 @@ const requestSchema = new mongoose.Schema(
     type: { type: String, enum: REQUEST_TYPES, required: true },
     status: { type: String, enum: REQUEST_STATUSES, default: "draft" },
     revision: { type: Number, default: 0 },
+    form: { type: Number, default: 1 }, // as in organizationApplicationModel.js
+    identityErasedAt: { type: Date, default: null },
     organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", required: true },
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "OrganizationBranch", default: null },
     // Who started it: a member (requestedBy) or a platform admin (requestedByAdmin).
@@ -73,6 +75,7 @@ const requestSchema = new mongoose.Schema(
         requestedByName: { type: String, default: "" },
         requestedAt: { type: Date, default: null },
       },
+      sentBack: { by: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null }, byName: { type: String, default: "" }, at: { type: Date, default: null }, reason: { type: String, default: "" } },
       decidedAt: { type: Date, default: null },
       decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
       decidedByName: { type: String, default: "" },

@@ -23,6 +23,8 @@ const LIMITS = Object.freeze({
   reminderMinutes: { value: HOURS, min: 10, max: 12 * HOURS, label: "Remind the person before the deadline" },
   // The end of this time erases the details, so it is the platform's decision.
   contactDays: { value: 30, min: 1, max: 365, label: "Days a person's contact details are kept after a request closed", platformOnly: true },
+  // A lawyer still has to confirm how long these may or must be kept.
+  identityDays: { value: 30, min: 1, max: 365, label: "Days pictures of identity cards are kept after a decision", platformOnly: true },
   openPerPerson: { value: 5, min: 1, max: 20, label: "Open requests per person", platformOnly: true },
 });
 const KEYS = Object.keys(LIMITS);
@@ -62,6 +64,12 @@ const pick = ({ platform, org, branch }, k) => {
 async function forBranch(organizationId, branchId) {
   const all = await load(organizationId, branchId);
   return fitTogether(Object.fromEntries(KEYS.map((k) => [k, pick(all, k)])));
+}
+
+/** The platform's own values. */
+async function forPlatform() {
+  const now = platformOf(await Settings.findById("platform").lean());
+  return Object.fromEntries(KEYS.map((k) => [k, now[k].value]));
 }
 
 // ---- a bank's own values ------------------------------------------------------------------
@@ -174,4 +182,4 @@ function setAuditWriter(fn) {
   audit = fn;
 }
 
-module.exports = { LIMITS, forBranch, get, update, platform, updatePlatform, setAuditWriter };
+module.exports = { LIMITS, forBranch, forPlatform, get, update, platform, updatePlatform, setAuditWriter };

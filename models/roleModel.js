@@ -8,6 +8,9 @@ const roleSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true, maxlength: 60 },
     description: { type: String, default: "", maxlength: 240 },
     permissions: { type: [String], default: [] },
+    // Saved since suspending and monitoring organizations became permissions of their own
+    // (config/adminPermissions.js).
+    organizationsSplit: { type: Boolean, default: false },
     createdBy: { type: String, default: "" },
   },
   { timestamps: true }

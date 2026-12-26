@@ -69,12 +69,22 @@ const REJECTION_REASONS = Object.freeze({
   other: "Another reason, explained in the note.",
 });
 
+// What the second admin confirms before a new blood bank goes live. Not a second full review.
+const SECOND_CHECKS = Object.freeze({
+  licence: "The licence matches the form and was confirmed with the authority",
+  video: "The video call confirmed the person and the original licence",
+  location: "The address and map pin are the place on the licence",
+});
+
 // Items a reviewer can send back for correction, by wizard section.
 const CORRECTABLE = Object.freeze({
   organization: ["legalName", "tradingName", "legalForm", "registrationNumber", "registrationAuthority"],
   branch: ["name", "phone", "province", "city", "fullAddress", "location", "hours", "operatingDays"],
   representative: ["fullName", "designation", "cnic", "isOwner"],
-  licence: ["number", "issueDate", "expiryDate"],
+  licence: ["number", "issueDate", "expiryDate", "kind"],
+  // Only on the new blood bank form.
+  services: ["components", "facilities", "parentHospital", "email", "website", "secondPhone"],
+  doctor: ["fullName", "pmdcNumber"],
   documents: ["licence", "legal_registration", "cnic_front", "cnic_back", "authorization_letter"],
 });
 
@@ -82,6 +92,7 @@ const CORRECTABLE = Object.freeze({
 function checksAffectedBy({ section, field }) {
   if (section === "organization") return ["legal_registration"];
   if (section === "licence") return ["licence_details", "licence_document", "licence_pbta"];
+  if (section === "doctor") return ["licence_details"];
   if (section === "representative") {
     return field === "fullName" || field === "cnic" ? ["representative_identity", "authorization"] : ["authorization"];
   }
@@ -97,6 +108,8 @@ function checksAffectedBy({ section, field }) {
 // Fields of a saved section that a correction item unlocks ("hours" covers the three time fields).
 function fieldsUnlockedBy(section, field) {
   if (section === "branch" && field === "hours") return ["open24h", "openMinutes", "closeMinutes"];
+  if (section === "doctor") return ["fullName", "pmdcNumber"]; // one is not enough without the other
+  if (section === "services" && field === "parentHospital") return ["hospitalBased", "parentHospital"];
   return [field];
 }
 
@@ -137,6 +150,8 @@ function publicReviewConfig() {
     ],
     rejectionReasons: Object.entries(REJECTION_REASONS).map(([key, label]) => ({ key, label })),
     correctable: CORRECTABLE,
+    secondChecks: Object.entries(SECOND_CHECKS).map(([key, label]) => ({ key, label })),
+    bloodBank: require("../bloodBank/registration").publicOptions(),
   };
 }
 
@@ -150,6 +165,7 @@ module.exports = {
   VIDEO_CONFIRMATIONS,
   REJECTION_REASONS,
   CORRECTABLE,
+  SECOND_CHECKS,
   LICENCE_WARNING_DAYS,
   LABELS,
   checksAffectedBy,

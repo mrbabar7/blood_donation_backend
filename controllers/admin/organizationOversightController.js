@@ -12,8 +12,18 @@ const handle = (fn) => async (req, res) => {
 };
 const q = (req) => req.query || {};
 
+// Someone who only monitors sees no phone number or email of the staff.
+const { PERMISSIONS, roleHasPermission } = require("../../config/adminPermissions");
+const blank = (x) => {
+  if (Array.isArray(x)) return x.map(blank);
+  if (!x || typeof x !== "object" || x instanceof Date || typeof x.toHexString === "function") return x;
+  return Object.fromEntries(Object.entries(x).map(([k, value]) => [k, ["phone", "email"].includes(k) ? "" : blank(value)]));
+};
+const seenBy = (admin, page) =>
+  roleHasPermission(admin.role, PERMISSIONS.APPROVE_VERIFICATION) ? page : { ...page, team: blank(page.team), activity: blank(page.activity) };
+
 exports.list = handle(async (req) => svc.list({ status: q(req).status, q: q(req).q, flag: q(req).flag, page: q(req).page }));
-exports.detail = handle(async (req) => svc.detail(req.admin, req.params.orgId));
+exports.detail = handle(async (req) => seenBy(req.admin, await svc.detail(req.admin, req.params.orgId)));
 const pause = require("../../services/organizations/branchPause");
 exports.pauseBranch = handle((req) => pause.pauseByPlatform(req.admin, req.params.orgId, req.params.branchId, req.body || {}));
 exports.resumeBranch = handle((req) => pause.resumeByPlatform(req.admin, req.params.orgId, req.params.branchId));
@@ -33,11 +43,11 @@ exports.reportCsv = async (req, res) => {
 // Ambulance services.
 const hosp = require("../../services/organizations/hospitalOversight");
 exports.hospitalList = handle(async (req) => hosp.list({ status: q(req).status, q: q(req).q, flag: q(req).flag, page: q(req).page }));
-exports.hospitalDetail = handle(async (req) => hosp.detail(req.admin, req.params.orgId));
+exports.hospitalDetail = handle(async (req) => seenBy(req.admin, await hosp.detail(req.admin, req.params.orgId)));
 exports.hospitalRequests = handle(async (req) => hosp.requests({ status: q(req).status, orgId: q(req).orgId, before: q(req).before, limit: q(req).limit }));
 const amb = require("../../services/organizations/ambulanceOversight");
 exports.ambulanceList = handle(async (req) => amb.list({ status: q(req).status, q: q(req).q, flag: q(req).flag, page: q(req).page }));
-exports.ambulanceDetail = handle(async (req) => amb.detail(req.admin, req.params.orgId));
+exports.ambulanceDetail = handle(async (req) => seenBy(req.admin, await amb.detail(req.admin, req.params.orgId)));
 exports.ambulanceTrips = handle(async (req) => amb.trips({ status: q(req).status, orgId: q(req).orgId, before: q(req).before, limit: q(req).limit }));
 exports.vehiclesToCheck = handle(async (req) => amb.vehiclesToCheck({ status: q(req).status }));
 exports.verifyVehicle = handle(async (req) => amb.verifyVehicle(req.admin, req.params.vehicleId, req.body || {}));

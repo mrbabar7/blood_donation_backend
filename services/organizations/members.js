@@ -184,12 +184,14 @@ async function membershipsOf(userId) {
     .filter((x) => x.org && ["verified", "suspended"].includes(x.org.status));
 }
 
-async function notifyMembers(organizationId, { title, message, link, roles = null, exceptUserId = null }) {
+async function notifyMembers(organizationId, { title, message, link, roles = null, branchId = null, exceptUserId = null }) {
   const notify = require("../../controllers/notificationController").createNotification;
   const filter = { organizationId, status: "active" };
   if (roles) filter.$or = [{ role: { $in: roles } }, { "branchRoles.role": { $in: roles } }];
-  const ms = await Membership.find(filter).select("userId").lean();
+  const ms = await Membership.find(filter).select("userId role branchIds branchRoles").lean();
   for (const m of ms) {
+    // About one branch: only people with that role there.
+    if (branchId && roles && !roles.includes(roleAt(m, branchId))) continue;
     if (exceptUserId && String(m.userId) === String(exceptUserId)) continue;
     try {
       await notify({ userId: m.userId, title, message, link, data: { organizationId: String(organizationId) }, critical: true });

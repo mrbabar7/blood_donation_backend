@@ -12,6 +12,9 @@ async function runDaily({ now = Date.now() } = {}) {
     const expired = await require("./stock").expireDue({ now });
     const check = await require("./reconcile").runDaily({ now });
     const erased = await require("./privacy").runDaily({ now });
+    const { identityDays } = await require("./settings").forPlatform();
+    const pictures = await require("../organizations/identityFiles").eraseOld({ days: identityDays, now });
+    if (pictures) console.log(`[blood-bank] ${pictures} identity picture(s) deleted`);
     if (erased) console.log(`[blood-bank] personal details removed from ${erased} closed request(s)`);
     if (expired || check.branches || check.failed) console.log(`[blood-bank] daily: ${expired} bag(s) expired, ${check.branches} branch(es) checked, ${check.problems} difference(s)${check.failed ? `, ${check.failed} not checked` : ""}`);
     return { expired, ...check };

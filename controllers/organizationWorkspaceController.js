@@ -24,6 +24,7 @@ exports.listMine = handle(async (req) => {
   const mains = await Branch.find({ organizationId: { $in: list.map(({ org }) => org._id) }, isMain: true })
     .select("organizationId name licence.number licence.expiryDate")
     .lean();
+  const standings = await require("../services/organizations/standing").standingsOf(list.map(({ org }) => org));
   const mainOf = (orgId) => mains.find((b) => String(b.organizationId) === String(orgId));
   return {
     organizations: list.map(({ membership, org }) => ({
@@ -35,6 +36,7 @@ exports.listMine = handle(async (req) => {
       name: org.tradingName || org.legalName,
       legalName: org.legalName,
       status: org.status,
+      standing: standings.get(String(org._id)),
       suspension: org.status === "suspended" ? { reason: org.suspension.reason, code: org.suspension.code, at: org.suspension.at } : null,
       role: membership.role,
       branchIds: (membership.branchIds || []).map(String),
@@ -44,6 +46,11 @@ exports.listMine = handle(async (req) => {
     })),
   };
 });
+
+// What a blood bank branch offers (new Blood Bank).
+const profile = require("../services/bloodBank/profile");
+exports.bloodProfile = handle((req) => profile.get(req.user, req.params.orgId, req.params.branchId));
+exports.updateBloodProfile = handle((req) => profile.update(req.user, req.params.orgId, req.params.branchId, body(req)));
 
 exports.listRequests = handle(async (req) => ({ requests: await requests.listForOrganization(req.user, req.params.orgId) }));
 exports.startRenewal = handle(async (req) => ({ request: await requests.startLicenceRenewal(req.user, req.params.orgId, body(req)) }), 201);

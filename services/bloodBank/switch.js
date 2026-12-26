@@ -21,6 +21,7 @@ const models = () => [
   require("../../models/bloodRequesterModel"),
   require("../../models/bloodBankSettingsModel"),
   require("../../models/bloodAlertModel"),
+  require("../../models/bloodBankProfileModel"),
 ];
 
 let preparing = null;

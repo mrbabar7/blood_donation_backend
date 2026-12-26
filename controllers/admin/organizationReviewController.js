@@ -34,5 +34,11 @@ exports.approve = handle(async (req) => ({ application: await review.approve(req
 exports.confirmApproval = handle(async (req) => ({ application: await review.confirmApproval(req.admin, req.params.id, body(req)) }));
 exports.cancelApproval = handle(async (req) => ({ application: await review.cancelApproval(req.admin, req.params.id, body(req)) }));
 exports.reject = handle(async (req) => ({ application: await review.reject(req.admin, req.params.id, body(req)) }));
-exports.suspend = handle(async (req) => ({ application: await review.suspend(req.admin, req.params.id, body(req)) }));
-exports.reinstate = handle(async (req) => ({ application: await review.reinstate(req.admin, req.params.id, body(req)) }));
+exports.sendBack = handle(async (req) => ({ application: await review.sendBack(req.admin, req.params.id, body(req)) }));
+
+// Suspending is a permission of its own. Without the review permission the answer leaves out
+// the application: identity numbers, contact details and documents.
+const { PERMISSIONS, roleHasPermission } = require("../../config/adminPermissions");
+const seenBy = (admin, a) => (roleHasPermission(admin.role, PERMISSIONS.APPROVE_VERIFICATION) ? a : { id: a.id, type: a.type, status: a.status, organizationRecord: a.organizationRecord });
+exports.suspend = handle(async (req) => ({ application: seenBy(req.admin, await review.suspend(req.admin, req.params.id, body(req))) }));
+exports.reinstate = handle(async (req) => ({ application: seenBy(req.admin, await review.reinstate(req.admin, req.params.id, body(req))) }));
