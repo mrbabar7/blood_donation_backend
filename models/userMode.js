@@ -22,6 +22,9 @@ const userSchema = new mongoose.Schema(
     // Expo push token (ExponentPushToken[...]) — used for chat pushes via
     // expo-server-sdk when present; chat falls back to fcmToken otherwise.
     expoPushToken: { type: String, default: null },
+    // 2: this person's app draws chat notifications itself (one per conversation), so the
+    // server sends it data only. Set when the app registers its push token.
+    chatPushVersion: { type: Number, default: 0 },
     // Apple PushKit VoIP token — distinct from fcmToken/pushToken above.
     // Regular push can't reliably wake a killed iOS app for an incoming call;
     // PushKit is the mechanism Apple provides specifically for that. See
@@ -64,6 +67,9 @@ const userSchema = new mongoose.Schema(
       chatMessages: { type: Boolean, default: true },
       incomingCalls: { type: Boolean, default: true },
       eligibilityReminders: { type: Boolean, default: true },
+      // Chat privacy: message text in notifications, and online status / last seen.
+      messagePreviews: { type: Boolean, default: true },
+      onlineStatus: { type: Boolean, default: true },
     },
   },
   { timestamps: true },

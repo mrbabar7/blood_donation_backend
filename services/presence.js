@@ -26,12 +26,11 @@ const create = ({ getIo, isCluster }) => {
 
   const userConnected = async (userId) => !!userId && (await count(String(userId))) > 0;
 
-  // True if the user has a socket inside chat_<requestId> (looking at that thread now).
-  const inChatRoom = async (userId, requestId) => {
+  // True if the user has a socket inside this room (looking at that thread now).
+  const inRoom = async (userId, room) => {
     const io = getIo();
-    if (!io || !userId || !requestId) return false;
+    if (!io || !userId || !room) return false;
     const uid = String(userId);
-    const room = `chat_${requestId}`;
     const ofSocket = (s) => (s.data && s.data.userId) || s.userId;
     if (isCluster()) {
       try {
@@ -49,7 +48,9 @@ const create = ({ getIo, isCluster }) => {
     return false;
   };
 
-  return { count, userConnected, inChatRoom };
+  const inChatRoom = async (userId, requestId) => (requestId ? inRoom(userId, `chat_${requestId}`) : false);
+
+  return { count, userConnected, inRoom, inChatRoom };
 };
 
 module.exports = { create };

@@ -40,7 +40,7 @@ exports.listConversations = async (req, res) => {
     const groupStages = [
       { $match: match },
       { $sort: { createdAt: -1 } },
-      { $group: { _id: "$requestId", lastAt: { $first: "$createdAt" }, lastText: { $first: "$text" }, count: { $sum: 1 }, a: { $first: "$senderId" }, b: { $first: "$receiverId" } } },
+      { $group: { _id: "$requestId", lastAt: { $first: "$createdAt" }, count: { $sum: 1 }, a: { $first: "$senderId" }, b: { $first: "$receiverId" } } },
     ];
     const [rows, totalAgg] = await Promise.all([
       Message.aggregate([...groupStages, { $sort: { lastAt: -1 } }, { $skip: (page - 1) * limit }, { $limit: limit }]),
@@ -61,7 +61,7 @@ exports.listConversations = async (req, res) => {
     res.status(200).json({
       success: true,
       conversations: rows.map((r) => ({
-        requestId: r._id, lastAt: r.lastAt, lastText: String(r.lastText || "").slice(0, 120), messageCount: r.count,
+        requestId: r._id, lastAt: r.lastAt, messageCount: r.count,
         participants: [uMap.get(String(r.a)), uMap.get(String(r.b))].filter(Boolean),
         openFlags: fMap.get(String(r._id)) || 0,
         ...requestSummary(rMap.get(String(r._id))),
@@ -78,6 +78,13 @@ exports.getConversation = async (req, res) => {
   try {
     const { requestId } = req.params;
     if (!isId(requestId)) return res.status(400).json({ success: false, message: "Invalid id." });
+    // Private chats are opened for a review only: an open report or flag, or a written
+    // reason, which goes to the audit log.
+    const reason = String(req.query.reason || "").trim().slice(0, 200);
+    const underReview = await ChatFlag.exists({ requestId, status: "open" });
+    if (!underReview && reason.length < 5) {
+      return res.status(403).json({ success: false, code: "REASON_REQUIRED", message: "Nothing in this chat is flagged or reported. Write why you need to open it." });
+    }
     const messages = await Message.find({ requestId }).sort({ createdAt: 1 }).limit(1000).select("-__v").lean();
     if (messages.length === 0) return res.status(404).json({ success: false, message: "No messages in this conversation." });
 
@@ -91,7 +98,7 @@ exports.getConversation = async (req, res) => {
     const donorSet = new Set(donors.map((d) => String(d.userId)));
     await writeAuditLog({
       actorId: req.admin._id, actorName: req.admin.name, category: "chats",
-      action: `Viewed chat between ${users.map((u) => u.name).join(" and ")}`,
+      action: `Viewed chat between ${users.map((u) => u.name).join(" and ")} (${reason ? `reason: ${reason}` : "open flag or report"})`,
     });
     res.status(200).json({
       success: true,
@@ -107,6 +114,17 @@ exports.getConversation = async (req, res) => {
   }
 };
 
+// Both people see a tombstone from now on; the content stays in the database as evidence.
+async function removeForEveryone(message) {
+  message.deletedForEveryone = true;
+  message.deletedAt = new Date();
+  message.removedByStaff = true;
+  if (message.location && message.location.isLive) message.location.isLive = false;
+  await message.save();
+  [message.senderId, message.receiverId].forEach((uid) => emitToUser(uid, "chat_message_deleted", { requestId: String(message.requestId), messageId: String(message._id), forEveryone: true }));
+  await require("../../services/chat/hub").fromFirstApi("changed", { user: { _id: message.senderId }, requestId: message.requestId, message: message.toObject() }).catch(() => {});
+}
+
 // DELETE /admin/chats/messages/:id  { reason }  — removes content for both people (tombstone stays).
 exports.deleteMessage = async (req, res) => {
   try {
@@ -114,15 +132,9 @@ exports.deleteMessage = async (req, res) => {
     const message = await Message.findById(req.params.id);
     if (!message) return res.status(404).json({ success: false, message: "Message not found." });
     const snapshot = message.text;
-    message.text = "";
-    message.image = undefined;
-    message.location = undefined;
-    message.deletedForEveryone = true;
-    message.deletedAt = new Date();
-    await message.save();
+    await removeForEveryone(message);
     // The evidence stays attached to its flag (if any); mark them resolved.
     await ChatFlag.updateMany({ messageId: message._id, status: "open" }, { $set: { status: "actioned", resolution: "message removed", reviewedBy: req.admin.name, reviewedAt: new Date() } });
-    [message.senderId, message.receiverId].forEach((uid) => emitToUser(uid, "chat_message_deleted", { requestId: String(message.requestId), messageId: String(message._id), forEveryone: true }));
     await writeAuditLog({ actorId: req.admin._id, actorName: req.admin.name, category: "chats", action: `Removed a chat message: "${String(snapshot).slice(0, 60)}"${req.body.reason ? ` — ${req.body.reason}` : ""}` });
     res.status(200).json({ success: true });
   } catch (error) {
@@ -200,9 +212,7 @@ exports.resolveFlag = async (req, res) => {
     if (req.body.removeMessage) {
       const m = await Message.findById(flag.messageId);
       if (m && !m.deletedForEveryone) {
-        m.text = ""; m.image = undefined; m.location = undefined; m.deletedForEveryone = true; m.deletedAt = new Date();
-        await m.save();
-        [m.senderId, m.receiverId].forEach((uid) => emitToUser(uid, "chat_message_deleted", { requestId: String(m.requestId), messageId: String(m._id), forEveryone: true }));
+        await removeForEveryone(m);
         resolution += " + message removed";
       }
     }

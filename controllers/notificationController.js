@@ -79,6 +79,8 @@ exports.createNotification = async ({
   // Set false when a dedicated email for the same event is sent elsewhere,
   // so the user doesn't get two emails for one thing.
   emailCopy = true,
+  // Set false when the phone notification is sent elsewhere (chat: services/chat/push.js).
+  push = true,
 }) => {
   try {
     // 0. Honour the recipient's notification preferences.
@@ -124,7 +126,7 @@ exports.createNotification = async ({
     const donorProfile = await Donor.findOne({ userId }).select("pushNotificationsEnabled");
     const pushAllowed = donorProfile ? donorProfile.pushNotificationsEnabled !== false : true;
 
-    if (tokenToSend && pushAllowed && verdict.push) {
+    if (push && tokenToSend && pushAllowed && verdict.push) {
       // Explicit allow-list (no spreading arbitrary data into the push): the
       // routing envelope + notificationId, plus the legacy link/params for
       // non-request notifications.

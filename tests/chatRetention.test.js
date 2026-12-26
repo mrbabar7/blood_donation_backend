@@ -94,7 +94,6 @@ const stubs = {
     isUserInChatRoomAsync: async () => false,
     markMessagesRead: async () => [],
   },
-  [abs("services/chatPushService.js")]: { sendChatPush: async () => {} },
   [abs("services/chatModerationService.js")]: { scanAndFlag: async () => {} },
   [abs("utils/imageUpload.js")]: {
     isDataUri: () => false,

@@ -45,15 +45,12 @@ const { DonationRequest, Donor } = require("../models/formModel");
 const userModel = require("../models/userMode");
 const {
   emitToUser,
-  emitToRoom,
-  sendPushNotification,
   isUserInChatRoomAsync,
   isUserConnectedAsync,
   markMessagesRead,
 } = require("../services/socketService");
-const { sendChatPush } = require("../services/chatPushService");
 const { scanAndFlag } = require("../services/chatModerationService");
-const { chatPushAllowed } = require("../utils/notificationPrefs");
+const { readPrefs } = require("../utils/notificationPrefs");
 const { isBlockedBetween } = require("../utils/blocks");
 const {
   isDataUri,
@@ -69,6 +66,24 @@ const {
   buildMessagePage,
   paginateConversations,
 } = require("../utils/chatPagination");
+
+// This is the chat API of app versions before the shared chat (services/chat/hub.js). It
+// stays for phones that haven't updated; what happens here is passed on to the shared
+// chat, which sends the new events and the notifications.
+const TEXT_MAX = 4000;
+const validPoint = (l) =>
+  l.latitude != null && l.longitude != null && Math.abs(Number(l.latitude)) <= 90 && Math.abs(Number(l.longitude)) <= 180;
+/** The two people in the chat, and nobody else, see a live location move. */
+const emitLive = (message, payload) => {
+  for (const u of [message.senderId, message.receiverId]) emitToUser(u, "chat_location_update", { key: `r_${message.requestId}`, ...payload });
+};
+async function toSharedChat(event, { user, requestId, message }) {
+  try {
+    await require("../services/chat/hub").fromFirstApi(event, { user, requestId, message });
+  } catch (err) {
+    console.error("shared chat update failed:", err.message);
+  }
+}
 
 const DELETE_FOR_EVERYONE_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 // Private photos keep their storage reference on the server only.
@@ -90,7 +105,8 @@ const serializeMessage = (msg) => {
       updatedAt: m.updatedAt,
     };
   }
-  delete m.deletedFor;
+  // Earlier texts are kept for moderation only
+  for (const k of ["deletedFor", "edits", "clientId"]) delete m[k];
   return hidePhotoStorage(m);
 };
 
@@ -193,11 +209,12 @@ const getPeerPresence = async (otherUserId) => {
     if (!otherUserId) return {};
     const peer = await userModel
       .findById(otherUserId)
-      .select("isOnline lastSeen")
+      .select("lastSeen notificationPrefs")
       .lean();
-    if (!peer) return {};
+    if (!peer || readPrefs(peer).onlineStatus === false) return {};
     return {
-      otherIsOnline: !!peer.isOnline || (await isUserConnectedAsync(otherUserId)),
+      // Only a live connection counts: a stored flag can be left over from a crash.
+      otherIsOnline: await isUserConnectedAsync(otherUserId),
       otherLastSeen: peer.lastSeen,
     };
   } catch (e) {
@@ -335,6 +352,12 @@ exports.sendMessage = async (req, res) => {
         .status(400)
         .json({ success: false, message: "Message can't be empty." });
     }
+    if (text && (typeof text !== "string" || text.length > TEXT_MAX)) {
+      return res.status(400).json({ success: false, message: `Messages can be up to ${TEXT_MAX} characters.` });
+    }
+    if (location && !validPoint(location)) {
+      return res.status(400).json({ success: false, message: "That location isn't valid." });
+    }
 
     const ctx = await resolveParticipants(requestId, userId);
     if (!ctx) {
@@ -447,7 +470,7 @@ exports.sendMessage = async (req, res) => {
       readAt: recipientInRoom ? sentAt : undefined,
     });
 
-    const messageOut = hidePhotoStorage(message.toObject());
+    const messageOut = serializeMessage(message);
     await attachReplyPreviews([messageOut]);
 
     // The sender as the RECIPIENT sees them — the same naming/photo rules the
@@ -488,35 +511,8 @@ exports.sendMessage = async (req, res) => {
     // Automatic emergency-use watchdog: runs after the message is saved and delivered; never blocks sending.
     scanAndFlag({ message, senderId: userId, receiverId: ctx.otherUserId, requestId });
 
-    if (!(await isUserInChatRoomAsync(ctx.otherUserId, requestId))) {
-      try {
-        const recipient = await userModel
-          .findById(ctx.otherUserId)
-          .select(
-            "fcmToken pushToken expoPushToken notificationPrefs",
-          );
-        if (recipient && chatPushAllowed(recipient)) {
-          const senderName = req.user.name || "New message";
-          const body = imagePayload
-            ? text
-              ? `📷 ${text}`
-              : "📷 Photo"
-            : text
-              ? text
-              : "📍 Shared a location";
-
-          await sendChatPush({
-            recipient,
-            senderId: userId,
-            senderName,
-            body,
-            requestId,
-          });
-        }
-      } catch (err) {
-        console.error("Error sending chat push notification:", err.message);
-      }
-    }
+    // Everyone on the shared chat, and the recipient's notification
+    await toSharedChat("sent", { user: req.user, requestId, message: message.toObject() });
   } catch (error) {
     // The response may already have gone out (push work runs after it).
     if (res.headersSent) return;
@@ -780,7 +776,7 @@ exports.updateLiveLocation = async (req, res) => {
     const { requestId, messageId } = req.params;
     const { latitude, longitude } = req.body;
 
-    if (latitude == null || longitude == null) {
+    if (!validPoint({ latitude, longitude })) {
       return res
         .status(400)
         .json({
@@ -800,6 +796,9 @@ exports.updateLiveLocation = async (req, res) => {
     }
 
     if (rejectUnlessWritable(res, ctx.request)) return;
+    if (await isBlockedBetween(userId, ctx.otherUserId)) {
+      return res.status(403).json({ success: false, message: "This conversation is unavailable." });
+    }
 
     const message = await Message.findOne({
       _id: messageId,
@@ -824,7 +823,7 @@ exports.updateLiveLocation = async (req, res) => {
     message.location.longitude = longitude;
     await message.save();
 
-    emitToRoom(`chat_${requestId}`, "chat_location_update", {
+    emitLive(message, {
       requestId,
       messageId: message._id,
       latitude,
@@ -833,7 +832,7 @@ exports.updateLiveLocation = async (req, res) => {
       expiresAt: message.location.expiresAt,
     });
 
-    res.status(200).json({ success: true, message });
+    res.status(200).json({ success: true, message: serializeMessage(message) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -862,7 +861,7 @@ exports.stopLiveLocation = async (req, res) => {
     message.location.isLive = false;
     await message.save();
 
-    emitToRoom(`chat_${requestId}`, "chat_location_update", {
+    emitLive(message, {
       requestId,
       messageId: message._id,
       latitude: message.location.latitude,
@@ -871,7 +870,7 @@ exports.stopLiveLocation = async (req, res) => {
       expiresAt: message.location.expiresAt,
     });
 
-    res.status(200).json({ success: true, message });
+    res.status(200).json({ success: true, message: serializeMessage(message) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -966,29 +965,9 @@ exports.deleteMessage = async (req, res) => {
       });
     }
 
-    // An image message becomes a tombstone like any other message, and the
-    // original image is KEPT in storage and in the document: serializeMessage() never sends
-    // the content of a deletedForEveryone message to either participant, so
-    // it is hidden from both, but history is not destroyed.
-    if (message.image?.url) {
-      message.deletedForEveryone = true;
-      message.deletedAt = new Date();
-      await message.save();
-
-      emitToUser(ctx.otherUserId, "chat_message_deleted", {
-        requestId: String(message.requestId),
-        messageId,
-        forEveryone: true,
-      });
-
-      return res
-        .status(200)
-        .json({ success: true, forEveryone: true, messageId });
-    }
-
-    message.text = "";
-    message.image = undefined;
-    message.location = undefined;
+    // The message becomes a tombstone. Its content is KEPT in the database for reports and
+    // moderation; serializeMessage() never sends it to either participant.
+    if (message.location?.isLive) message.location.isLive = false;
     message.deletedForEveryone = true;
     message.deletedAt = new Date();
     await message.save();
@@ -1002,6 +981,7 @@ exports.deleteMessage = async (req, res) => {
     });
 
     res.status(200).json({ success: true, forEveryone: true, messageId });
+    await toSharedChat("changed", { user: req.user, requestId, message: message.toObject() });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -1042,6 +1022,9 @@ exports.reactToMessage = async (req, res) => {
         });
     }
     if (rejectUnlessWritable(res, ctx.request)) return;
+    if (await isBlockedBetween(userId, ctx.otherUserId)) {
+      return res.status(403).json({ success: false, message: "This conversation is unavailable." });
+    }
 
     const message = await Message.findOne({ _id: messageId, requestId }).select(
       "reactions deletedForEveryone",
@@ -1080,7 +1063,7 @@ exports.reactToMessage = async (req, res) => {
       );
     }
 
-    const fresh = await Message.findById(messageId).select("reactions");
+    const fresh = await Message.findById(messageId).lean();
     const payload = {
       requestId: String(requestId),
       messageId: String(messageId),
@@ -1091,6 +1074,7 @@ exports.reactToMessage = async (req, res) => {
     emitToUser(userId, "message_reaction", payload);
 
     res.status(200).json({ success: true, ...payload });
+    await toSharedChat("changed", { user: req.user, requestId, message: fresh });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

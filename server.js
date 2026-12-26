@@ -151,6 +151,7 @@ app.use("/seeker", seekerRouter);
 app.use("/v2", requestLifecycleRouter);
 app.use("/forms", formRoutes);
 app.use("/chat", require("./routes/chatRouter"));
+app.use("/chats", require("./routes/chatsRouter"));
 app.use("/calls", require("./routes/callRouter"));
 app.use("/reviews", require("./routes/reviewRouter"));
 app.use("/stats", require("./routes/statsRouter"));

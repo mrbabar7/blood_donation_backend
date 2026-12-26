@@ -84,6 +84,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
       ConvMessage: require("../../models/conversationMessageModel"),
       OrgBlock: require("../../models/organizationBlockModel"),
       ConvReport: require("../../models/conversationReportModel"),
+      ChatState: require("../../models/chatStateModel"),
       Block: require("../../models/blockModel"),
       ChatMessage: require("../../models/messageModel"),
       ChatFlag: require("../../models/chatModerationModels").ChatFlag,
@@ -113,6 +114,17 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     const conv = require("../../services/chat/conversations");
     conv.setHooks({ emit: (userId, event, payload) => h.emits.push({ userId: String(userId), event, payload }), notify: capture, storage: h.store });
     conv.setAuditWriter(auditCapture);
+    // The shared chat: who is connected and what is on screen, and every push, are set or
+    // captured by the tests.
+    h.online = new Set();
+    h.viewing = new Set();
+    h.pushes = [];
+    require("../../services/chat/live").setLive({
+      emit: (userId, event, payload) => h.emits.push({ userId: String(userId), event, payload: JSON.parse(JSON.stringify(payload)) }),
+      isConnected: async (userId) => h.online.has(String(userId)),
+      isViewing: async (userId, key) => h.viewing.has(`${userId}:${key}`),
+    });
+    require("../../services/chat/push").setSenders({ fcm: async (m) => h.pushes.push(m), expo: async (token, m) => { h.pushes.push({ expo: token, ...m }); return { sent: true }; } });
     const express = require("express");
     const app = express();
     app.use(express.json());
@@ -121,6 +133,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     app.use("/forms", require("../../routes/formRouter"));
     app.use("/reservations", require("../../routes/reservationRouter"));
     app.use("/conversations", require("../../routes/conversationRouter"));
+    app.use("/chats", require("../../routes/chatsRouter"));
     // Reporting a donor or seeker chat message (the rest of /chat needs the socket server).
     app.post("/chat/:requestId/messages/:messageId/report", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatReportController").reportMessage);
     app.get("/chat/:requestId/image/:key", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatImageController").getImage);
