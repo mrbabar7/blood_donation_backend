@@ -16,48 +16,10 @@ const {
   buildDescPage,
 } = require("../utils/chatPagination");
 
-// ---------------------------------------------------------------------------
-// Notification payload contract
-// ---------------------------------------------------------------------------
-// Request-related notifications carry a small, validated routing envelope in
-// `data` (and in the push payload):
-//   type        what happened            (NOTIFICATION_TYPES)
-//   role        who it is intended for   ("donor" | "seeker"), i.e. the mode the
-//               recipient needs to be in to act on it
-//   requestId   the DonationRequest (or reservation) it is about
-//   requestType "direct" | "reservation"
-// Only identifiers go in the push, never names, phones or addresses. The client
-// treats it purely as a routing hint: it re-fetches the request from the API,
-// which enforces access.
 // Request Lifecycle notifications have their own envelope (services/requestLifecycle/notifications.js).
-const NOTIFICATION_TYPES = [
-  "reservation_update", // seeker: blood-bank reservation answered
-];
-const NOTIFICATION_ROLES = ["donor", "seeker"];
-const REQUEST_TYPES = ["direct", "reservation"];
-
+// The others open their `link`; the app loads what it shows from the API, which checks access.
 const isObjectIdString = (v) =>
   typeof v === "string" && /^[a-f0-9]{24}$/i.test(v);
-
-const buildRoutingMeta = ({ type, role, requestId, requestType }) => {
-  const meta = {};
-  if (!type && !role && !requestId && !requestType) return meta;
-  const reqId = requestId ? String(requestId) : "";
-  if (
-    !NOTIFICATION_TYPES.includes(type) ||
-    !NOTIFICATION_ROLES.includes(role) ||
-    !REQUEST_TYPES.includes(requestType) ||
-    !isObjectIdString(reqId)
-  ) {
-    console.warn("[notification] Ignoring invalid routing metadata", { type, role, requestType });
-    return meta;
-  }
-  meta.type = type;
-  meta.role = role;
-  meta.requestId = reqId;
-  meta.requestType = requestType;
-  return meta;
-};
 
 exports.createNotification = async ({
   userId,
@@ -71,11 +33,9 @@ exports.createNotification = async ({
   // Leave unset (or pass critical) for anything that must always arrive.
   category = null,
   critical = false,
-  // Routing envelope, see "Notification payload contract" above.
+  // For the email copy: which look it gets, and the request it is about.
   type = null,
-  role = null,
   requestId = null,
-  requestType = null,
   // Set false when a dedicated email for the same event is sent elsewhere,
   // so the user doesn't get two emails for one thing.
   emailCopy = true,
@@ -96,12 +56,11 @@ exports.createNotification = async ({
       Object.keys(params).length > 0 ? params : data.params || {};
 
     // 2. Save Notification to Database (In-App Inbox)
-    const routing = buildRoutingMeta({ type, role, requestId, requestType });
     const notification = new Notification({
       userId,
       message,
       link: targetLink,
-      data: { ...data, ...routing, params: targetParams },
+      data: { ...data, params: targetParams },
       isRead: false,
     });
     const savedNotif = await notification.save();
@@ -127,11 +86,8 @@ exports.createNotification = async ({
     const pushAllowed = donorProfile ? donorProfile.pushNotificationsEnabled !== false : true;
 
     if (push && tokenToSend && pushAllowed && verdict.push) {
-      // Explicit allow-list (no spreading arbitrary data into the push): the
-      // routing envelope + notificationId, plus the legacy link/params for
-      // non-request notifications.
+      // Explicit allow-list: no arbitrary data goes into the push.
       const pushPayload = {
-        ...routing,
         link: targetLink,
         url: targetLink,
         params: targetParams,

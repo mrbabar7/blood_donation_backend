@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 
 // A conversation between a person and a verified organization about one thing they
-// share: a blood reservation, an ambulance trip or a hospital request (the "context").
+// share: a blood bank request, an ambulance trip or a hospital request (the "context").
 // There is exactly one conversation per context. Who may read or write is never stored
 // here: it is worked out from the context and the organization's memberships on every
 // call (services/chat/contexts.js), so a staff member who leaves or changes role loses
@@ -9,7 +9,7 @@ const mongoose = require("mongoose");
 //
 // Donor and seeker conversations keep their own proven storage (messageModel.js, one
 // thread per blood request); the inbox lists both kinds side by side.
-const KINDS = ["bloodbank_reservation", "bloodbank_request", "ambulance_trip", "hospital_request"];
+const KINDS = ["bloodbank_request", "ambulance_trip", "hospital_request"];
 
 const conversationSchema = new mongoose.Schema(
   {

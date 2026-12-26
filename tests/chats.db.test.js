@@ -1,7 +1,7 @@
 // The shared chat (/chats) on a real MongoDB, with real blood requests made by the
 // Request Lifecycle service. Donors and seekers in both directions, several requests
 // between the same people, status changes, message functions, blocking, clearing,
-// notifications, access and the chat list; and the same functions for reservations.
+// notifications, access and the chat list; and the same functions for requests to blood banks.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const h = require("./helpers/orgHarness")({ dbName: "chats" });
@@ -541,13 +541,13 @@ test("reports and moderation: a report keeps the words; staff need a report or a
   assert.equal(r.body.flags[0].text, "Send me money first");
 });
 
-test("the same functions for a reservation with a blood bank: context, sides, reactions, replies, edits and quiet notifications", async (t) => {
+test("the same functions for a request to a blood bank: context, sides, reactions, replies, edits and quiet notifications", async (t) => {
   if (h.skip(t)) return;
   const admin = await h.makeAdmin();
   const s = await h.approvedOrg(admin);
   const seeker = await person("Imran");
-  const res = await h.M.Reservation.create({ userId: seeker._id, bankId: s.listing._id, organizationId: s.org._id, branchId: s.branch._id, bankName: "Bank", bloodGroup: "O+", units: 2, status: "pending", history: [{ status: "pending", at: new Date(), by: "seeker" }] });
-  const opened = await h.call(seeker, "POST", "/conversations/open", { kind: "bloodbank_reservation", refId: String(res._id) });
+  const res = await h.bloodRequest(s, seeker);
+  const opened = await h.call(seeker, "POST", "/conversations/open", { kind: "bloodbank_request", refId: String(res._id) });
   const id = opened.body.conversation.id;
   const [mine, theirs] = [`s_${id}`, `o_${id}`];
   await phone(s.user);

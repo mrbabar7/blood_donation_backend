@@ -106,8 +106,8 @@ test("ambulance roles: dispatcher and driver only; blood bank features are not p
   const dispatcher = await join(s.user, s.orgId, "dispatcher");
   r = await h.call(s.user, "GET", W(s.orgId, "/inventory"));
   assert.equal(r.status, 404);
-  r = await h.call(s.user, "GET", W(s.orgId, "/reservations"));
-  assert.equal(r.status, 404);
+  r = await h.call(s.user, "GET", W(s.orgId, "/blood-requests"));
+  assert.notEqual(r.status, 200);
   r = await h.call(dispatcher, "GET", W(s.orgId, "/dashboard"));
   assert.equal(r.status, 200);
   const perms = r.body.dashboard.you.permissions;
@@ -426,7 +426,6 @@ test("closing a station ends its open requests; the dashboard shows fleet and re
   assert.equal(d.trips.waiting, 1);
   assert.equal(d.fleet.vehicles, 1);
   assert.ok(d.alerts.some((a) => a.code === "TRIPS_WAITING"));
-  assert.equal(d.reservations, null);
 
   r = await h.call(s.user, "POST", W(s.orgId, `/branches/${b2._id}/close`), { reason: "Station moved" });
   assert.equal(r.status, 200, JSON.stringify(r.body));

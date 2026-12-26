@@ -1,6 +1,6 @@
 // The one rule every part of the platform uses to decide whether an organization is live
 // (feature F2). Only a verified organization counts: under review, rejected, suspended and
-// withdrawn ones never appear in discovery, accept reservations or act for the public.
+// withdrawn ones never appear in discovery, accept requests or act for the public.
 const Organization = require("../../models/organizationModel");
 
 const ACTIVE_STATUS = "verified";

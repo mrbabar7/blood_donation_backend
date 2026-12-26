@@ -692,7 +692,7 @@ async function approveTransfer(admin, r, body, now) {
     if (r.data && r.data.formerOwnerStays) await Membership.updateOne({ _id: m._id }, { $set: { role: "manager", branchIds: [], branchRoles: [] } });
     else await Membership.updateOne({ _id: m._id }, { $set: { status: "revoked", revokedAt: new Date(now), revokedReason: "ownership_transferred" } });
   }
-  // The public listing belongs to the new owner (reservations and notifications follow).
+  // The public listing belongs to the new owner (notifications follow).
   const BloodBank = require("../../models/bankModel");
   await require("./listing").listingModelFor(org.type).updateMany({ organizationId: org._id }, { $set: { user: r.targetUserId } });
   let reinstated = false;

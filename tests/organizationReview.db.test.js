@@ -3,7 +3,7 @@
 // permission check; the admin session itself is stubbed (the admin is named in a header).
 // Covers claiming, checks, the video call, corrections and resubmission, approval rules,
 // rejection, suspension, licence expiry, document access, notifications and the
-// reservation guard. Files go to an in-memory store, so nothing leaves the machine.
+// repair job. Files go to an in-memory store, so nothing leaves the machine.
 //
 // Needs the MongoDB binary. When it can't be downloaded every test is skipped with
 // the reason, never reported as passed.
@@ -75,7 +75,6 @@ test.before(async () => {
     Admin: require("../models/adminModel"),
     BloodBank: require("../models/bankModel"),
     Hospital: require("../models/hospitalModel"),
-    Reservation: require("../models/reservationModel"),
   };
   for (const m of Object.values(M)) await m.syncIndexes();
   injectAuth();
@@ -92,10 +91,6 @@ test.before(async () => {
   app.use("/organizations", require("../routes/organizationRouter"));
   app.use("/admin", require("../routes/adminRouter"));
   app.use("/forms", require("../routes/formRouter"));
-  app.post("/reservations-test", async (req, res) => {
-    req.user = await M.User.findById(req.headers["x-test-user"]);
-    return require("../controllers/reservationController").createReservation(req, res);
-  });
   await new Promise((resolve) => { server = app.listen(0, resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -595,7 +590,6 @@ async function approvedBank(admin, over) {
 test("only listings of verified organizations are public, in every directory; a leftover row is never shown", async (t) => {
   if (skipReason) return t.skip(skipReason);
   const owner = await makeUser();
-  const seeker = await makeUser();
   const before = await publicBankCount();
   const base = { user: owner._id, name: "Leftover", orgType: "Private", timing: "9-5", category: ["A"], operatingDays: ["Mon"], phone: "0300 7654321", address: "Somewhere", isVerified: true };
   const rows = {
@@ -609,14 +603,11 @@ test("only listings of verified organizations are public, in every directory; a 
     assert.ok(!r.body.data.some((x) => String(x._id) === String(row._id)), dir);
   }
   assert.equal(await publicBankCount(), before);
-  const r = await call(seeker, "POST", "/reservations-test", { bankId: String(rows.bloodbanks._id), bloodGroup: "A+", units: 1 });
-  assert.equal(r.body.code, "BANK_NOT_VERIFIED");
 });
 
 test("the old registration forms and the old Admin queue and editor are gone", () => {
   const paths = (f) => require(f).stack.filter((l) => l.route).map((l) => l.route.path);
   assert.deepEqual(paths("../routes/formRouter"), ["/directory-counts", "/hospitals", "/bloodbanks", "/bloodbanks/:id", "/ambulances"]);
-  assert.deepEqual(paths("../routes/reservationRouter"), ["/", "/mine", "/:id/cancel"]);
   for (const p of paths("../routes/adminRouter")) assert.doesNotMatch(p, /^\/(directories|verification-queue)/);
   for (const p of paths("../routes/organizationRouter")) assert.doesNotMatch(p, /legacy/);
 });
@@ -625,21 +616,16 @@ test("approval publishes the blood bank; suspension, expiry and reinstatement fo
   if (skipReason) return t.skip(skipReason);
   const review = require("../services/organizations/review");
   const admin = await makeAdmin("platform_admin");
-  const seeker = await makeUser();
   const { app, user, bank } = await approvedBank(admin, { licence: { expiryDate: day(20) } });
   assert.equal(String(bank.user), String(user._id));
   assert.equal(bank.name, "City BB");
   assert.equal(bank.timing, "09:00 to 21:00");
   assert.ok((await publicBankIds()).includes(String(bank._id)));
-  let r = await call(seeker, "POST", "/reservations-test", { bankId: String(bank._id), bloodGroup: "A+", units: 1 });
-  assert.equal(r.status, 201, JSON.stringify(r.body));
 
-  // Suspended from the review page: hidden and refusing reservations at once.
-  r = await act(admin, "POST", A(app.id, "/suspend"), { reason: "Complaints about storage under investigation." });
+  // Suspended from the review page: hidden at once.
+  let r = await act(admin, "POST", A(app.id, "/suspend"), { reason: "Complaints about storage under investigation." });
   assert.equal(r.status, 200);
   assert.ok(!(await publicBankIds()).includes(String(bank._id)));
-  r = await call(seeker, "POST", "/reservations-test", { bankId: String(bank._id), bloodGroup: "B+", units: 1 });
-  assert.equal(r.body.code, "BANK_NOT_VERIFIED");
   assert.equal((await M.BloodBank.findById(bank._id)).suspendReason, "Complaints about storage under investigation.");
 
   r = await act(await makeAdmin(), "POST", A(app.id, "/reinstate"), {});

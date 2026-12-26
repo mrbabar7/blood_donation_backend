@@ -1,5 +1,5 @@
 // Platform oversight of verified organizations (F9): what the admin team sees about each
-// blood bank (standing, branches, licences, team, stock, reservations, activity), what
+// blood bank (standing, branches, licences, team, stock, blood requests, activity), what
 // needs their attention across all of them, and a report for a period with a CSV export.
 // Read-only: suspending and reinstating stay with the review actions (review.js), and
 // every open of an organization's page is written to the admin audit log.
@@ -9,7 +9,7 @@ const Branch = require("../../models/organizationBranchModel");
 const Membership = require("../../models/organizationMembershipModel");
 const Request = require("../../models/organizationRequestModel");
 const BloodBank = require("../../models/bankModel");
-const Reservation = require("../../models/reservationModel");
+const BloodRequest = require("../../models/bloodBankRequestModel");
 const Unit = require("../../models/bloodUnitModel");
 const Operation = require("../../models/bloodStockOperationModel");
 const User = require("../../models/userMode");
@@ -20,6 +20,7 @@ const { ApplicationError } = require("./applications");
 const { isPublicListing } = require("./listing");
 const { freeByGroup } = require("../bloodBank/levels");
 const { standingOf, standingsOf } = require("./standing");
+const { DECLINE_REASONS } = require("../bloodBank/requests");
 
 const DAY = 24 * 3600 * 1000;
 const LIMITS = Object.freeze({ licenceSoonDays: 30, staleStockDays: 3, slowAnswerMinutes: 120, reportMaxDays: 366 });
@@ -39,6 +40,20 @@ async function auditLog(admin, action) {
   }
 }
 
+// When the bank answered a request: it held blood, or said that it can't provide it.
+const ANSWERED_AT = {
+  $ifNull: ["$heldAt", { $cond: [{ $and: [{ $eq: ["$status", "not_provided"] }, { $in: ["$closedReason", DECLINE_REASONS] }] }, "$closedAt", null] }],
+};
+/** How long each answered request waited, shortest first: { o: organization, mins }. */
+const answerTimes = (match) =>
+  BloodRequest.aggregate([
+    { $match: match },
+    { $project: { o: "$organizationId", mins: { $divide: [{ $subtract: [ANSWERED_AT, "$createdAt"] }, 60000] } } },
+    { $match: { mins: { $ne: null } } },
+    { $sort: { mins: 1 } },
+  ]);
+const median = (list) => (list.length ? Math.round(list[Math.floor(list.length / 2)].mins) : null);
+
 /** Facts per organization that drive flags, in a few grouped queries. */
 async function factsFor(orgIds, { now = Date.now() } = {}) {
   const today = v.pktToday(now);
@@ -47,9 +62,10 @@ async function factsFor(orgIds, { now = Date.now() } = {}) {
   const [listings, members, openRes, slowRes, bags] = await Promise.all([
     BloodBank.find({ organizationId: { $in: orgIds } }).select("organizationId branchId stockUpdatedAt isVerified isSuspended").lean(),
     Membership.aggregate([{ $match: { organizationId: { $in: orgIds }, status: "active" } }, { $group: { _id: "$organizationId", n: { $sum: 1 } } }]),
-    Reservation.aggregate([{ $match: { organizationId: { $in: orgIds }, status: { $in: ["pending", "confirmed"] } } }, { $group: { _id: { o: "$organizationId", s: "$status" }, n: { $sum: 1 } } }]),
-    Reservation.aggregate([
-      { $match: { organizationId: { $in: orgIds }, status: "pending", createdAt: { $lte: new Date(now - LIMITS.slowAnswerMinutes * 60000) } } },
+    BloodRequest.aggregate([{ $match: { organizationId: { $in: orgIds }, status: { $in: [...BloodRequest.WAITING, ...BloodRequest.RESERVED] } } }, { $group: { _id: { o: "$organizationId", s: "$status" }, n: { $sum: 1 } } }]),
+    // Not those where the bank waits for the person's reply.
+    BloodRequest.aggregate([
+      { $match: { organizationId: { $in: orgIds }, status: { $in: ["sent", "checking"] }, createdAt: { $lte: new Date(now - LIMITS.slowAnswerMinutes * 60000) } } },
       { $group: { _id: "$organizationId", n: { $sum: 1 } } },
     ]),
     Unit.aggregate([
@@ -64,7 +80,7 @@ async function factsFor(orgIds, { now = Date.now() } = {}) {
     const ls = listings.filter((l) => String(l.organizationId) === key);
     const licenceDays = bs.map((b) => daysBetween(today, b.licence.expiryDate)).filter((n) => Number.isFinite(n));
     const stockTimes = ls.map((l) => (l.stockUpdatedAt ? new Date(l.stockUpdatedAt).getTime() : 0));
-    const count = (s) => (openRes.find((r) => String(r._id.o) === key && r._id.s === s) || {}).n || 0;
+    const count = (list) => openRes.filter((r) => String(r._id.o) === key && list.includes(r._id.s)).reduce((a, r) => a + r.n, 0);
     out.set(key, {
       branches: bs.length,
       listed: ls.filter(isPublicListing).length,
@@ -72,8 +88,8 @@ async function factsFor(orgIds, { now = Date.now() } = {}) {
       licenceDaysLeft: licenceDays.length ? Math.min(...licenceDays) : null,
       oldestStockAt: stockTimes.length ? (Math.min(...stockTimes) || null) : null,
       neverSetStock: stockTimes.some((t) => !t),
-      pending: count("pending"),
-      held: count("confirmed"),
+      pending: count(BloodRequest.WAITING),
+      held: count(BloodRequest.RESERVED),
       slow: (slowRes.find((r) => String(r._id) === key) || {}).n || 0,
       unitsInStock: (bags.find((l) => String(l._id) === key) || {}).units || 0,
     });
@@ -137,8 +153,8 @@ async function list({ status = "all", q = "", flag = "", page = 1, now = Date.no
     organizations: rows.length,
     suspended: rows.filter((r) => r.status === "suspended").length,
     needsAttention: rows.filter((r) => r.worst <= 1).length,
-    pendingReservations: rows.reduce((a, r) => a + r.pending, 0),
-    slowReservations: rows.reduce((a, r) => a + r.slow, 0),
+    waitingRequests: rows.reduce((a, r) => a + r.pending, 0),
+    slowRequests: rows.reduce((a, r) => a + r.slow, 0),
   };
   return { items: rows.slice((p - 1) * 50, p * 50).map(({ worst, ...r }) => r), total: rows.length, page: p, limit: 50, totals };
 }
@@ -150,18 +166,14 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
   if (!org || !["verified", "suspended", "closed"].includes(org.status)) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const today = v.pktToday(now);
   const since = new Date(now - 30 * DAY);
-  const [branches, listings, memberships, requests, feed, resStats, answerTimes, outflow] = await Promise.all([
+  const [branches, listings, memberships, requests, feed, resStats, answers, outflow] = await Promise.all([
     Branch.find({ organizationId: org._id }).sort({ isMain: -1, createdAt: 1 }).lean(),
     BloodBank.find({ organizationId: org._id }).lean(),
     Membership.find({ organizationId: org._id, status: "active" }).lean(),
     Request.find({ organizationId: org._id }).sort({ createdAt: -1 }).limit(20).select("type status open createdAt").lean(),
     activity.list(org._id, { limit: 50 }),
-    Reservation.aggregate([{ $match: { organizationId: org._id, createdAt: { $gte: since } } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
-    Reservation.aggregate([
-      { $match: { organizationId: org._id, createdAt: { $gte: since }, status: { $in: ["confirmed", "declined", "fulfilled", "no_show"] }, respondedAt: { $ne: null } } },
-      { $project: { mins: { $divide: [{ $subtract: ["$respondedAt", "$createdAt"] }, 60000] } } },
-      { $sort: { mins: 1 } },
-    ]),
+    BloodRequest.aggregate([{ $match: { organizationId: org._id, createdAt: { $gte: since } } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
+    answerTimes({ organizationId: org._id, createdAt: { $gte: since } }),
     Operation.aggregate([
       { $match: { organizationId: org._id, at: { $gte: since }, type: { $in: ["issued", "discarded", "expired"] } } },
       { $group: { _id: { t: "$type", r: "$reason" }, units: { $sum: "$units" } } },
@@ -169,7 +181,6 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
   ]);
   const free = await freeByGroup(branches.map((b) => b._id), now);
   const users = await User.find({ _id: { $in: memberships.map((m) => m.userId) } }).select("name email phone").lean();
-  const median = answerTimes.length ? Math.round(answerTimes[Math.floor(answerTimes.length / 2)].mins) : null;
   await auditLog(admin, `Opened the oversight page of ${org.tradingName || org.legalName}`);
   return {
     // Whether branches can be paused and collections stopped.
@@ -224,41 +235,41 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
       };
     }),
     requests: requests.map((r) => ({ id: String(r._id), type: r.type, status: r.status, open: r.open, createdAt: r.createdAt })),
-    reservations30d: {
+    bloodRequests30d: {
       byStatus: Object.fromEntries(resStats.map((x) => [x._id, x.n])),
-      medianAnswerMinutes: median,
+      medianAnswerMinutes: median(answers),
     },
     stock30d: outflow.map((x) => ({ type: x._id.t, reason: x._id.r || "", units: x.units })),
     activity: feed.items,
   };
 }
 
-/** Reservations across organizations, read-only; no phone numbers. */
-async function reservations({ status = "", orgId = "", before = null, limit = 50 } = {}) {
-  const filter = { organizationId: { $ne: null } };
-  if (Reservation.STATUSES.includes(status)) filter.status = status;
+/** Blood requests across organizations, read-only; never who asked or how to reach them. */
+async function bloodRequests({ status = "", orgId = "", before = null, limit = 50 } = {}) {
+  const filter = {};
+  if (BloodRequest.STATUSES.includes(status)) filter.status = status;
   if (orgId && isId(orgId)) filter.organizationId = new mongoose.Types.ObjectId(String(orgId));
   if (before && isId(before)) {
-    const last = await Reservation.findById(before).select("createdAt").lean();
+    const last = await BloodRequest.findById(before).select("createdAt").lean();
     if (last) filter.$or = [{ createdAt: { $lt: last.createdAt } }, { createdAt: last.createdAt, _id: { $lt: last._id } }];
   }
   const n = Math.min(100, Math.max(1, Number(limit) || 50));
-  const rows = await Reservation.find(filter).sort({ createdAt: -1, _id: -1 }).limit(n + 1).lean();
+  const rows = await BloodRequest.aggregate([{ $match: filter }, { $sort: { createdAt: -1, _id: -1 } }, { $limit: n + 1 }, { $addFields: { answeredAt: ANSWERED_AT } }]);
   return {
     items: rows.slice(0, n).map((r) => ({
       id: String(r._id),
+      number: r.number,
       organizationId: String(r.organizationId),
       bankName: r.bankName,
+      branchName: r.branchName,
       bloodGroup: r.bloodGroup,
+      component: r.component,
       units: r.units,
-      requesterName: r.requesterName,
+      urgency: r.urgency,
       status: r.status,
-      declineReason: r.declineReason || "",
       closedReason: r.closedReason || "",
       createdAt: r.createdAt,
-      respondedAt: r.respondedAt,
-      answerMinutes: r.respondedAt && ["confirmed", "declined", "fulfilled", "no_show"].includes(r.status) ? Math.round((new Date(r.respondedAt) - new Date(r.createdAt)) / 60000) : null,
-      history: (r.history || []).map((h) => ({ status: h.status, at: h.at, by: h.by, note: h.note })),
+      answerMinutes: r.answeredAt ? Math.round((new Date(r.answeredAt) - new Date(r.createdAt)) / 60000) : null,
     })),
     hasMore: rows.length > n,
   };
@@ -281,64 +292,59 @@ async function report({ from, to, now = Date.now() } = {}) {
   const { start, end, gte, lt } = parsePeriod({ from, to, now });
   const orgs = await Organization.find({ type: "bloodbank", status: { $in: ["verified", "suspended", "closed"] } }).select("legalName tradingName status province").lean();
   const ids = orgs.map((o) => o._id);
+  const asked = { organizationId: { $in: ids }, createdAt: { $gte: gte, $lt: lt } };
   const [res, answers, moves, declines, newOrgs, branches] = await Promise.all([
-    Reservation.aggregate([{ $match: { organizationId: { $in: ids }, createdAt: { $gte: gte, $lt: lt } } }, { $group: { _id: { o: "$organizationId", s: "$status" }, n: { $sum: 1 }, units: { $sum: "$units" } } }]),
-    Reservation.aggregate([
-      { $match: { organizationId: { $in: ids }, createdAt: { $gte: gte, $lt: lt }, respondedAt: { $ne: null }, status: { $in: ["confirmed", "declined", "fulfilled", "no_show"] } } },
-      { $project: { o: "$organizationId", mins: { $divide: [{ $subtract: ["$respondedAt", "$createdAt"] }, 60000] } } },
-      { $sort: { mins: 1 } },
-    ]),
+    BloodRequest.aggregate([{ $match: asked }, { $group: { _id: { o: "$organizationId", s: "$status" }, n: { $sum: 1 } } }]),
+    answerTimes(asked),
     Operation.aggregate([{ $match: { organizationId: { $in: ids }, type: { $in: ["received", "issued", "discarded", "expired"] }, at: { $gte: gte, $lt: lt } } }, { $group: { _id: { o: "$organizationId", t: "$type" }, units: { $sum: "$units" } } }]),
-    Reservation.aggregate([{ $match: { organizationId: { $in: ids }, createdAt: { $gte: gte, $lt: lt }, status: "declined" } }, { $group: { _id: "$declineReason", n: { $sum: 1 } } }]),
+    BloodRequest.aggregate([{ $match: { ...asked, status: "not_provided" } }, { $group: { _id: "$closedReason", n: { $sum: 1 } } }]),
     Organization.countDocuments({ type: "bloodbank", verifiedAt: { $gte: gte, $lt: lt } }),
     Branch.aggregate([{ $match: { organizationId: { $in: ids }, status: "active" } }, { $group: { _id: "$organizationId", n: { $sum: 1 } } }]),
   ]);
-  const med = (list) => (list.length ? Math.round(list[Math.floor(list.length / 2)].mins) : null);
   const stat = (o, s) => res.filter((r) => (!o || String(r._id.o) === String(o)) && (!s || r._id.s === s)).reduce((a, r) => a + r.n, 0);
   const move = (o, t) => moves.filter((m) => (!o || String(m._id.o) === String(o)) && m._id.t === t).reduce((a, m) => a + m.units, 0);
   const rowFor = (o) => {
-    const received = stat(o._id);
-    const fulfilled = stat(o._id, "fulfilled");
-    const answered = ["confirmed", "declined", "fulfilled", "no_show"].reduce((a, s) => a + stat(o._id, s), 0);
+    const mine = answers.filter((a) => String(a.o) === String(o._id));
     return {
       id: String(o._id),
       name: o.tradingName || o.legalName,
       province: o.province,
       status: o.status,
       branches: (branches.find((b) => String(b._id) === String(o._id)) || {}).n || 0,
-      reservations: received,
-      answered,
-      fulfilled,
-      declined: stat(o._id, "declined"),
-      unanswered: stat(o._id, "expired") ,
+      requests: stat(o._id),
+      answered: mine.length,
+      collected: stat(o._id, "collected"),
+      notProvided: stat(o._id, "not_provided"),
+      notAnswered: stat(o._id, "not_answered"),
+      notCollected: stat(o._id, "not_collected"),
       cancelled: stat(o._id, "cancelled"),
-      medianAnswerMinutes: med(answers.filter((a) => String(a.o) === String(o._id))),
+      medianAnswerMinutes: median(mine),
       unitsReceived: move(o._id, "received"),
       unitsIssued: move(o._id, "issued"),
       unitsDiscarded: move(o._id, "discarded"),
       unitsExpired: move(o._id, "expired"),
     };
   };
-  const rows = orgs.map(rowFor).sort((a, b) => b.reservations - a.reservations || a.name.localeCompare(b.name));
+  const rows = orgs.map(rowFor).sort((a, b) => b.requests - a.requests || a.name.localeCompare(b.name));
   const received = stat(null);
-  const fulfilled = stat(null, "fulfilled");
+  const collected = stat(null, "collected");
   return {
     period: { from: start, to: end },
     totals: {
       organizations: orgs.filter((o) => o.status === "verified").length,
       suspended: orgs.filter((o) => o.status === "suspended").length,
       newlyVerified: newOrgs,
-      reservations: received,
-      fulfilled,
-      fulfilmentRate: received ? Math.round((fulfilled / received) * 100) : null,
-      declined: stat(null, "declined"),
-      expired: stat(null, "expired"),
-      noShow: stat(null, "no_show"),
-      medianAnswerMinutes: med(answers),
+      requests: received,
+      collected,
+      collectedRate: received ? Math.round((collected / received) * 100) : null,
+      notProvided: stat(null, "not_provided"),
+      notAnswered: stat(null, "not_answered"),
+      notCollected: stat(null, "not_collected"),
+      medianAnswerMinutes: median(answers),
       unitsIssued: move(null, "issued"),
       unitsDiscarded: move(null, "discarded"),
       unitsExpired: move(null, "expired"),
-      declineReasons: Object.fromEntries(declines.map((d) => [d._id || "unspecified", d.n])),
+      notProvidedReasons: Object.fromEntries(declines.map((d) => [d._id || "unspecified", d.n])),
     },
     rows,
   };
@@ -349,12 +355,13 @@ const CSV_COLUMNS = [
   ["province", "Province"],
   ["status", "Status"],
   ["branches", "Active branches"],
-  ["reservations", "Reservations"],
+  ["requests", "Requests"],
   ["answered", "Answered"],
-  ["fulfilled", "Handed over"],
-  ["declined", "Declined"],
-  ["unanswered", "Expired"],
-  ["cancelled", "Cancelled by requester"],
+  ["collected", "Collected"],
+  ["notProvided", "Not provided"],
+  ["notAnswered", "Not answered"],
+  ["notCollected", "Not collected"],
+  ["cancelled", "Cancelled by the person"],
   ["medianAnswerMinutes", "Median minutes to answer"],
   ["unitsReceived", "Units received"],
   ["unitsIssued", "Units issued"],
@@ -374,4 +381,4 @@ function reportCsv(r) {
   return `${lines.join("\n")}\n`;
 }
 
-module.exports = { LIMITS, setAuditWriter, list, detail, reservations, report, reportCsv, flagsFrom };
+module.exports = { LIMITS, setAuditWriter, list, detail, bloodRequests, report, reportCsv, flagsFrom };

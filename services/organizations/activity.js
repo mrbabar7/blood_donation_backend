@@ -1,5 +1,5 @@
 // The organization activity feed (F3). Recording never fails the action that caused it:
-// a lost feed entry is better than a failed reservation answer.
+// a lost feed entry is better than a failed answer to a request.
 const mongoose = require("mongoose");
 const Activity = require("../../models/organizationActivityModel");
 

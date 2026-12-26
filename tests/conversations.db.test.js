@@ -1,5 +1,5 @@
 // Professional Shared Chat on a real MongoDB: conversations between people and verified
-// blood banks, ambulance services and hospitals, tied to one reservation, trip or
+// blood banks, ambulance services and hospitals, tied to one blood request, trip or
 // request. Covers who may read and reply (role, branch, assigned driver), revocation,
 // cross-organization isolation, read and delivery marks, idempotent sends, private
 // photos, location rules, blocking, closing and suspension, notifications without
@@ -24,12 +24,6 @@ async function join(by, orgId, role, branchIds = []) {
   return who;
 }
 
-async function reservation(s, user, over = {}) {
-  return h.M.Reservation.create({
-    userId: user._id, bankId: s.listing._id, organizationId: s.org._id, branchId: s.branch._id, bankName: "Bank", bloodGroup: "O+", units: 2,
-    status: "pending", history: [{ status: "pending", at: new Date(), by: "seeker" }], ...over,
-  });
-}
 async function trip(s, user, over = {}) {
   return h.M.Trip.create({
     requesterId: user._id, requesterName: user.name, contactPhone: "03001234567", condition: "cardiac", pickup: { lat: 31.5, lng: 74.3, address: "Mall Road" },
@@ -48,7 +42,7 @@ async function careRequest(s, user, over = {}) {
 const open = (who, kind, refId, as) => h.call(who, "POST", "/conversations/open", { kind, refId: String(refId), ...(as ? { as } : {}) });
 const send = (who, id, text, extra = {}, as = "") => h.call(who, "POST", `/conversations/${id}/messages${as ? `?as=${as}` : ""}`, { clientId: cid(), type: "text", text, ...extra });
 
-test("blood bank: the seeker and the branch's staff talk about one reservation; roles and branches decide who reads and replies", async (t) => {
+test("blood bank: the seeker and the branch's staff talk about one request; roles and branches decide who reads and replies", async (t) => {
   if (h.skip(t)) return;
   const admin = await h.makeAdmin();
   const s = await h.approvedOrg(admin);
@@ -56,26 +50,26 @@ test("blood bank: the seeker and the branch's staff talk about one reservation; 
   const officer = await join(s.user, s.orgId, "inventory_officer");
   const seeker = await h.makeUser({ name: "Ali Seeker" });
   const stranger = await h.makeUser();
-  const res = await reservation(s, seeker);
+  const res = await h.bloodRequest(s, seeker);
 
-  let r = await open(seeker, "bloodbank_reservation", res._id);
+  let r = await open(seeker, "bloodbank_request", res._id);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const c = r.body.conversation;
   assert.equal(c.side, "user");
   assert.ok(c.organization.name);
   assert.equal(c.organization.verified, true);
   assert.equal(c.branch.id, String(s.branch._id));
-  assert.equal(c.context.status, "pending");
+  assert.equal(c.context.status, "sent");
   assert.equal(c.context.title, "O+ blood, 2 units");
   assert.equal(c.canWrite, true);
   // Opening again (from either side) gives the same conversation.
-  const again = await open(front, "bloodbank_reservation", res._id);
+  const again = await open(front, "bloodbank_request", res._id);
   assert.equal(again.body.conversation.id, c.id);
   assert.equal(again.body.conversation.side, "org");
   assert.equal(again.body.conversation.requester.name, "Ali Seeker");
 
   // Strangers can't open or read it, and can't tell it exists.
-  assert.equal((await open(stranger, "bloodbank_reservation", res._id)).status, 404);
+  assert.equal((await open(stranger, "bloodbank_request", res._id)).status, 404);
   assert.equal((await h.call(stranger, "GET", `/conversations/${c.id}/messages`)).status, 404);
 
   h.notes.length = 0;
@@ -84,14 +78,14 @@ test("blood bank: the seeker and the branch's staff talk about one reservation; 
   assert.equal(r.status, 201, JSON.stringify(r.body));
   const m1 = r.body.message;
   assert.equal(m1.side, "user");
-  // Staff who can see reservations get the live message; notifications carry no text.
+  // Staff who answer requests get the live message; notifications carry no text.
   const told = h.emits.filter((e) => e.event === "conv:message").map((e) => e.userId);
-  for (const u of [seeker, front, officer, s.user]) assert.ok(told.includes(String(u._id)), "live message to everyone who may read");
-  assert.ok(!told.includes(String(stranger._id)));
+  for (const u of [seeker, front, s.user]) assert.ok(told.includes(String(u._id)), "live message to everyone who may read");
+  for (const u of [stranger, officer]) assert.ok(!told.includes(String(u._id)));
   const notes = h.notes.filter((n) => n.type === "service_chat");
   assert.ok(notes.length >= 2, "staff who can reply are told");
   assert.ok(notes.every((n) => !String(n.message).includes("father") && !String(n.title).includes("father")), "no message text in notifications");
-  assert.ok(!notes.some((n) => String(n.userId) === String(officer._id)), "a role that can't reply isn't notified");
+  assert.ok(!notes.some((n) => String(n.userId) === String(officer._id)), "a role that doesn't answer requests isn't notified");
 
   // A second message in the same burst doesn't notify again.
   h.notes.length = 0;
@@ -106,18 +100,14 @@ test("blood bank: the seeker and the branch's staff talk about one reservation; 
   assert.equal(a2.body.duplicate, true);
   assert.equal(await h.M.ConvMessage.countDocuments({ conversationId: c.id, clientId }), 1);
 
-  // The staff inbox shows it with unread; the officer can read but not reply.
+  // The staff inbox shows it with unread; a stock officer can't read it.
   r = await h.call(front, "GET", `/conversations/organization/${s.orgId}`);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.items.length, 1);
   assert.equal(r.body.items[0].requesterName, "Ali Seeker");
   assert.equal(r.body.items[0].unread, 3);
-  r = await h.call(officer, "GET", `/conversations/${c.id}?as=org`);
-  assert.equal(r.body.conversation.canWrite, false);
-  assert.equal(r.body.conversation.writeBlock, "VIEW_ONLY");
-  r = await send(officer, c.id, "I can't reply", {}, "org");
-  assert.equal(r.status, 403);
-  assert.equal(r.body.code, "VIEW_ONLY");
+  assert.equal((await h.call(officer, "GET", `/conversations/${c.id}?as=org`)).status, 404);
+  assert.equal((await send(officer, c.id, "I can't reply", {}, "org")).status, 404);
 
   // Reading by one staff member reads it for the team; the seeker sees who read it.
   h.emits.length = 0;
@@ -162,15 +152,13 @@ test("revocation: leaving, losing the role or the branch takes effect at once", 
   const s = await h.approvedOrg(admin);
   const front = await join(s.user, s.orgId, "front_desk");
   const seeker = await h.makeUser();
-  const res = await reservation(s, seeker);
-  const c = (await open(seeker, "bloodbank_reservation", res._id)).body.conversation;
+  const res = await h.bloodRequest(s, seeker);
+  const c = (await open(seeker, "bloodbank_request", res._id)).body.conversation;
   await send(seeker, c.id, "Hello");
   assert.equal((await h.call(front, "GET", `/conversations/${c.id}/messages?as=org`)).status, 200);
 
   await h.M.Membership.updateOne({ userId: front._id, organizationId: s.org._id }, { $set: { role: "inventory_officer" } });
-  let r = await send(front, c.id, "still here?", {}, "org");
-  assert.equal(r.status, 403);
-  assert.equal(r.body.code, "VIEW_ONLY");
+  assert.equal((await send(front, c.id, "still here?", {}, "org")).status, 404);
 
   await h.M.Membership.updateOne({ userId: front._id, organizationId: s.org._id }, { $set: { status: "revoked" } });
   assert.equal((await h.call(front, "GET", `/conversations/${c.id}/messages?as=org`)).status, 404);
@@ -179,6 +167,21 @@ test("revocation: leaving, losing the role or the branch takes effect at once", 
   h.emits.length = 0;
   await send(seeker, c.id, "Anyone?");
   assert.ok(!h.emits.some((e) => e.userId === String(front._id)));
+});
+
+test("a conversation of a kind that no longer exists stays out of the lists and the unread count", async (t) => {
+  if (h.skip(t)) return;
+  const s = await h.approvedOrg(await h.makeAdmin());
+  const seeker = await h.makeUser();
+  const at = new Date();
+  await h.M.Conversation.collection.insertOne({ kind: "bloodbank_reservation", refId: new (require("mongoose").Types.ObjectId)(), userId: seeker._id, organizationId: s.org._id, branchId: s.branch._id, organizationType: "bloodbank", title: "Old", messageCount: 1, userUnread: 1, orgUnread: 1, lastMessageAt: at, createdAt: at, updatedAt: at });
+  let r = await h.call(seeker, "GET", "/conversations");
+  assert.deepEqual([r.body.items.length, r.body.unreadConversations], [0, 0]);
+  const inbox = require("../services/chat/inbox");
+  assert.equal((await inbox.list(seeker)).items.length, 0);
+  assert.equal((await inbox.summary(seeker)).unreadChats, 0);
+  r = await h.call(s.user, "GET", `/conversations/organization/${s.orgId}`);
+  assert.deepEqual([r.body.items.length, r.body.unreadConversations], [0, 0]);
 });
 
 test("ambulance: dispatchers and the assigned driver take part; other drivers can't; the requester can share a location", async (t) => {
@@ -307,8 +310,8 @@ test("reports: a person reports a staff message; the admin opens it (audited), m
   const s = await h.approvedOrg(await h.makeAdmin());
   const front = await join(s.user, s.orgId, "front_desk");
   const seeker = await h.makeUser();
-  const res = await reservation(s, seeker);
-  const c = (await open(seeker, "bloodbank_reservation", res._id)).body.conversation;
+  const res = await h.bloodRequest(s, seeker);
+  const c = (await open(seeker, "bloodbank_request", res._id)).body.conversation;
   await send(seeker, c.id, "Hello");
   const bad = (await send(front, c.id, "Pay me 5000 first", {}, "org")).body.message;
 
@@ -375,9 +378,9 @@ test("a person who is also staff sees their own request as the requester; mode d
   if (h.skip(t)) return;
   const s = await h.approvedOrg(await h.makeAdmin());
   const front = await join(s.user, s.orgId, "front_desk");
-  // The front desk person reserves blood for a relative at their own bank.
-  const res = await reservation(s, front);
-  let r = await open(front, "bloodbank_reservation", res._id);
+  // The front desk person asks for blood for a relative at their own bank.
+  const res = await h.bloodRequest(s, front);
+  let r = await open(front, "bloodbank_request", res._id);
   assert.equal(r.body.conversation.side, "user");
   await send(front, r.body.conversation.id, "For my uncle");
   // Their own request doesn't appear in their staff inbox.
@@ -468,8 +471,8 @@ test("typing reaches only the other side, and stops for people without access", 
   const front = await join(s.user, s.orgId, "front_desk");
   const seeker = await h.makeUser({ name: "Typing Seeker" });
   const stranger = await h.makeUser();
-  const res = await reservation(s, seeker);
-  const c = (await open(seeker, "bloodbank_reservation", res._id)).body.conversation;
+  const res = await h.bloodRequest(s, seeker);
+  const c = (await open(seeker, "bloodbank_request", res._id)).body.conversation;
   let now = Date.now();
   h.emits.length = 0;
   await chat.typing(String(seeker._id), c.id, true, { now });

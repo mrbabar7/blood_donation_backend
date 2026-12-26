@@ -5,7 +5,6 @@ const Branch = require("../../models/organizationBranchModel");
 const Membership = require("../../models/organizationMembershipModel");
 const Request = require("../../models/organizationRequestModel");
 const BloodBank = require("../../models/bankModel");
-const Reservation = require("../../models/reservationModel");
 const members = require("./members");
 const activity = require("./activity");
 const v = require("./validation");
@@ -17,7 +16,6 @@ const DAY = 24 * 3600 * 1000;
 const LIMITS = Object.freeze({
   licenceCriticalDays: 14,
   licenceWarningDays: 60,
-  reservationWaitMinutes: 120,
   stockStaleDays: 3,
 });
 
@@ -36,7 +34,7 @@ function stockView(listing) {
 }
 
 /**
- * The dashboard for `user` in `orgId`. `branchId` narrows reservations, stock and the feed
+ * The dashboard for `user` in `orgId`. `branchId` narrows stock, trips, patient requests and the feed
  * to one branch; without it the member sees every branch they work at.
  */
 async function overview(user, orgId, { branchId = null, now = Date.now() } = {}) {
@@ -76,38 +74,6 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
       expiringUnits: can("inventory.view") ? expiring.get(String(b._id)) || 0 : null,
     };
   });
-
-  // Reservations, for roles that see them.
-  let reservations = null;
-  if (can("reservations.view")) {
-    const bankIds = listings.filter((l) => scopeIds.some((id) => String(id) === String(l.branchId))).map((l) => l._id);
-    const since = pktMidnight(now);
-    const [pending, confirmedToday, declinedToday, oldest, recent] = await Promise.all([
-      Reservation.countDocuments({ bankId: { $in: bankIds }, status: "pending" }),
-      Reservation.countDocuments({ bankId: { $in: bankIds }, status: "confirmed", respondedAt: { $gte: since } }),
-      Reservation.countDocuments({ bankId: { $in: bankIds }, status: "declined", respondedAt: { $gte: since } }),
-      Reservation.findOne({ bankId: { $in: bankIds }, status: "pending" }).sort({ createdAt: 1 }).select("createdAt").lean(),
-      Reservation.find({ bankId: { $in: bankIds }, status: "pending" }).sort({ createdAt: 1 }).limit(5).lean(),
-    ]);
-    const branchOfBank = (bankId) => {
-      const l = listings.find((x) => String(x._id) === String(bankId));
-      return l ? String(l.branchId) : null;
-    };
-    reservations = {
-      pending,
-      confirmedToday,
-      declinedToday,
-      oldestPendingAt: oldest ? oldest.createdAt : null,
-      waiting: recent.map((r) => ({
-        id: String(r._id),
-        bloodGroup: r.bloodGroup,
-        units: r.units,
-        requesterName: r.requesterName || "",
-        branchId: branchOfBank(r.bankId),
-        createdAt: r.createdAt,
-      })),
-    };
-  }
 
   // Ambulance services: fleet readiness and requests waiting for an answer.
   let fleet = null;
@@ -166,14 +132,13 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
     you: { role, permissions: members.permissionsOf(role, org.type), branchIds: (membership.branchIds || []).map(String), branchRoles: (membership.branchRoles || []).map((r) => ({ branchId: String(r.branchId), role: r.role })) },
     branchId: branchId ? String(branchId) : null,
     branches,
-    reservations,
     fleet,
     trips,
     hospital,
     careRequests,
     team,
     requests: openRequests.map((r) => ({ id: String(r._id), type: r.type, status: r.status })),
-    alerts: alertsFor({ org, role, branches: branchId ? branches.filter((b) => b.id === String(branchId)) : branches, reservations, fleet, trips, hospital, careRequests, openRequests, team, now }),
+    alerts: alertsFor({ org, role, branches: branchId ? branches.filter((b) => b.id === String(branchId)) : branches, fleet, trips, hospital, careRequests, openRequests, team, now }),
     activity: feed.items,
     generatedAt: new Date(now),
   };
@@ -183,7 +148,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
  * What needs attention, most urgent first. Each alert has a code the app turns into text
  * and an action, and the branch it concerns when there is one.
  */
-function alertsFor({ org, role, branches, reservations, fleet = null, trips = null, hospital = null, careRequests = null, openRequests, team, now }) {
+function alertsFor({ org, role, branches, fleet = null, trips = null, hospital = null, careRequests = null, openRequests, team, now }) {
   const out = [];
   const can = (p) => members.roleCan(role, p, org.type);
   if (org.status === "suspended") out.push({ code: "SUSPENDED", severity: "critical", data: { reason: org.suspension.code || "admin" } });
@@ -196,11 +161,6 @@ function alertsFor({ org, role, branches, reservations, fleet = null, trips = nu
   }
   const draft = openRequests.find((r) => r.type === "licence_renewal" && r.status === "draft");
   if (draft && can("licence.renew")) out.push({ code: "RENEWAL_NOT_SENT", severity: "warning", data: { requestId: String(draft._id) } });
-  if (reservations && reservations.oldestPendingAt) {
-    const mins = Math.floor((now - new Date(reservations.oldestPendingAt).getTime()) / 60000);
-    if (mins >= LIMITS.reservationWaitMinutes) out.push({ code: "RESERVATIONS_WAITING", severity: "critical", data: { count: reservations.pending, minutes: mins } });
-    else if (reservations.pending > 0) out.push({ code: "RESERVATIONS_PENDING", severity: "warning", data: { count: reservations.pending } });
-  }
   if (can("inventory.view") && org.status === "verified") {
     for (const b of branches) {
       if (!b.stock) continue;

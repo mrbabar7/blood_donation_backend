@@ -1,6 +1,6 @@
 // F2 hardening on a real MongoDB: two-person approval and conflicts of interest, licence
 // renewal, ownership transfer, an owner who leaves or is banned, the applicant's old
-// listing, pending reservations at old listings, and private files in requests.
+// listing, requests at old listings, and private files in requests.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const h = require("./helpers/orgHarness")({ dbName: "orggovernance" });

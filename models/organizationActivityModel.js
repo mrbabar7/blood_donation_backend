@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 
 // What happened inside an organization, for its dashboard and for platform oversight
-// (F3, F9): reservations answered, stock changed, staff added, licence renewed, and so on.
+// (F3, F9): requests answered, stock changed, staff added, licence renewed, and so on.
 // Entries are kept for about 13 months. `data` holds only what the feed shows: no
 // documents, CNICs or phone numbers.
 const ACTOR_TYPES = ["user", "admin", "system"];

@@ -5,8 +5,6 @@
 // as a new branch and the old one closed. Licences are renewed with a licence renewal.
 const mongoose = require("mongoose");
 const Branch = require("../../models/organizationBranchModel");
-const BloodBank = require("../../models/bankModel");
-const Reservation = require("../../models/reservationModel");
 const Request = require("../../models/organizationRequestModel");
 const members = require("./members");
 const activity = require("./activity");
@@ -19,8 +17,6 @@ const isId = (x) => mongoose.isValidObjectId(x);
 const nameOf = (u) => String((u && u.name) || "Someone");
 const EDITABLE = ["name", "phone", "open24h", "openMinutes", "closeMinutes", "operatingDays"];
 
-let notifyUser = (payload) => require("../../controllers/notificationController").createNotification(payload);
-function setNotifier(fn) { notifyUser = fn; }
 
 function view(b, l, now) {
   return {
@@ -115,7 +111,7 @@ async function setPause(user, orgId, branchId, paused, body = {}, { now = Date.n
 }
 
 /**
- * Closes a branch: its listing is hidden and pending reservations there are closed with
+ * Closes a branch: its listing is hidden and open requests there are closed with
  * a message. The main branch can't be closed (it holds the organization's licence).
  */
 async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}) {
@@ -124,8 +120,7 @@ async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}
   if (branch.isMain) throw new ApplicationError(409, "MAIN_BRANCH", "The main branch can't be closed.");
   const reason = String(body.reason || "").trim().slice(0, 500);
   if (reason.length < 5) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { reason: "Say why it is closing (at least 5 characters)." });
-  const bloodBank = org.type === "bloodbank";
-  if (bloodBank) await require("../bloodBank/requests").requireBranchEmpty(branch._id, { now });
+  if (org.type === "bloodbank") await require("../bloodBank/requests").requireBranchEmpty(branch._id, { now });
   const done = await Branch.findOneAndUpdate(
     { _id: branch._id, status: "active" },
     // dedupeActive stays on: a closed branch's licence still can't be reused by someone else.
@@ -134,35 +129,9 @@ async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}
   ).lean();
   if (!done) throw new ApplicationError(409, "NOT_ACTIVE", "This branch is already closed.");
   await listing.syncOrganization(org._id, { now });
-  const l = bloodBank ? await BloodBank.findOne({ branchId: branch._id }).select("_id name").lean() : null;
   // Open requests and trips there end, and the requester is told.
-  let closed = await require("./typeHooks").closeForBranch(org, branch._id, "branch_closed", { now });
-  if (l) {
-    // Waiting and held reservations both end: nobody will be there to hand the blood over.
-    const pending = await Reservation.find({ bankId: l._id, status: { $in: ["pending", "confirmed"] } }).lean();
-    for (const r of pending) {
-      const ok = await Reservation.findOneAndUpdate(
-        { _id: r._id, status: r.status },
-        {
-          $set: { status: "cancelled", closedReason: "branch_closed", respondedAt: new Date(now) },
-          $push: { history: { status: "cancelled", at: new Date(now), by: "system", note: "branch_closed" } },
-          $inc: { revision: 1 },
-        },
-      );
-      if (!ok) continue;
-      closed += 1;
-      try {
-        await notifyUser({
-          userId: r.userId,
-          title: "Reservation closed",
-          message: `${r.bankName} has closed and can't hold blood for you. Please choose another blood bank in Find Services.`,
-          link: "/directories",
-          category: "status",
-        });
-      } catch (_) { /* best effort */ }
-    }
-  }
-  await activity.record({ organizationId: org._id, branchId: branch._id, type: "branch_closed", actor: user, data: { name: branch.name, reservationsClosed: closed } });
+  const closed = await require("./typeHooks").closeForBranch(org, branch._id, "branch_closed", { now });
+  await activity.record({ organizationId: org._id, branchId: branch._id, type: "branch_closed", actor: user, data: { name: branch.name, requestsClosed: closed } });
   await members.notifyMembers(org._id, {
     title: "A branch was closed",
     message: `${branch.name} was closed by ${nameOf(user)}.`,
@@ -170,7 +139,7 @@ async function close(user, orgId, branchId, body = {}, { now = Date.now() } = {}
     roles: ["owner", "manager"],
     exceptUserId: user._id,
   });
-  return { branch: view(done, null, now), reservationsClosed: closed };
+  return { branch: view(done, null, now), requestsClosed: closed };
 }
 
-module.exports = { EDITABLE, list, update, setPause, close, setNotifier };
+module.exports = { EDITABLE, list, update, setPause, close };

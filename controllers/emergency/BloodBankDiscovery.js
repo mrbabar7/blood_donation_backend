@@ -28,7 +28,7 @@ const getBloodBanks = async (req, res) => {
 };
 
 // One public blood bank, with the organization's other public branches (F7). Used by
-// links from notifications and reservations. Hidden listings answer 404.
+// links from notifications. Hidden listings answer 404.
 const getBloodBank = async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: "Blood bank not found." });

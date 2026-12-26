@@ -90,6 +90,7 @@ requestSchema.index({ userId: 1, branchId: 1, bloodGroup: 1, component: 1 }, { u
 requestSchema.index({ branchId: 1, status: 1, priority: 1, neededOn: 1, createdAt: 1 });
 requestSchema.index({ branchId: 1, open: 1, closedAt: -1 });
 requestSchema.index({ branchId: 1, _id: 1 }); // the daily check
+requestSchema.index({ organizationId: 1, createdAt: -1, _id: -1 }); // Admin monitoring
 requestSchema.index({ dueAt: 1 }, { partialFilterExpression: { open: true } });
 requestSchema.index({ nextAlertAt: 1 }, { partialFilterExpression: { open: true } });
 requestSchema.index({ erasedAt: 1, closedAt: 1 });

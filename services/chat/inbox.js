@@ -1,5 +1,5 @@
 // The chat list: every conversation of one person in one place, newest first, pinned on
-// top. One row per blood request (after it was accepted) and one per reservation, trip or
+// top. One row per blood request (after it was accepted) and one per blood bank request, trip or
 // hospital request, each with the role and status it belongs to.
 //
 // The light facts of all conversations are read with three indexed queries and sorted
@@ -78,7 +78,7 @@ async function requestEntries(userId, states) {
 async function serviceEntries(userId, states) {
   const Conversation = require("../../models/conversationModel");
   const ConvMessage = require("../../models/conversationMessageModel");
-  const rows = await Conversation.find({ userId, messageCount: { $gt: 0 } }).sort({ lastMessageAt: -1 }).limit(MAX).lean();
+  const rows = await Conversation.find({ userId, kind: { $in: require("./contexts").KINDS }, messageCount: { $gt: 0 } }).sort({ lastMessageAt: -1 }).limit(MAX).lean();
   const out = [];
   for (const c of rows) {
     const key = keys.ofService(c._id, "user");

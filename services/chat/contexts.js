@@ -1,10 +1,10 @@
 // What a service conversation is about, and who may take part.
 //
-// Each kind of context (a blood reservation, an ambulance trip, a hospital request) has
+// Each kind of context (a blood bank request, an ambulance trip, a hospital request) has
 // an adapter that loads it and says:
 //   - which person it belongs to and which organization and branch serve it,
 //   - which permission lets staff read it and which lets them reply (the same
-//     permissions that govern the context itself: reservations, dispatch, intake),
+//     permissions that govern the context itself: blood requests, dispatch, intake),
 //   - whether it is still open, when it ended, and its history (shown in the chat as
 //     status lines, so the conversation always tells the real lifecycle),
 //   - a short summary for the conversation header.
@@ -22,36 +22,6 @@ const lastAt = (history, statuses) => {
 };
 
 const ADAPTERS = {
-  bloodbank_reservation: {
-    orgType: "bloodbank",
-    readPerm: "reservations.view",
-    writePerm: "reservations.manage",
-    async load(refId) {
-      const Reservation = require("../../models/reservationModel");
-      const r = await Reservation.findById(refId).lean();
-      if (!r || !r.organizationId || !r.branchId) return null;
-      const open = Reservation.OPEN_STATUSES.includes(r.status);
-      return {
-        userId: r.userId,
-        organizationId: r.organizationId,
-        branchId: r.branchId,
-        status: r.status,
-        open,
-        endedAt: open ? null : lastAt(r.history, [r.status]) || r.updatedAt,
-        history: (r.history || []).map((h) => ({ status: h.status, at: h.at, by: h.by || "" })),
-        title: `${r.bloodGroup} blood, ${r.units} unit${r.units === 1 ? "" : "s"}`,
-        summary: {
-          bloodGroup: r.bloodGroup,
-          units: r.units,
-          neededBy: r.neededBy || "",
-          holdUntil: r.holdUntil,
-          declineReason: r.declineReason || "",
-        },
-        userPath: `/reservations`,
-        staffPath: (orgId) => `/organization/reservations/${orgId}?id=${r._id}`,
-      };
-    },
-  },
   // The Blood Bank (services/bloodBank). Only staff who answer requests take part: a
   // stock officer may see what blood is needed, but not who asked or what they write.
   bloodbank_request: {
