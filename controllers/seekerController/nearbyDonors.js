@@ -1,7 +1,6 @@
 // GET /seeker/nearby-donors
 //
-// Cursor-paginated donor feed for the seeker home screen ("live location"
-// mode). Query params:
+// Cursor-paginated donor feed of Seeker Home and Guided Search. Query params:
 //   userLat, userLng   seeker position (optional - without it only the filters apply)
 //   bloodType          REQUIRED: one group or a comma list ("O+,O-"); missing/empty -> empty list
 //   province, district explicit area filters (win over geoProvince/geoDistrict)
@@ -16,7 +15,7 @@
 //
 // Distance ordering and the radius cut-off are done by MongoDB ($geoNear on
 // the 2dsphere index of Donor.geo) so a page costs O(offset + limit), not
-// "load 500 candidates and sort them in Node" like the legacy /seeker/search.
+// the whole candidate list.
 
 const mongoose = require("mongoose");
 const { Donor, DonationRequest } = require("../../models/formModel");
@@ -84,7 +83,7 @@ exports.getNearbyDonors = async (req, res) => {
         const [lng, lat] = donor.geo.coordinates;
         rows.push({
           donor,
-          // Same haversine + rounding /seeker/search returns.
+          // Rounded to 100 m
           distanceKmValue: Math.round(distanceKm(p.seeker.lat, p.seeker.lng, lat, lng) * 10) / 10,
         });
       });

@@ -313,3 +313,27 @@ test("campaign texts exist in both languages", () => {
   }
   assert.equal(campaignText("campaign_decision", { by: "2026-01-07T13:05:00.000Z" })[1], "Decide by 7 Jan, 6:05 PM PKT: extend, make it Unlimited, adjust units or end the campaign.");
 });
+
+// ------------------------------------------------------------------ in the open app
+test("live events say how loud they are: the other party is told, nobody is told what they just did", async () => {
+  const { priorityOf } = require("../services/requestLifecycle/notifications");
+  const w = makeWorld();
+  const loud = (event) => Object.fromEntries(w.db.emits.filter((e) => e.data.event === event).map((e) => [e.data.role, e.priority]));
+  const { card } = await sent(w);
+  assert.deepEqual(loud("request_received"), { seeker: "quiet", donor: "high" });
+  await must(act(w, w.donorUser, card.id, "accept"));
+  assert.deepEqual(loud("accepted"), { seeker: "high", donor: "quiet" });
+  await must(act(w, w.donorUser, card.id, "choose"));
+  await must(act(w, w.seeker, card.id, "confirm_arrangement"));
+  // Pushed to both, but the seeker did it
+  assert.deepEqual(loud("arrangement_confirmed"), { seeker: "quiet", donor: "high" });
+  await must(act(w, w.donorUser, card.id, "donation_started"));
+  assert.deepEqual(loud("donation_started"), { seeker: "high", donor: "quiet" });
+  // The app needs these to open the card and to respect the notification settings
+  for (const e of w.db.emits) assert.ok(e._id && e.title && e.data.cardId && ["requests", "status"].includes(e.pushCategory), e.data.event);
+  // Every event of the matrix has a level, and only pushed ones can interrupt
+  for (const [event, spec] of Object.entries(EVENTS)) for (const role of Object.keys(spec.text)) {
+    assert.equal(priorityOf(event, role, false), "quiet");
+    assert.ok(["high", "normal", "quiet"].includes(priorityOf(event, role, true)));
+  }
+});

@@ -189,6 +189,28 @@ function fill(text, { by = null, date = null } = {}, lang = "en") {
     .join(date ? dateText(date, lang) : "");
 }
 
+// ------------------------------------------------------------------ in the open app
+// How the open app shows an event (sent live with the In-App record, never stored):
+//   high    a banner that stays longer: the user must act or a deadline runs, or a
+//           commitment started or ended
+//   normal  a short banner: the other party did something worth knowing
+//   quiet   no banner: only the inbox and the lists change
+// Nobody gets a banner for what they just did themselves, although In-App goes to both.
+const HIGH = new Set([
+  "request_received", "accepted", "pending_decision", "appt_pending_decision", "a2_opened", "seeker_selected", "arrangement_confirmed",
+  "cancel_arrangement", "cant_proceed", "confirmation_time_ended", "donation_started", "donation_not_started", "completed",
+  "needs_attention", "failure_reported", "rem_t2", "rem_t3", "rem_a2", "rem_fail", "checkin_second", "remind_seeker", "release_prompt",
+  "restriction_applied", "campaign_decision", "campaign_checkin_second",
+]);
+// Pushed to both parties, but one of them did it
+const DONE_BY = { arrangement_confirmed: "seeker", donation_started: "donor", completed: "seeker" };
+
+/** "high" | "normal" | "quiet" for one recipient. `pushed`: the matrix sends them a Push. */
+function priorityOf(event, role, pushed) {
+  if (!pushed || DONE_BY[event] === role) return "quiet";
+  return HIGH.has(event) ? "high" : "normal";
+}
+
 const langOf = (lang) => (lang === "ur" ? "ur" : "en");
 /** [title, message] of a card event for one role, in the recipient's language. */
 function cardText(event, role, vars, lang) {
@@ -223,4 +245,4 @@ function plan(event, { effectTo = null, inAppOnly = false } = {}) {
   };
 }
 
-module.exports = { EVENTS, CAMPAIGN_EVENTS, plan, cardText, campaignText, limitText, deadlineText };
+module.exports = { EVENTS, CAMPAIGN_EVENTS, plan, priorityOf, cardText, campaignText, limitText, deadlineText };

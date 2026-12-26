@@ -4,6 +4,7 @@
 //
 // Every card write is a compare-and-set on `lc.version` (no multi-document
 // transactions needed). Every query on DonationRequest names its `engine`.
+const mongoose = require("mongoose");
 const { DonationRequest, Donor } = require("../../models/formModel");
 const BloodRequest = require("../../models/bloodRequestModel");
 const RequestUnit = require("../../models/requestUnitModel");
@@ -16,11 +17,14 @@ const UserRestriction = require("../../models/userRestrictionModel");
 const SendLimit = require("../../models/sendLimitModel");
 const User = require("../../models/userMode");
 const Notification = require("../../models/notificationModel");
-const { isBlockedBetween } = require("../../utils/blocks");
+const { blockedEitherWay, isBlockedBetween } = require("../../utils/blocks");
 const { FINAL } = require("./statuses");
+const { T } = require("./timers");
+const donorPages = require("./donorPages");
 const { CARDS } = require("./queries");
 
 const V2 = CARDS;
+const toId = (v) => new mongoose.Types.ObjectId(String(v));
 
 function createMongoRepo() {
   return {
@@ -77,50 +81,28 @@ function createMongoRepo() {
     listDueCampaigns: (now, limit) =>
       BloodRequest.find({ "campaign.nextAt": { $lte: now } }).sort({ "campaign.nextAt": 1 }).limit(limit).select("_id").lean(),
     /**
-     * Donors who could be suggested for a campaign: same blood group, the seeker's
-     * area first, with the discovery filters (FD 15). The requestability check then
-     * decides donor by donor.
+     * One page of the donors this seeker can ask now, in the approved order
+     * (donorPages.js): { rows: [{ donor, pending, accepted, tier }], more, total }.
      */
-    listCandidateDonors: async ({ seekerUserId, bloodGroup, city, province, limit, now }) => {
-      const { exactAreaRegex } = require("../../utils/donorMatching");
-      const base = {
-        userId: { $ne: seekerUserId },
-        bloodType: bloodGroup,
-        isSuspended: { $ne: true },
-        isBlacklisted: { $ne: true },
-        appearsInPublicSearch: { $ne: false },
-        visibilityScope: { $ne: "hidden" },
-        donorType: { $ne: "COMPENSATION" },
-        commitmentCardId: null,
-        requestRestrictedUntil: { $not: { $gt: now } },
-        nextAvailableDate: { $not: { $gt: now } },
-        availabilitySwitch: { $ne: false },
-      };
-      const fields = "fullName bloodType district province city userId location showExactDistance visibilityScope";
-      const local = city
-        ? await Donor.find({ ...base, $or: [{ district: exactAreaRegex(city) }, { city: exactAreaRegex(city) }] }).select(fields).limit(limit).lean()
-        : [];
-      if (local.length >= limit) return local;
-      const more = await Donor.find({ ...base, _id: { $nin: local.map((d) => d._id) }, ...(province ? { province: exactAreaRegex(province) } : {}) })
-        .select(fields)
-        .limit(limit - local.length)
-        .lean();
-      return [...local, ...more];
-    },
-    /** Open cards per donor by stage (Pending and Accepted, held ones included; D-25). */
-    countOpenCardsOfDonors: async (donorIds) => {
-      const rows = await DonationRequest.aggregate([
-        { $match: { ...V2, donorId: { $in: donorIds }, "lc.final.status": null, "lc.stage": { $in: ["pending", "accepted"] } } },
-        { $group: { _id: { donorId: "$donorId", stage: "$lc.stage" }, n: { $sum: 1 } } },
+    pageDonorsToAsk: async (spec, { after = null, take }) => {
+      const { seekerUserId, now } = spec;
+      const [blocked, asked] = await Promise.all([
+        blockedEitherWay(seekerUserId),
+        DonationRequest.distinct("donorId", {
+          ...V2,
+          seekerId: seekerUserId,
+          $or: [{ "lc.final.status": null }, { "lc.final.status": FINAL.REJECTED, "lc.final.at": { $gt: new Date(now.getTime() - T.REJECTION_BLOCK) } }],
+        }),
       ]);
-      const out = new Map();
-      for (const r of rows) {
-        const k = String(r._id.donorId);
-        const x = out.get(k) || { pending: 0, accepted: 0 };
-        x[r._id.stage] = r.n;
-        out.set(k, x);
-      }
-      return out;
+      return donorPages.readPage(
+        {
+          aggregate: (pipeline) => Donor.aggregate(pipeline),
+          count: (filter, limit) => Donor.countDocuments(filter, { limit }),
+          cards: DonationRequest.collection.name,
+        },
+        spec,
+        { take, exclude: asked, hiddenUsers: [seekerUserId, ...blocked].map(toId), after: after && { ...after, id: toId(mongoose.isValidObjectId(after.id) ? after.id : "0".repeat(24)) } },
+      );
     },
 
     /**

@@ -3,6 +3,8 @@
 // and a fake clock. Not a test file itself.
 const { createRequestLifecycleService } = require("../../services/requestLifecycle/service");
 const { FINAL } = require("../../services/requestLifecycle/statuses");
+const { check } = require("../../services/requestLifecycle/requestability");
+const { donorVisibleTo, exactAreaRegex } = require("../../utils/donorMatching");
 
 const H = 3600 * 1000;
 const T0 = Date.UTC(2026, 0, 5, 4, 0, 0); // 09:00 PKT
@@ -57,22 +59,25 @@ function makeWorld() {
     updateUnit: async (uid, set) => Object.assign(db.units.find((u) => u._id === String(uid)), copy(set)),
     listDueCampaigns: async (now, limit) =>
       copy(db.requests.filter((r) => r.campaign && r.campaign.nextAt && new Date(r.campaign.nextAt) <= now).slice(0, limit).map((r) => ({ _id: r._id }))),
-    listCandidateDonors: async ({ seekerUserId, bloodGroup, limit, now }) =>
-      copy(
-        db.donors
-          .filter((d) => d.userId !== String(seekerUserId) && d.bloodType === bloodGroup && !d.isSuspended && !d.commitmentCardId)
-          .filter((d) => !(d.nextAvailableDate && new Date(d.nextAvailableDate) > now) && d.availabilitySwitch !== false)
-          .slice(0, limit),
-      ),
-    countOpenCardsOfDonors: async (donorIds) => {
-      const out = new Map();
-      for (const c of db.cards) {
-        if (c.lc.final.status || !["pending", "accepted"].includes(c.lc.stage) || !donorIds.map(String).includes(c.donorId)) continue;
-        const x = out.get(c.donorId) || { pending: 0, accepted: 0 };
-        x[c.lc.stage] += 1;
-        out.set(c.donorId, x);
-      }
-      return out;
+    // The same rules and order as donorPages.js, which tests/donorPages.db.test.js runs on
+    // a real database.
+    pageDonorsToAsk: async (spec, { after = null, take }) => {
+      const { seekerUserId, bloodGroup, city, province, near, now } = spec;
+      const ok = await Promise.all(
+        db.donors.map(async (d) => d.bloodType === bloodGroup && donorVisibleTo(d, { ...near, city }) && (await check(repo, { seekerUserId, donorId: d._id, now })).ok),
+      );
+      const count = (d, stage) => db.cards.filter((c) => c.donorId === d._id && !c.lc.final.status && c.lc.stage === stage).length;
+      const same = (a, b) => !!a && !!b && exactAreaRegex(b).test(a);
+      const all = db.donors
+        .filter((d, i) => ok[i] && (!province || same(d.district, city) || same(d.province, province) || !d.province))
+        .map((d) => {
+          const [pending, accepted] = [count(d, "pending"), count(d, "accepted")];
+          return { donor: copy(d), pending, accepted, tier: (same(d.district, city) ? 0 : 2) + (pending + accepted ? 1 : 0) };
+        });
+      const key = (r) => [r.tier, r.pending + r.accepted, r.donor.fullName, r.donor._id];
+      const cmp = (a, b) => a.map((x, i) => (x < b[i] ? -1 : x > b[i] ? 1 : 0)).find(Boolean) || 0;
+      const rows = all.sort((a, b) => cmp(key(a), key(b))).filter((r) => !after || cmp(key(r), [after.tier, after.open, after.name, after.id]) > 0);
+      return { rows: rows.slice(0, take), more: rows.length > take, total: after ? null : all.length };
     },
     createCard: async (doc, { oneCardPerUnit = false } = {}) => {
       if (oneCardPerUnit && db.cards.some((c) => c.lc.unitId === String(doc.lc.unitId) && !c.lc.final.status)) {
