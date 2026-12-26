@@ -17,6 +17,10 @@ const membershipSchema = new mongoose.Schema(
     // Empty = every branch of the organization.
     branchIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     role: { type: String, enum: MEMBERSHIP_ROLES, required: true },
+    // A different role at different branches (blood banks). Empty means `role` at every branch
+    // above. When it is used, `branchIds` lists the same branches and `role` is the least of
+    // the roles, so code that doesn't know this field can only give too little access.
+    branchRoles: { type: [{ _id: false, branchId: { type: mongoose.Schema.Types.ObjectId, required: true }, role: { type: String, enum: MEMBERSHIP_ROLES, required: true } }], default: [] },
     status: { type: String, enum: MEMBERSHIP_STATUSES, default: "pending" },
     revokedAt: { type: Date, default: null },
     revokedReason: { type: String, default: "" },

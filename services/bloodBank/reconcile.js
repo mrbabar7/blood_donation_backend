@@ -129,8 +129,8 @@ async function checkBranch(branchId, { now = Date.now(), chunk = CHUNK } = {}) {
 
 /** The owner, and managers of the branch. */
 async function tellManagers(branch, count) {
-  const list = await Membership.find({ organizationId: branch.organizationId, status: "active", role: { $in: ["owner", "manager"] } }).lean();
-  for (const m of list.filter((x) => members.coversBranch(x, branch._id))) {
+  const list = await Membership.find({ organizationId: branch.organizationId, status: "active" }).lean();
+  for (const m of list.filter((x) => ["owner", "manager"].includes(members.roleAt(x, branch._id)))) {
     try {
       await notify({
         userId: m.userId,

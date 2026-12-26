@@ -1,5 +1,5 @@
-// HTTP layer for platform oversight of verified organizations (F9). Read-only; the rules
-// live in services/organizations/oversight.js.
+// HTTP layer for platform oversight of verified organizations (F9). Read-only, except for
+// pausing a branch. The rules live in services/organizations/oversight.js and branchPause.js.
 const svc = require("../../services/organizations/oversight");
 const { sendError } = require("../organizationController");
 
@@ -14,6 +14,9 @@ const q = (req) => req.query || {};
 
 exports.list = handle(async (req) => svc.list({ status: q(req).status, q: q(req).q, flag: q(req).flag, page: q(req).page }));
 exports.detail = handle(async (req) => svc.detail(req.admin, req.params.orgId));
+const pause = require("../../services/organizations/branchPause");
+exports.pauseBranch = handle((req) => pause.pauseByPlatform(req.admin, req.params.orgId, req.params.branchId, req.body || {}));
+exports.resumeBranch = handle((req) => pause.resumeByPlatform(req.admin, req.params.orgId, req.params.branchId));
 exports.reservations = handle(async (req) => svc.reservations({ status: q(req).status, orgId: q(req).orgId, before: q(req).before, limit: q(req).limit }));
 exports.report = handle(async (req) => ({ report: await svc.report({ from: q(req).from, to: q(req).to }) }));
 exports.reportCsv = async (req, res) => {

@@ -116,7 +116,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
     usualShelfLifeDays: rules.USUAL_SHELF_LIFE_DAYS,
     expiringDays: EXPIRING_DAYS,
     maxUnits: MAX_UNITS,
-    canUpdate: members.roleCan(membership.role, "inventory.update") && org.status === "verified",
+    canUpdate: members.can(membership, "inventory.update") && org.status === "verified",
     branches: branches.map((b) => {
       const mine = rows.filter((r) => same(r._id.b, b._id));
       const check = checks.find((c) => same(c.branchId, b._id));
@@ -130,6 +130,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
       const total = (k) => stock.reduce((sum, r) => sum + r[k], 0);
       return {
         id: String(b._id), name: b.name, isMain: !!b.isMain, stock,
+        canUpdate: members.can(membership, "inventory.update", { branchId: b._id }) && org.status === "verified",
         totals: { free: total("free"), held: total("held"), testing: total("testing"), expiringSoon: total("expiringSoon") },
         lastChangeAt: (changes.find((x) => same(x._id, b._id)) || {}).at || null,
         lastCheck: check ? { at: check.checkedAt, problems: check.problemCount } : null,

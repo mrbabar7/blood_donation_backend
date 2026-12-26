@@ -104,6 +104,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
     require("../../services/organizations/hospitalOversight").setAuditWriter(auditCapture);
     require("../../services/organizations/oversight").setAuditWriter(auditCapture);
     require("../../services/organizations/ambulanceOversight").setAuditWriter(auditCapture);
+    require("../../services/organizations/branchPause").setAuditWriter(auditCapture);
     for (const svc of ["review", "requests"]) {
       const s = require(`../../services/organizations/${svc}`);
       s.setNotifier(capture);

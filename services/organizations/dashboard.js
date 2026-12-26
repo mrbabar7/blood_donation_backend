@@ -41,7 +41,7 @@ function stockView(listing) {
  */
 async function overview(user, orgId, { branchId = null, now = Date.now() } = {}) {
   const { membership, org } = await members.requireOrgPermission(user._id, orgId, "org.view");
-  const role = membership.role;
+  const role = members.roleAt(membership, branchId) || membership.role;
   const can = (p) => members.roleCan(role, p, org.type);
   const today = v.pktToday(now);
 
@@ -162,7 +162,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
       suspension: org.status === "suspended" ? { reason: org.suspension.reason, code: org.suspension.code, at: org.suspension.at } : null,
       verifiedAt: org.verifiedAt || null,
     },
-    you: { role, permissions: members.permissionsOf(role, org.type), branchIds: (membership.branchIds || []).map(String) },
+    you: { role, permissions: members.permissionsOf(role, org.type), branchIds: (membership.branchIds || []).map(String), branchRoles: (membership.branchRoles || []).map((r) => ({ branchId: String(r.branchId), role: r.role })) },
     branchId: branchId ? String(branchId) : null,
     branches,
     reservations,

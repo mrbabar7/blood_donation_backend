@@ -82,7 +82,7 @@ async function get(user, orgId, { branchId = null } = {}) {
   const own = branchId ? all.branch : all.org;
   return {
     branchId: branchId || null,
-    canEdit: members.roleCan(membership.role, "org.edit") && org.status === "verified" && (!!branchId || !(membership.branchIds || []).length),
+    canEdit: members.can(membership, "org.edit", { branchId }) && org.status === "verified" && (!!branchId || !(membership.branchIds || []).length),
     settings: KEYS.filter((k) => !LIMITS[k].platformOnly).map((k) => ({
       key: k, label: LIMITS[k].label, value: now[k], own: (own && own.values && own.values[k]) ?? null, min: all.platform[k].min, max: all.platform[k].max,
     })),

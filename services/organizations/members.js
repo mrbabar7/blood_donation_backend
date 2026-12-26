@@ -11,7 +11,9 @@
 //   coordinator        (hospital) keeps departments, services and availability up to date
 //                      and answers patient requests
 //   reception          (hospital) answers patient requests and updates bed availability
-// A membership may be limited to some branches (branchIds); empty means every branch.
+// A membership may be limited to some branches (branchIds); empty means every branch. It may
+// also give a different role at each branch (branchRoles). Ask `can` or `roleAt`, not
+// `membership.role`, when the branch matters.
 const mongoose = require("mongoose");
 const Organization = require("../../models/organizationModel");
 const Membership = require("../../models/organizationMembershipModel");
@@ -29,6 +31,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     "inventory.update",
     "reservations.view",
     "reservations.manage",
+    "reservations.finish",
     "requests.view",
     "requests.manage",
     "reports.view",
@@ -43,7 +46,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     "intake.manage",
   ],
   inventory_officer: ["org.view", "inventory.view", "inventory.update", "reservations.view"],
-  front_desk: ["org.view", "inventory.view", "reservations.view", "reservations.manage", "requests.view", "requests.manage"],
+  front_desk: ["org.view", "inventory.view", "reservations.view", "reservations.manage", "reservations.finish", "requests.view", "requests.manage"],
   // Ambulance services.
   dispatcher: ["org.view", "fleet.view", "dispatch.view", "dispatch.manage"],
   driver: ["org.view", "fleet.view", "trips.drive"],
@@ -60,11 +63,12 @@ const STAFF_ROLES = Object.freeze({
 });
 
 // Only the owner may do these, whatever else a role allows.
-const OWNER_ONLY = new Set(["ownership.transfer", "staff.manage_managers", "org.close"]);
+const OWNER_ONLY = new Set(["ownership.transfer", "staff.manage_managers", "org.close", "branch.pause"]);
 
 // What a member may still do while the organization is suspended: look, and fix the
 // reason (renew a licence, hand over ownership). Nothing that serves the public.
-const ALLOWED_WHILE_SUSPENDED = new Set(["org.view", "licence.renew", "ownership.transfer", "inventory.view", "reservations.view", "requests.view", "reports.view", "staff.manage", "fleet.view", "dispatch.view", "trips.drive", "departments.view", "intake.view"]);
+const ALLOWED_WHILE_SUSPENDED = new Set(["org.view", "licence.renew", "ownership.transfer", "inventory.view", "reservations.view", "requests.view", "reports.view", "staff.manage", "fleet.view", "dispatch.view", "trips.drive", "departments.view", "intake.view", "reservations.finish"]);
+// reservations.finish: blood that was already held can still be handed over or let go.
 // trips.drive: a driver can still finish a trip that was under way when the suspension
 // began (a patient may be in the ambulance). No new trip can be given while suspended.
 
@@ -108,24 +112,59 @@ function coversBranch(membership, branchId) {
   return membership.branchIds.some((b) => String(b) === String(branchId));
 }
 
+const hasBranchRoles = (m) => !!(m.branchRoles && m.branchRoles.length);
+
+/** The person's role at a branch, or null when they don't work there. */
+function roleAt(membership, branchId) {
+  if (!coversBranch(membership, branchId)) return null;
+  if (!branchId || !hasBranchRoles(membership)) return membership.role;
+  const row = membership.branchRoles.find((r) => String(r.branchId) === String(branchId));
+  return row ? row.role : null;
+}
+
+/** Every role the person has in the organization. */
+const rolesOf = (membership) => (hasBranchRoles(membership) ? [...new Set(membership.branchRoles.map((r) => r.role))] : [membership.role]);
+
+// Least access first. Only used to pick one role where a single one has to be named.
+const ROLE_ORDER = ["front_desk", "inventory_officer", "manager", "owner"];
+const leastRole = (roles) => [...roles].sort((a, b) => ROLE_ORDER.indexOf(a) - ROLE_ORDER.indexOf(b))[0];
+
+/**
+ * The membership limited to the branches where it allows `permission`, or null when it
+ * allows it nowhere. Its `branchIds` are then right for any list or check that follows.
+ */
+function limitTo(membership, permission, type = null) {
+  if (!hasBranchRoles(membership)) return roleCan(membership.role, permission, type) ? membership : null;
+  const rows = membership.branchRoles.filter((r) => roleCan(r.role, permission, type));
+  if (!rows.length) return null;
+  return { ...membership, role: leastRole(rows.map((r) => r.role)), branchIds: rows.map((r) => r.branchId), branchRoles: rows };
+}
+
+/** True if the membership allows `permission` at the branch, or at any branch when none is given. */
+function can(membership, permission, { branchId = null, type = null } = {}) {
+  const m = limitTo(membership, permission, type);
+  return !!m && coversBranch(m, branchId);
+}
+
 /**
  * The caller's active membership in the organization, checked for `permission`.
  * Throws 404 when they are not a member (so organizations can't be probed), 403 when the
- * role doesn't allow it, and 423 when the organization's status doesn't allow it.
+ * role doesn't allow it, and 423 when the organization's status doesn't allow it. The
+ * membership returned is limited to the branches where the permission is allowed, and its
+ * role is the one at `branchId` when a branch is given.
  */
 async function requireOrgPermission(userId, organizationId, permission, { branchId = null } = {}) {
   if (!isId(organizationId)) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
-  const membership = await Membership.findOne({ userId, organizationId, status: "active" }).lean();
-  if (!membership) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
+  const found = await Membership.findOne({ userId, organizationId, status: "active" }).lean();
+  if (!found) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const org = await Organization.findById(organizationId).lean();
   if (!org) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   if (!fitsType(permission, org.type)) throw new ApplicationError(404, "NOT_FOUND", "This isn't part of this organization.");
-  if (!roleCan(membership.role, permission)) {
-    throw new ApplicationError(403, "NOT_ALLOWED", "Your role doesn't allow this. Ask the owner or a manager.");
-  }
-  if (!coversBranch(membership, branchId)) {
-    throw new ApplicationError(403, "NOT_YOUR_BRANCH", "You don't work at this branch.");
-  }
+  const allowed = limitTo(found, permission);
+  if (!allowed) throw new ApplicationError(403, "NOT_ALLOWED", "Your role doesn't allow this. Ask the owner or a manager.");
+  if (!coversBranch(found, branchId)) throw new ApplicationError(403, "NOT_YOUR_BRANCH", "You don't work at this branch.");
+  if (!coversBranch(allowed, branchId)) throw new ApplicationError(403, "NOT_ALLOWED", "Your role at this branch doesn't allow this. Ask the owner or a manager.");
+  const membership = branchId ? { ...allowed, role: roleAt(allowed, branchId) } : allowed;
   if (org.status === "suspended" && !ALLOWED_WHILE_SUSPENDED.has(permission)) {
     throw new ApplicationError(423, "ORGANIZATION_SUSPENDED", "This organization is suspended. Only viewing, licence renewal and ownership changes are possible.");
   }
@@ -148,7 +187,7 @@ async function membershipsOf(userId) {
 async function notifyMembers(organizationId, { title, message, link, roles = null, exceptUserId = null }) {
   const notify = require("../../controllers/notificationController").createNotification;
   const filter = { organizationId, status: "active" };
-  if (roles) filter.role = { $in: roles };
+  if (roles) filter.$or = [{ role: { $in: roles } }, { "branchRoles.role": { $in: roles } }];
   const ms = await Membership.find(filter).select("userId").lean();
   for (const m of ms) {
     if (exceptUserId && String(m.userId) === String(exceptUserId)) continue;
@@ -221,6 +260,12 @@ module.exports = {
   roleCan,
   permissionsOf,
   coversBranch,
+  hasBranchRoles,
+  roleAt,
+  rolesOf,
+  leastRole,
+  limitTo,
+  can,
   requireOrgPermission,
   membershipsOf,
   notifyMembers,

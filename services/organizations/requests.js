@@ -231,11 +231,12 @@ async function getForUser(user, id) {
 }
 
 async function startLicenceRenewal(user, orgId, body = {}, { now = Date.now() } = {}) {
-  const { org } = await members.requireOrgPermission(user._id, orgId, "licence.renew");
+  const { org, membership } = await members.requireOrgPermission(user._id, orgId, "licence.renew");
   const branch = body.branchId && isId(body.branchId)
     ? await Branch.findOne({ _id: body.branchId, organizationId: org._id }).lean()
     : await mainBranchOf(org._id);
   if (!branch) throw new ApplicationError(404, "NOT_FOUND", "Branch not found.");
+  if (!members.coversBranch(membership, branch._id)) throw new ApplicationError(403, "NOT_YOUR_BRANCH", "You don't work at this branch.");
   const data = validateRenewal(body, branch, org, now, { requireAll: false });
   try {
     const r = await Request.create({
@@ -645,12 +646,12 @@ async function approveTransfer(admin, r, body, now) {
   // The new owner's membership (re-activated if they were a member before).
   await Membership.findOneAndUpdate(
     { userId: r.targetUserId, organizationId: org._id },
-    { $set: { role: "owner", status: "active", branchIds: [], revokedAt: null, revokedReason: "" } },
+    { $set: { role: "owner", status: "active", branchIds: [], branchRoles: [], revokedAt: null, revokedReason: "" } },
     { upsert: true, setDefaultsOnInsert: true },
   );
   for (const m of formerOwners) {
     if (String(m.userId) === String(r.targetUserId)) continue;
-    if (r.data && r.data.formerOwnerStays) await Membership.updateOne({ _id: m._id }, { $set: { role: "manager" } });
+    if (r.data && r.data.formerOwnerStays) await Membership.updateOne({ _id: m._id }, { $set: { role: "manager", branchIds: [], branchRoles: [] } });
     else await Membership.updateOne({ _id: m._id }, { $set: { status: "revoked", revokedAt: new Date(now), revokedReason: "ownership_transferred" } });
   }
   // The public listing belongs to the new owner (reservations and notifications follow).

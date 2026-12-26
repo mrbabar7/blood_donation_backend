@@ -3,12 +3,13 @@
 // around a suspension or an expired licence.
 const Organization = require("../../models/organizationModel");
 const Branch = require("../../models/organizationBranchModel");
+const { isPaused } = require("../organizations/branchPause");
 const { pktToday } = require("../organizations/validation");
 const { ApplicationError } = require("../organizations/applications");
 
 /** An organization is "verified" only after its documents and video check were approved. */
 const mayServe = (org, branch, now) =>
-  !!org && !!branch && org.type === "bloodbank" && org.status === "verified" && branch.status === "active" &&
+  !!org && !!branch && org.type === "bloodbank" && org.status === "verified" && branch.status === "active" && !isPaused(branch) &&
   String(branch.organizationId) === String(org._id) && !!branch.licence && branch.licence.expiryDate > pktToday(now);
 
 /** The bank and branch, or an error a person can read. */
@@ -20,4 +21,11 @@ async function requireServing(branchId, now, session = null) {
   return { org, branch };
 }
 
-module.exports = { mayServe, requireServing };
+/**
+ * Blood already held may still be handed over while a bank is suspended, a branch is paused
+ * or a licence has expired: people were told to come. The platform can stop that as well.
+ */
+const collectionsStopped = (org, branch) =>
+  !!(org && org.status === "suspended" && org.suspension && org.suspension.stopCollections) || !!(branch && branch.pauses && branch.pauses.platform && branch.pauses.platform.at && branch.pauses.platform.stopCollections);
+
+module.exports = { mayServe, requireServing, collectionsStopped };
