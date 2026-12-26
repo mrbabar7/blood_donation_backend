@@ -20,9 +20,23 @@ db.on("connected", () => {
   console.log("MongoDB Connected Successfully!");
   seedDefaultFeatureFlags();
   backfillDonorGeoOnce();
+  reportTransactionsOnce();
 });
 db.on("disconnected", () => console.log("MongoDB Disconnected!"));
 db.on("error", (err) => console.log("MongoDB connection error!"));
+
+// Writes one line to the server log: can this database run transactions? Read-only.
+let transactionsReported = false;
+async function reportTransactionsOnce() {
+  if (transactionsReported) return;
+  transactionsReported = true;
+  try {
+    const { checkTransactions, describe } = require("../utils/transactionSupport");
+    console.log(describe(await checkTransactions(db)));
+  } catch (err) {
+    console.log("Database transactions: could not be checked:", err.name);
+  }
+}
 
 // Fills Donor.geo (GeoJSON, used by GET /seeker/nearby-donors) for donors saved
 // before that field existed. Idempotent and cheap once everything is filled

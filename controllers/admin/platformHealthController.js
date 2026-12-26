@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const Incident = require("../../models/incidentModel");
+const { checkTransactions } = require("../../utils/transactionSupport");
 const { writeAuditLog } = require("./auditLogController");
 
 // GET /admin/platform-health — the ONE real live signal this backend can check
@@ -10,6 +11,7 @@ exports.getPlatformHealth = async (req, res) => {
   try {
     const dbState = mongoose.connection.readyState; // 1 = connected
     const incidents = await Incident.find().populate("createdBy", "name").sort({ createdAt: -1 }).limit(10);
+    const transactions = await checkTransactions().catch(() => null);
     const openIncidents = incidents.filter((i) => i.status === "investigating").length;
 
     res.status(200).json({
@@ -17,6 +19,8 @@ exports.getPlatformHealth = async (req, res) => {
       selfCheck: {
         databaseConnected: dbState === 1,
         serverUptimeSeconds: Math.round(process.uptime()),
+        // Blood bank stock needs this. See utils/transactionSupport.js.
+        transactions,
       },
       openIncidents,
       incidents,
