@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const h = require("./helpers/orgHarness")({ dbName: "bloodholds", replicaSet: true });
 const b = require("./helpers/bloodBank")(h);
+b.holdsOnly = true;
 
 const HOUR = 3600e3;
 const newId = () => new mongoose.Types.ObjectId();

@@ -21,12 +21,31 @@ async function runDaily({ now = Date.now() } = {}) {
   }
 }
 
+let closing = false;
+/** Closes requests nobody answered and holds nobody collected. */
+async function runMinute({ now = Date.now() } = {}) {
+  if (!isOn() || closing) return null;
+  closing = true;
+  try {
+    await ready();
+    const closed = await require("./requests").runDue({ now });
+    if (closed) console.log(`[blood-bank] closed ${closed} request(s)`);
+    return closed;
+  } catch (err) {
+    console.error("[blood-bank] request job error:", err.message);
+    return null;
+  } finally {
+    closing = false;
+  }
+}
+
 function init() {
   if (!isOn()) return;
+  cron.schedule("* * * * *", () => runMinute());
   // 00:05 in Pakistan (19:05 UTC), just after bags with today's date expired. The hourly run
   // tidies bags whose label has a time; the check itself runs once a day.
   cron.schedule("5 * * * *", () => runDaily());
   setTimeout(() => runDaily(), 45000).unref?.();
 }
 
-module.exports = { init, runDaily };
+module.exports = { init, runDaily, runMinute };

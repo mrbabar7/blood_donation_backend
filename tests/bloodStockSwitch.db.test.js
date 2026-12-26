@@ -13,7 +13,11 @@ test("off by default: 404, no job, no collections", async (t) => {
   const url = `/organizations/workspace/${orgId}/blood-stock`;
   assert.equal((await h.call(user, "GET", url)).status, 404);
   assert.equal((await h.call(user, "POST", `${url}/batches`, {}, { "idempotency-key": "some-key-1" })).status, 404);
+  assert.equal((await h.call(user, "GET", "/blood-requests")).status, 404);
+  assert.equal((await h.call(user, "GET", `/organizations/workspace/${orgId}/blood-requests`)).status, 404);
+  assert.equal((await h.call(await h.makeAdmin("platform_admin"), "GET", "/admin/blood-bank/settings")).status, 404);
   assert.equal(await require("../services/bloodBank/jobs").runDaily(), null);
+  assert.equal(await require("../services/bloodBank/jobs").runMinute(), null);
   await assert.rejects(require("../services/bloodBank/transaction").run(async () => 1), { status: 404 });
   assert.deepEqual(await names(), []);
   assert.equal((await h.call(user, "GET", `/organizations/workspace/${orgId}/inventory`)).status, 200, "the current stock works");

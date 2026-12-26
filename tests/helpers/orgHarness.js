@@ -133,6 +133,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
     app.use("/admin", require("../../routes/adminRouter"));
     app.use("/forms", require("../../routes/formRouter"));
     app.use("/reservations", require("../../routes/reservationRouter"));
+    app.use("/blood-requests", require("../../routes/bloodRequestRouter"));
     app.use("/conversations", require("../../routes/conversationRouter"));
     app.use("/chats", require("../../routes/chatsRouter"));
     // Reporting a donor or seeker chat message (the rest of /chat needs the socket server).

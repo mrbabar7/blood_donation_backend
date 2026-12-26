@@ -164,6 +164,8 @@ const ourHeroesRouter = require("./routes/ourHeroesRouter");
 app.use("/our-heroes", ourHeroesRouter);
 app.use("/api/our-heroes", ourHeroesRouter);
 app.use("/reservations", require("./routes/reservationRouter"));
+// New Blood Bank requests: 404 until it is switched on (services/bloodBank/switch.js).
+app.use("/blood-requests", require("./routes/bloodRequestRouter"));
 app.use("/organizations", require("./routes/organizationRouter"));
 app.use("/conversations", require("./routes/conversationRouter"));
 app.use("/pages", require("./routes/publicPagesRouter"));
