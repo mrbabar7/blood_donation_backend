@@ -11,7 +11,7 @@ const path = require("path");
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-secret";
 
-module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } = {}) {
+module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, replicaSet = false } = {}) {
   const h = { M: {}, notes: [], audits: [], skipReason: null, base: "", store: null };
   let mongod = null;
   let mongoose = null;
@@ -46,8 +46,9 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
 
   test.before(async () => {
     try {
-      const { MongoMemoryServer } = require("mongodb-memory-server-core");
-      mongod = await MongoMemoryServer.create();
+      // Transactions need a replica set; one server is enough.
+      const { MongoMemoryServer, MongoMemoryReplSet } = require("mongodb-memory-server-core");
+      mongod = replicaSet ? await MongoMemoryReplSet.create({ replSet: { count: 1, args: ["--setParameter", "enableTestCommands=1"] } }) : await MongoMemoryServer.create();
     } catch (err) {
       h.skipReason = `real MongoDB unavailable: ${(err && err.message) || err}`.slice(0, 200);
       return;
@@ -163,8 +164,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
     return a;
   };
 
-  h.call = async (who, method, url, body) => {
-    const headers = {};
+  h.call = async (who, method, url, body, headers = {}) => {
     if (who && who.__admin) headers["x-test-admin"] = String(who._id);
     else if (who) headers["x-test-user"] = String(who._id);
     let payload;
@@ -174,7 +174,7 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false } =
       payload = JSON.stringify(body);
     }
     const res = await fetch(h.base + url, { method, headers, body: payload });
-    return { status: res.status, body: await res.json().catch(() => null) };
+    return { status: res.status, body: await res.json().catch(() => null), headers: res.headers };
   };
 
   h.PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n%%EOF\n");

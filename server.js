@@ -120,6 +120,7 @@ if (
 ) {
   initDonorAvailabilityCron();
   initLicenceExpiryCron();
+  require("./services/bloodBank/jobs").init();
 }
 // Request Lifecycle deadlines, reminders and campaign triggers.
 require("./services/requestLifecycle/worker").initLifecycleWorker();
