@@ -46,7 +46,10 @@ function stable(value) {
   return JSON.stringify(value === undefined ? null : value);
 }
 
-const isKeyClash = (err) => err && err.code === 11000 && String(err.message || "").includes("blood_action_keys");
+// Two first taps, two first requests of one person, or the same random request number: doing
+// it again gives the right answer.
+const RETRY = ["blood_action_keys", "blood_requesters", "number_1 dup key"];
+const isClash = (err) => err && err.code === 11000 && RETRY.some((x) => String(err.message || "").includes(x));
 
 /**
  * Runs an action once per key. `work(session)` returns a plain result, which is stored with
@@ -71,7 +74,7 @@ async function once({ actorId, key, action, input, now = Date.now() }, work) {
         return { result, replayed: false };
       });
     } catch (err) {
-      if (isKeyClash(err) && attempt < 5) continue;
+      if (isClash(err) && attempt < 5) continue;
       throw err;
     }
   }

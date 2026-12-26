@@ -6,18 +6,26 @@
 const HOOKS = {
   ambulance: () => require("./trips"),
   hospital: () => require("./careRequests"),
+  // Only the new Blood Bank. A failure here must not stop a suspension: its job runs every
+  // minute and closes what is left.
+  bloodbank: () => {
+    if (!require("../bloodBank/switch").isOn()) return null;
+    const requests = require("../bloodBank/requests");
+    const quiet = (fn) => (...args) => fn(...args).catch((err) => { console.error("[blood-bank] waiting requests not closed yet:", err.message); return 0; });
+    return { closeWaiting: quiet(requests.closeWaiting), closeForBranch: quiet(requests.closeForBranch) };
+  },
 };
 
 async function closeWaiting(org, reason, { now = Date.now() } = {}) {
-  const mod = org && HOOKS[org.type];
+  const mod = org && HOOKS[org.type] && HOOKS[org.type]();
   if (!mod) return 0;
-  return mod().closeWaiting(org._id, reason, { now });
+  return mod.closeWaiting(org._id, reason, { now });
 }
 
 async function closeForBranch(org, branchId, reason, { now = Date.now() } = {}) {
-  const mod = org && HOOKS[org.type];
+  const mod = org && HOOKS[org.type] && HOOKS[org.type]();
   if (!mod) return 0;
-  return mod().closeForBranch(branchId, reason, { now });
+  return mod.closeForBranch(branchId, reason, { now });
 }
 
 module.exports = { closeWaiting, closeForBranch };

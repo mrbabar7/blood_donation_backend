@@ -1,5 +1,5 @@
-// The daily check: replays the history of every bag and compares it with the bags, holds and
-// batches. It only reads. A difference is reported to the bank's owner and managers and is
+// The daily check: replays the history of every bag and compares it with the bags, holds,
+// requests and batches. It only reads. A difference is reported to the bank's owner and managers and is
 // never corrected by the server, because only the bank can count its fridge.
 const Batch = require("../../models/bloodBatchModel");
 const Unit = require("../../models/bloodUnitModel");
@@ -7,6 +7,7 @@ const Hold = require("../../models/bloodHoldModel");
 const Ledger = require("../../models/bloodLedgerModel");
 const Operation = require("../../models/bloodStockOperationModel");
 const Check = require("../../models/bloodStockCheckModel");
+const Request = require("../../models/bloodBankRequestModel");
 const Branch = require("../../models/organizationBranchModel");
 const Membership = require("../../models/organizationMembershipModel");
 const members = require("../organizations/members");
@@ -97,13 +98,24 @@ async function checkBranch(branchId, { now = Date.now(), chunk = CHUNK } = {}) {
   await walk(Hold, { state: "active" }, async (page, session) => {
     const counts = await Unit.aggregate([{ $match: { holdId: { $in: page.map((h) => h._id) }, state: "held" } }, { $group: { _id: "$holdId", n: { $sum: 1 } } }]).session(session);
     const n = new Map(counts.map((c) => [String(c._id), c.n]));
+    const requests = groupBy(await Request.find({ _id: { $in: page.map((h) => h.requestId) } }).session(session).lean(), "_id");
     return page.flatMap((h) => {
       const found = [];
+      const [r] = requests.get(String(h.requestId)) || [];
+      if (!r || !Request.RESERVED.includes(r.status) || String(r.holdId) !== String(h._id)) found.push({ kind: "hold_without_request", holdId: String(h._id) });
       if ((n.get(String(h._id)) || 0) !== h.units) found.push({ kind: "hold_count_differs", holdId: String(h._id), expected: h.units, found: n.get(String(h._id)) || 0 });
       // Overdue holds are closed within minutes. One that stays open blocks blood.
       if (+h.closesAt < now - STUCK_MS) found.push({ kind: "hold_overdue", holdId: String(h._id) });
       return found;
     });
+  });
+
+  await walk(Request, { status: { $in: Request.RESERVED } }, async (page, session) => {
+    const active = groupBy(await Hold.find({ requestId: { $in: page.map((r) => r._id) }, state: "active" }).session(session).lean(), "requestId");
+    return page.filter((r) => {
+      const [h] = active.get(String(r._id)) || [];
+      return !h || h.units !== r.heldUnits || +h.closesAt !== +r.dueAt;
+    }).map((r) => ({ kind: "request_differs_from_hold", requestId: String(r._id) }));
   });
 
   await walk(Operation, {}, async (page, session) => {

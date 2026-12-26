@@ -295,7 +295,7 @@ test("the daily check finds every kind of difference, tells the managers once, a
     return { id, ids, requestId };
   };
   const raw = (M) => M.collection; // straight to the database, past every rule of the server
-  const kinds = async (options) => [...new Set((await reconcile.checkBranch(bid, options)).problems.map((p) => p.kind))].sort();
+  const kinds = async (options) => [...new Set((await reconcile.checkBranch(bid, options)).problems.map((p) => p.kind))].filter((k) => k !== "hold_without_request").sort(); // these holds are made without a request
   const cases = {
     state_differs: async (x) => raw(Unit).updateOne({ _id: x.ids[1] }, { $set: { state: "issued" } }),
     history_incomplete: async (x) => raw(Ledger).deleteOne({ unitId: x.ids[1], seq: 1 }),
@@ -327,6 +327,6 @@ test("the daily check finds every kind of difference, tells the managers once, a
   assert.ok(!told.some((n) => String(n.userId) === String(elsewhere._id)));
   assert.equal(JSON.stringify(await Unit.find({ branchId: bid }).sort({ _id: 1 }).lean()), before, "nothing was corrected");
   const saved = await Check.findOne({ branchId: bid }).lean();
-  assert.deepEqual([saved.problemCount > 0, saved.units], [true, 3]);
+  assert.deepEqual([saved.problems.some((p) => p.kind === "state_differs"), saved.units], [true, 3]);
   assert.ok((await b.get(user, orgId)).body.branches[0].lastCheck.problems > 0);
 });

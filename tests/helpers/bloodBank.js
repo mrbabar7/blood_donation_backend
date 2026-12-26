@@ -4,7 +4,8 @@ const assert = require("node:assert/strict");
 
 module.exports = (h) => {
   process.env.NEW_BLOOD_BANK = "on";
-  const b = {};
+  // holdsOnly: the test holds bags directly, without a request behind the hold.
+  const b = { holdsOnly: false };
   let n = 0;
   b.key = () => `test-key-${(n += 1)}-${Math.random().toString(36).slice(2, 10)}`;
   b.url = (orgId, rest = "") => `/organizations/workspace/${orgId}/blood-stock${rest}`;
@@ -50,7 +51,7 @@ module.exports = (h) => {
   /** Fails unless the stock, holds and history of the branch agree completely. */
   b.agrees = async (branchId, options) => {
     const r = await require("../../services/bloodBank/reconcile").checkBranch(branchId, options);
-    assert.deepEqual(r.problems, []);
+    assert.deepEqual(b.holdsOnly ? r.problems.filter((p) => p.kind !== "hold_without_request") : r.problems, []);
     return r;
   };
   return b;
