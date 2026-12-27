@@ -38,7 +38,8 @@ const getBloodBank = async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: "Blood bank not found." });
     const bank = await BloodBank.findOne({ _id: req.params.id, ...PUBLIC_LISTING_FILTER }).lean();
     if (!bank) return res.status(404).json({ success: false, message: "Blood bank not found." });
-    const others = await BloodBank.find({ organizationId: bank.organizationId, _id: { $ne: bank._id }, ...PUBLIC_LISTING_FILTER })
+    // The organization comes last: the public filter has a condition on the same field.
+    const others = await BloodBank.find({ ...PUBLIC_LISTING_FILTER, organizationId: bank.organizationId, _id: { $ne: bank._id } })
       .select("name addressDetails location stock levels stockUpdatedAt open24h openMinutes closeMinutes operatingDays phone branchId")
       .lean();
     const coords = req.query && req.query.lat !== undefined ? { lat: req.query.lat, lng: req.query.lng } : {};

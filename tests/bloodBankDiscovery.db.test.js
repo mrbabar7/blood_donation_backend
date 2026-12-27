@@ -112,6 +112,7 @@ test("one blood bank shows the organization's other public branches", async (t) 
   const others = r.body.otherBranches.map((x) => String(x._id));
   assert.ok(others.includes(String(other._id)));
   assert.ok(!others.includes(String(hidden._id)));
+  assert.deepEqual(others, [String(other._id)], "no bank of another organization");
   assert.equal(String(org._id), String(r.body.data.organizationId));
   assert.deepEqual(Object.keys(r.body.data.services).sort(), ["components", "email", "facilities", "hospitalBased", "parentHospital", "secondPhone", "website"]);
   assert.ok(r.body.data.services.components.length > 0);
