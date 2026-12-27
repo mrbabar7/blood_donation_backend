@@ -387,7 +387,7 @@ async function removeDocument(userId, id, documentId, { now = Date.now() } = {})
 }
 
 /** A short-lived private link to one of the applicant's own current documents. */
-async function documentLink(userId, id, documentId) {
+async function documentLink(userId, id, documentId, { preview = false } = {}) {
   const app = await loadOwn(userId, id);
   if (!isId(documentId)) throw new ApplicationError(404, "NOT_FOUND", "Document not found.");
   const doc = await OrgDocument.findOne({ _id: documentId, applicationId: app._id, status: "current" }).lean();
@@ -398,7 +398,8 @@ async function documentLink(userId, id, documentId) {
     documentId: doc._id,
     label: doc.kind,
   });
-  await logEvent(app, userId, "document_viewed", { kind: doc.kind, documentId: doc._id });
+  // The small picture in the applicant's own form isn't someone opening the document.
+  if (!preview) await logEvent(app, userId, "document_viewed", { kind: doc.kind, documentId: doc._id });
   return link;
 }
 

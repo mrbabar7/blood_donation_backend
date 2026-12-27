@@ -313,7 +313,9 @@ test("documents: content-checked types, 10 MB limit, private storage, one curren
   v = await fetch(viewUrl, { headers: { "user-agent": "someone-else" } });
   assert.equal(v.status, 410, "a forwarded link doesn't open elsewhere");
   assert.equal((await fetch(base + "/organizations/document-view/not-a-token")).status, 404);
-  assert.ok(await M.Event.exists({ applicationId: app.id, type: "document_viewed" }), "opening a document is logged");
+  assert.equal(await M.Event.countDocuments({ applicationId: app.id, type: "document_viewed" }), 1, "opening a document is logged");
+  assert.equal((await call(u, "GET", `${url}/${docs[0].id}/link?preview=1`)).status, 200);
+  assert.equal(await M.Event.countDocuments({ applicationId: app.id, type: "document_viewed" }), 1, "the small picture in their own form is not");
 
   const removed = await call(u, "DELETE", `${url}/${docs[0].id}`);
   assert.equal(removed.body.application.documents.length, 0);
@@ -465,4 +467,24 @@ test("account deletion: drafts are deleted with their files, submitted applicati
   assert.equal((await M.Application.findById(sub.id).lean()).status, "withdrawn");
   assert.equal(await M.Document.countDocuments({ applicationId: draft.id, status: "current" }), 0);
   assert.equal(await M.Branch.countDocuments({ "licence.key": "PBTA:PBTADEL1", dedupeActive: true }), 0);
+});
+
+test("a file the storage can't read is refused as a bad file; a storage problem is not", async () => {
+  const cloudinary = require("cloudinary").v2;
+  const { createCloudinaryDocumentStorage } = require("../services/organizations/documentStorage");
+  const real = cloudinary.uploader.upload_stream;
+  const keys = ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"];
+  const before = keys.map((k) => process.env[k]);
+  keys.forEach((k) => { process.env[k] = "test"; });
+  const answer = (error) => { cloudinary.uploader.upload_stream = (_o, done) => ({ end: () => done(error) }); };
+  try {
+    const store = createCloudinaryDocumentStorage();
+    answer({ http_code: 400, message: "Invalid image file" });
+    await assert.rejects(store.save({ buffer: Buffer.from("x") }, { ext: "jpg" }), (e) => e.status === 400 && e.code === "BAD_FILE" && /choose another file/.test(e.message));
+    answer({ http_code: 500, message: "Server error" });
+    await assert.rejects(store.save({ buffer: Buffer.from("x") }, { ext: "jpg" }), (e) => e.code !== "BAD_FILE");
+  } finally {
+    cloudinary.uploader.upload_stream = real;
+    keys.forEach((k, i) => { if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i]; });
+  }
 });

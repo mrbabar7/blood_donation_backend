@@ -477,8 +477,9 @@ async function recordVideo(admin, id, body = {}, { now = Date.now() } = {}) {
     fields.confirmations = "A passed call needs every confirmation ticked.";
   }
   if (outcome === "failed" && notes.length < 5) fields.notes = "Say why the call failed.";
-  if (outcome !== "no_show" && new Date(app.review.video.scheduledAt).getTime() > now + 15 * 60 * 1000) {
-    fields.outcome = "The call hasn't happened yet.";
+  if (["passed", "failed"].includes(outcome) && new Date(app.review.video.scheduledAt).getTime() > now + 15 * 60 * 1000) {
+    // A result is for a call that took place; 15 minutes early is fine.
+    throw new ApplicationError(400, "CALL_NOT_YET", "The call is booked for a later time, so its result can't be saved yet. If it already took place, change the booked time first.", { outcome: "The call hasn't happened yet." });
   }
   if (Object.keys(fields).length) throw new ApplicationError(400, "INVALID", "Some details need fixing.", fields);
   const next = await commit(app, { status: "in_review", "review.video.status": "scheduled" }, {

@@ -246,6 +246,31 @@ async function passVideo(admin, id) {
 
 // ---- tests ----------------------------------------------------------------------------
 
+test("video outcome: exactly what Admin sends is saved, once, and is still there after a reload", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const admin = await makeAdmin();
+  const { app, view } = await claimed(admin);
+  let r = await act(admin, "POST", A(app.id, "/video"), { revision: view.revision, scheduledAt: new Date(Date.now() + 5 * 60e3).toISOString(), method: "whatsapp_video", link: "", instructions: "" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const body = { revision: r.body.application.revision, outcome: "passed", confirmations: { originalCnic: true, originalLicence: true, identityMatched: true, atBranch: true }, notes: "" };
+  // Every confirmation Admin shows is one the server asks for, under the same name.
+  const { publicReviewConfig } = require("../services/organizations/reviewConfig");
+  assert.deepEqual(publicReviewConfig().videoConfirmations.map((c) => c.key).sort(), Object.keys(body.confirmations).sort());
+
+  const partly = await act(admin, "POST", A(app.id, "/video/outcome"), { ...body, confirmations: { ...body.confirmations, atBranch: false } });
+  assert.deepEqual([partly.status, partly.body.code, Object.keys(partly.body.errors)], [400, "INVALID", ["confirmations"]]);
+
+  // Two taps at the same moment: one result, one line of history.
+  const both = await Promise.all([1, 2].map(() => act(admin, "POST", A(app.id, "/video/outcome"), body)));
+  assert.deepEqual(both.map((x) => x.status).sort(), [200, 409], JSON.stringify(both.map((x) => x.body.code)));
+  r = await act(admin, "GET", A(app.id));
+  const video = r.body.application.review.video;
+  assert.equal(video.status, "passed");
+  assert.deepEqual({ ...video.confirmations }, body.confirmations);
+  assert.equal(r.body.application.history.filter((x) => x.type === "video_recorded").length, 1);
+  assert.equal(r.body.application.approvalBlockers.some((b) => b.code === "VIDEO_NOT_PASSED"), false);
+});
+
 test("only staff with the review permission can use the review endpoints", async (t) => {
   if (skipReason) return t.skip(skipReason);
   const { user, app } = await submittedApp();
@@ -319,6 +344,9 @@ test("approval is refused until every check and the video call passed", async (t
   const later = new Date(Date.now() + 2 * 86400e3).toISOString();
   await act(admin, "POST", A(app.id, "/video"), { scheduledAt: later, method: "google_meet", link: "https://meet.google.com/x" });
   r = await act(admin, "POST", A(app.id, "/video/outcome"), { outcome: "passed", confirmations: { originalCnic: true, originalLicence: true, identityMatched: true, atBranch: true } });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.code, "CALL_NOT_YET");
+  assert.match(r.body.message, /booked for a later time/, "the reviewer reads the real reason, not \"Some details need fixing\"");
   assert.ok(r.body.errors.outcome);
   assert.ok(notes.some((n) => String(n.userId) === String(user._id) && /Video verification scheduled/.test(n.title)));
   await passVideo(admin, app.id);

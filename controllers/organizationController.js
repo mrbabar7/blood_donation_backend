@@ -51,7 +51,7 @@ exports.removeDocument = handle(async (req) => ({
 }));
 
 exports.documentLink = handle(async (req) => ({
-  link: require("../services/organizations/documentAccess").withUrl(await svc.documentLink(userIdOf(req), req.params.id, req.params.documentId), req),
+  link: require("../services/organizations/documentAccess").withUrl(await svc.documentLink(userIdOf(req), req.params.id, req.params.documentId, { preview: req.query.preview === "1" }), req),
 }));
 exports.viewDocument = (req, res) => require("../services/organizations/documentAccess").serve(req, res);
 
