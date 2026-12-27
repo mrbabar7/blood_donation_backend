@@ -344,18 +344,22 @@ async function list(user, orgId, { branchId = null, tab = "waiting", page = 1, n
   const statuses = TABS[tab] || TABS.waiting;
   const p = Math.min(1000, Math.max(1, Math.floor(Number(page)) || 1));
   const sort = statuses === TABS.closed ? { closedAt: -1, _id: -1 } : RESERVED.includes(statuses[0]) ? { dueAt: 1, _id: 1 } : { priority: 1, neededOn: 1, createdAt: 1, _id: 1 };
-  const [rows, counts] = await Promise.all([
+  const today = new Date(`${v.pktToday(now)}T00:00:00+05:00`);
+  const [rows, counts, closedToday] = await Promise.all([
     Request.find({ ...scope, status: { $in: statuses } }).sort(sort).skip((p - 1) * PAGE).limit(PAGE + 1).lean(),
     Request.aggregate([{ $match: { ...scope, open: true } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
+    Request.aggregate([{ $match: { ...scope, open: false, closedAt: { $gte: today }, status: { $in: ["collected", "not_provided"] } } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
   ]);
   const can = abilities(ctx);
   const branches = await Branch.find({ _id: { $in: rows.map((r) => r.branchId) } }).select("pauses").lean();
   const at = (r) => abilities(ctx, branches.find((b) => String(b._id) === String(r.branchId)));
   const n = (s) => (counts.find((c) => c._id === s) || {}).n || 0;
+  const done = (s) => (closedToday.find((c) => c._id === s) || {}).n || 0;
   return {
     items: rows.slice(0, PAGE).map((r) => staffView(r, { ...at(r), now })),
     page: p, hasMore: rows.length > PAGE, ...can,
     counts: { waiting: n("sent") + n("checking"), needs_info: n("needs_info"), held: n("held"), ready: n("ready") },
+    today: { collected: done("collected"), declined: done("not_provided") },
     declineReasons: DECLINE_REASONS,
   };
 }
@@ -631,7 +635,7 @@ async function runDue({ now = Date.now() } = {}) {
   for (const branchId of await Request.distinct("branchId", { open: true })) {
     const branch = await Branch.findById(branchId).lean();
     const org = branch && (await Organization.findById(branch.organizationId).lean());
-    if (!mayServe(org, branch, now)) closed += await closeWaitingWhere({ branchId }, "bank_unavailable", { now, held: collectionsStopped(org, branch) });
+    if (!(await mayServe(org, branch, now))) closed += await closeWaitingWhere({ branchId }, "bank_unavailable", { now, held: collectionsStopped(org, branch) });
   }
   return closed;
 }

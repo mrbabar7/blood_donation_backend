@@ -10,18 +10,19 @@ const BloodBank = require("../../models/bankModel");
 const Ambulance = require("../../models/ambulanceModel");
 const OrganizationApplication = require("../../models/organizationApplicationModel");
 const PlatformSettings = require("../../models/platformSettingsModel");
+const oldRecords = require("../../services/bloodBank/oldRecords");
 
 const ORGS = {
   bloodbanks: { Model: BloodBank, type: "bloodbank", link: "/blood-banks" },
   hospitals: { Model: Hospital, type: "hospital", link: "/hospital-services" },
   ambulances: { Model: Ambulance, type: "ambulance", link: "/ambulance-services" },
 };
-const LISTED = { organizationId: { $ne: null } };
 const day = 24 * 3600 * 1000;
 
 exports.getOverview = async (req, res) => {
   try {
     const now = Date.now();
+    const LISTED = { organizationId: { $ne: null, $nin: await oldRecords.ids() } };
     const d7 = new Date(now - 7 * day), d30 = new Date(now - 30 * day), d56 = new Date(now - 56 * day);
 
     const [settings, reviewAgg, heroAgg, heroCats, users, newUsers7, newUsers30, donors, newDonors30, weekly, orgCounts, recentReviews, recentHeroes, recentOrgs] = await Promise.all([
@@ -49,7 +50,7 @@ exports.getOverview = async (req, res) => {
       Promise.all(Object.entries(ORGS).map(async ([key, { Model, type }]) => {
         const [total, pending, verified] = await Promise.all([
           Model.countDocuments(LISTED),
-          OrganizationApplication.countDocuments({ type, status: "submitted" }),
+          OrganizationApplication.countDocuments({ type, status: "submitted", $nor: [oldRecords.OLD_APPLICATIONS] }),
           Model.countDocuments({ ...LISTED, isVerified: true }),
         ]);
         return [key, { total, pending, verified }];

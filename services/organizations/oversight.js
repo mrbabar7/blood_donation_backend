@@ -18,6 +18,7 @@ const v = require("./validation");
 const pause = require("./branchPause");
 const { ApplicationError } = require("./applications");
 const { isPublicListing } = require("./listing");
+const oldRecords = require("../bloodBank/oldRecords");
 const { freeByGroup } = require("../bloodBank/levels");
 const { standingOf, standingsOf } = require("./standing");
 const { ANSWERED_AT, answerTimes, median } = require("../bloodBank/report");
@@ -99,7 +100,7 @@ function flagsFrom(org, f, now) {
 
 /** Verified and suspended organizations with what needs attention, most urgent first. */
 async function list({ status = "all", q = "", flag = "", page = 1, now = Date.now() } = {}) {
-  const filter = { type: "bloodbank", status: { $in: ["verified", "suspended"] } };
+  const filter = { _id: { $nin: await oldRecords.ids() }, type: "bloodbank", status: { $in: ["verified", "suspended"] } };
   if (status === "verified" || status === "suspended") filter.status = status;
   const search = String(q || "").trim().slice(0, 80);
   if (search) {
@@ -149,7 +150,7 @@ async function list({ status = "all", q = "", flag = "", page = 1, now = Date.no
 async function detail(admin, orgId, { now = Date.now() } = {}) {
   if (!isId(orgId)) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const org = await Organization.findById(orgId).lean();
-  if (!org || !["verified", "suspended", "closed"].includes(org.status)) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
+  if (!org || !["verified", "suspended", "closed"].includes(org.status) || (await oldRecords.isOld(org._id))) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const today = v.pktToday(now);
   const since = new Date(now - 30 * DAY);
   const [branches, listings, memberships, requests, feed, resStats, answers, outflow] = await Promise.all([
@@ -229,9 +230,9 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
 
 /** Blood requests across organizations, read-only; never who asked or how to reach them. */
 async function bloodRequests({ status = "", orgId = "", before = null, limit = 50 } = {}) {
-  const filter = {};
+  const filter = { organizationId: { $nin: await oldRecords.ids() } };
   if (BloodRequest.STATUSES.includes(status)) filter.status = status;
-  if (orgId && isId(orgId)) filter.organizationId = new mongoose.Types.ObjectId(String(orgId));
+  if (orgId && isId(orgId)) filter.organizationId.$eq = new mongoose.Types.ObjectId(String(orgId));
   if (before && isId(before)) {
     const last = await BloodRequest.findById(before).select("createdAt").lean();
     if (last) filter.$or = [{ createdAt: { $lt: last.createdAt } }, { createdAt: last.createdAt, _id: { $lt: last._id } }];
@@ -273,7 +274,8 @@ function parsePeriod({ from, to, now = Date.now() }) {
 /** Totals and one row per organization for a period (default: the last 30 days). */
 async function report({ from, to, now = Date.now() } = {}) {
   const { start, end, gte, lt } = parsePeriod({ from, to, now });
-  const orgs = await Organization.find({ type: "bloodbank", status: { $in: ["verified", "suspended", "closed"] } }).select("legalName tradingName status province").lean();
+  const current = { _id: { $nin: await oldRecords.ids() } };
+  const orgs = await Organization.find({ ...current, type: "bloodbank", status: { $in: ["verified", "suspended", "closed"] } }).select("legalName tradingName status province").lean();
   const ids = orgs.map((o) => o._id);
   const asked = { organizationId: { $in: ids }, createdAt: { $gte: gte, $lt: lt } };
   const [res, answers, moves, declines, newOrgs, branches] = await Promise.all([
@@ -281,7 +283,7 @@ async function report({ from, to, now = Date.now() } = {}) {
     answerTimes(asked),
     Operation.aggregate([{ $match: { organizationId: { $in: ids }, type: { $in: ["received", "issued", "discarded", "expired"] }, at: { $gte: gte, $lt: lt } } }, { $group: { _id: { o: "$organizationId", t: "$type" }, units: { $sum: "$units" } } }]),
     BloodRequest.aggregate([{ $match: { ...asked, status: "not_provided" } }, { $group: { _id: "$closedReason", n: { $sum: 1 } } }]),
-    Organization.countDocuments({ type: "bloodbank", verifiedAt: { $gte: gte, $lt: lt } }),
+    Organization.countDocuments({ ...current, type: "bloodbank", verifiedAt: { $gte: gte, $lt: lt } }),
     Branch.aggregate([{ $match: { organizationId: { $in: ids }, status: "active" } }, { $group: { _id: "$organizationId", n: { $sum: 1 } } }]),
   ]);
   const stat = (o, s) => res.filter((r) => (!o || String(r._id.o) === String(o)) && (!s || r._id.s === s)).reduce((a, r) => a + r.n, 0);

@@ -20,6 +20,7 @@ const storage = require("./documentStorage");
 const reviewConfig = require("./reviewConfig");
 const bloodBank = require("../bloodBank/registration");
 const { BLOOD_FORM } = require("./identityFiles");
+const oldRecords = require("../bloodBank/oldRecords");
 
 /** Blood banks answer more questions than the shared form asks. */
 const isBloodBank = (app) => app.type === "bloodbank";
@@ -195,7 +196,7 @@ function toView(app, documents, { now = Date.now(), organization = null } = {}) 
 async function loadOwn(userId, id) {
   if (!isId(id)) throw new ApplicationError(404, "NOT_FOUND", "Application not found.");
   const app = await Application.findOne({ _id: id, applicantId: userId }).lean();
-  if (!app) throw new ApplicationError(404, "NOT_FOUND", "Application not found.");
+  if (!app || oldRecords.isOldApplication(app)) throw new ApplicationError(404, "NOT_FOUND", "Application not found.");
   return app;
 }
 
@@ -246,7 +247,7 @@ async function createApplication(user, { type } = {}, { now = Date.now() } = {})
   if (!config.OPEN_TYPES.includes(type)) {
     throw new ApplicationError(400, "TYPE_NOT_OPEN", "Registration for this type of organization isn't open yet.");
   }
-  const open = await Application.countDocuments({ applicantId: user._id, status: { $in: ["draft", ...UNDER_REVIEW] } });
+  const open = await Application.countDocuments({ applicantId: user._id, status: { $in: ["draft", ...UNDER_REVIEW] }, $nor: [oldRecords.OLD_APPLICATIONS] });
   if (open >= config.MAX_OPEN_APPLICATIONS) {
     throw new ApplicationError(409, "TOO_MANY_OPEN", `You can have up to ${config.MAX_OPEN_APPLICATIONS} open applications. Finish or discard one first.`);
   }
@@ -256,7 +257,7 @@ async function createApplication(user, { type } = {}, { now = Date.now() } = {})
 }
 
 async function listMine(userId, { now = Date.now() } = {}) {
-  const apps = await Application.find({ applicantId: userId }).sort({ updatedAt: -1 }).limit(20).lean();
+  const apps = await Application.find({ applicantId: userId, $nor: [oldRecords.OLD_APPLICATIONS] }).sort({ updatedAt: -1 }).limit(20).lean();
   const docs = await OrgDocument.find({ applicationId: { $in: apps.map((a) => a._id) }, status: "current" }).lean();
   const orgIds = apps.map((a) => a.organizationId).filter(Boolean);
   const orgs = orgIds.length ? await withStanding(await Organization.find({ _id: { $in: orgIds } }).select("status suspension").lean()) : [];
@@ -413,13 +414,14 @@ const digitsOf = (x) => String(x || "").replace(/\D/g, "").slice(-10);
 
 async function reviewFlagsFor(branchData, addrKey, applicantId = null) {
   const flags = [];
-  const sameAddress = await Branch.find({ dedupeActive: true, "address.key": addrKey }).select("_id").limit(5).lean();
+  const current = { dedupeActive: true, organizationId: { $nin: await oldRecords.ids() } };
+  const sameAddress = await Branch.find({ ...current, "address.key": addrKey }).select("_id").limit(5).lean();
   for (const b of sameAddress) flags.push({ code: "SAME_ADDRESS", detail: "Another organization's branch has the same address.", relatedBranchId: b._id });
   const loc = branchData.location;
   if (loc) {
     const d = 0.0005; // ~55 m box, then exact distance
     const near = await Branch.find({
-      dedupeActive: true,
+      ...current,
       "location.latitude": { $gte: loc.latitude - d, $lte: loc.latitude + d },
       "location.longitude": { $gte: loc.longitude - d, $lte: loc.longitude + d },
     }).select("_id location").limit(20).lean();
@@ -463,6 +465,7 @@ async function submit(userId, id, { declarationAccepted, revision, now = Date.no
   const licenceKey = `${authority.code}:${v.normalizeKey(app.licence.number)}`;
   const addrKey = addressKey(app.branch.fullAddress, app.branch.city);
 
+  await oldRecords.release({ registrationKey, licenceKey });
   // Friendly checks first; the unique indexes below are what make them race-safe.
   if (await Branch.exists({ dedupeActive: true, "licence.key": licenceKey })) {
     throw new ApplicationError(409, "DUPLICATE_LICENCE", "This licence number is already registered. If you believe this is wrong, contact support.");
@@ -584,6 +587,7 @@ async function resubmit(userId, app, { declarationAccepted, revision, now }) {
   const licenceKey = `${authority.code}:${v.normalizeKey(app.licence.number)}`;
   const addrKey = addressKey(app.branch.fullAddress, app.branch.city);
 
+  await oldRecords.release({ registrationKey, licenceKey });
   if (await Branch.exists({ _id: { $ne: app.branchId }, dedupeActive: true, "licence.key": licenceKey })) {
     throw new ApplicationError(409, "DUPLICATE_LICENCE", "This licence number is already registered. If you believe this is wrong, contact support.");
   }

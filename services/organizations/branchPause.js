@@ -88,7 +88,7 @@ function setAuditWriter(fn) {
 async function forAdmin(orgId, branchId) {
   const ok = mongoose.isValidObjectId(orgId) && mongoose.isValidObjectId(branchId);
   const org = ok ? await Organization.findOne({ _id: orgId, status: { $in: ["verified", "suspended"] } }).lean() : null;
-  const branch = org && available(org) ? await Branch.findOne({ _id: branchId, organizationId: org._id }).lean() : null;
+  const branch = org && available(org) && !(await require("../bloodBank/oldRecords").isOld(org._id)) ? await Branch.findOne({ _id: branchId, organizationId: org._id }).lean() : null;
   if (!branch) throw failure(404, "NOT_FOUND", "Branch not found.");
   return { org, branch };
 }

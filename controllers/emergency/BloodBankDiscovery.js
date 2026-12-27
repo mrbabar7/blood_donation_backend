@@ -1,7 +1,7 @@
 const { listDirectory } = require("../../utils/directoryList");
 const BloodBank = require("../../models/bankModel");
 const mongoose = require("mongoose");
-const { PUBLIC_LISTING_FILTER } = require("../../services/organizations/listing");
+const { publicFilter } = require("../../services/bloodBank/oldRecords");
 const { withDistance } = require("../../utils/geo");
 const finder = require("../../services/bloodBank/finder");
 
@@ -15,7 +15,7 @@ const getBloodBanks = async (req, res) => {
     await listDirectory({
       Model: BloodBank,
       key: "bloodbanks",
-      baseFilter: { ...PUBLIC_LISTING_FILTER },
+      baseFilter: await publicFilter(),
       req,
       res,
       extraAnd,
@@ -36,10 +36,10 @@ const getBloodBanks = async (req, res) => {
 const getBloodBank = async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: "Blood bank not found." });
-    const bank = await BloodBank.findOne({ _id: req.params.id, ...PUBLIC_LISTING_FILTER }).lean();
+    const bank = await BloodBank.findOne({ _id: req.params.id, ...(await publicFilter()) }).lean();
     if (!bank) return res.status(404).json({ success: false, message: "Blood bank not found." });
     // The organization comes last: the public filter has a condition on the same field.
-    const others = await BloodBank.find({ ...PUBLIC_LISTING_FILTER, organizationId: bank.organizationId, _id: { $ne: bank._id } })
+    const others = await BloodBank.find({ ...(await publicFilter()), organizationId: bank.organizationId, _id: { $ne: bank._id } })
       .select("name addressDetails location stock levels stockUpdatedAt open24h openMinutes closeMinutes operatingDays phone branchId")
       .lean();
     const coords = req.query && req.query.lat !== undefined ? { lat: req.query.lat, lng: req.query.lng } : {};

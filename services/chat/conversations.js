@@ -22,6 +22,7 @@ const OrgBlock = require("../../models/organizationBlockModel");
 const Report = require("../../models/conversationReportModel");
 const Membership = require("../../models/organizationMembershipModel");
 const contexts = require("./contexts");
+const { isOld, ids: oldIds } = require("../bloodBank/oldRecords");
 const live = require("./live");
 const members = require("../organizations/members");
 const { ApplicationError } = require("../organizations/applications");
@@ -177,7 +178,7 @@ async function conversationView(conv, ctx, acc, { blockedByMe = null } = {}) {
       id: String(ctx.organizationId),
       name: orgName(ctx.org),
       type: ctx.orgType,
-      verified: ctx.org.status === "verified",
+      verified: ctx.org.status === "verified" && !(await isOld(ctx.organizationId)),
       suspended: ctx.org.status === "suspended",
     },
     branch: { id: String(ctx.branchId), name: ctx.branch.name, city: (ctx.branch.address && ctx.branch.address.city) || "", phone: ctx.branch.phone || "" },
@@ -534,13 +535,14 @@ async function rowsView(convs, side) {
     Branch.find({ _id: { $in: convs.map((c) => c.branchId) } }).select("name").lean(),
     side === "org" ? User.find({ _id: { $in: convs.map((c) => c.userId) } }).select("name").lean() : [],
   ]);
+  const old = new Set((await oldIds()).map(String));
   return convs.map((c) => {
     const o = orgs.find((x) => same(x._id, c.organizationId));
     return {
       id: String(c._id),
       kind: c.kind,
       title: c.title,
-      organization: { id: String(c.organizationId), name: orgName(o), type: c.organizationType, verified: !!o && o.status === "verified" },
+      organization: { id: String(c.organizationId), name: orgName(o), type: c.organizationType, verified: !!o && o.status === "verified" && !old.has(String(o._id)) },
       branchName: ((branches.find((b) => same(b._id, c.branchId)) || {}).name) || "",
       requesterName: side === "org" ? ((users.find((u) => same(u._id, c.userId)) || {}).name || "") : "",
       lastMessageAt: c.lastMessageAt,
@@ -577,7 +579,7 @@ async function orgInbox(user, orgId, { branchId = null, unread = false, before =
   if (!isId(orgId)) throw notFound();
   const Organization = require("../../models/organizationModel");
   const org = await Organization.findById(orgId).select("type status").lean();
-  if (!org) throw notFound();
+  if (!org || (await isOld(org._id))) throw notFound();
   const membership = await Membership.findOne({ userId: user._id, organizationId: orgId, status: "active" }).lean();
   if (!membership || !["verified", "suspended"].includes(org.status)) throw notFound();
   const perm = READ_PERM_OF_TYPE[org.type];

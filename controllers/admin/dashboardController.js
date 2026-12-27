@@ -1,6 +1,7 @@
 const { Donor, DonationRequest } = require("../../models/formModel");
 const DonationLog = require("../../models/donationLogModel");
 const OrganizationApplication = require("../../models/organizationApplicationModel");
+const { OLD_APPLICATIONS } = require("../../services/bloodBank/oldRecords");
 const PlatformSettings = require("../../models/platformSettingsModel");
 
 // GET /admin/dashboard — every number here is a real query against your actual
@@ -32,7 +33,7 @@ async function computeDashboard() {
     // Unanswered (still pending) requests older than the admin's own configured alert window.
     DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending", createdAt: { $lt: alertCutoff } }),
     DonationLog.countDocuments({ date: { $gte: startOfMonth } }),
-    OrganizationApplication.countDocuments({ status: "submitted" }),
+    OrganizationApplication.countDocuments({ status: "submitted", $nor: [OLD_APPLICATIONS] }),
     // Avg response time: sent -> accepted, or sent -> rejected.
     DonationRequest.aggregate([
       { $match: { engine: "v2", createdAt: { $gte: sevenDaysAgo }, $or: [{ "lc.acceptedAt": { $ne: null } }, { "lc.final.status": "rejected" }] } },

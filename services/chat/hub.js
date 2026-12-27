@@ -176,12 +176,12 @@ async function requestContext(thread, now) {
   };
 }
 
-function serviceContext(thread) {
+async function serviceContext(thread) {
   const { ctx, conv, side } = thread;
   return {
     type: "service",
     reference: reference(ctx.refId),
-    organization: { id: String(ctx.organizationId), name: ctx.org.tradingName || ctx.org.legalName || "", type: ctx.orgType, verified: ctx.org.status === "verified" },
+    organization: { id: String(ctx.organizationId), name: ctx.org.tradingName || ctx.org.legalName || "", type: ctx.orgType, verified: ctx.org.status === "verified" && !(await require("../bloodBank/oldRecords").isOld(ctx.organizationId)) },
     branch: { name: ctx.branch.name || "", city: (ctx.branch.address && ctx.branch.address.city) || "", phone: ctx.branch.phone || "" },
     status: ctx.status,
     open: ctx.open,

@@ -170,6 +170,7 @@ async function serviceRows(user, list) {
   const ConvMessage = require("../../models/conversationMessageModel");
   const OrgBlock = require("../../models/organizationBlockModel");
   const { loadContext } = require("./contexts");
+  const old = new Set((await require("../bloodBank/oldRecords").ids()).map(String));
   const [orgs, blocks, lasts, ctxs] = await Promise.all([
     Organization.find({ _id: { $in: list.map((e) => e.conv.organizationId) } }).select("tradingName legalName status").lean(),
     OrgBlock.find({ userId: user._id }).select("organizationId").lean(),
@@ -184,7 +185,7 @@ async function serviceRows(user, list) {
     return {
       key: e.key,
       kind: e.conv.kind,
-      other: { userId: null, name: o.tradingName || o.legalName || "", photo: "", role: e.conv.organizationType, online: false, verified: o.status === "verified" },
+      other: { userId: null, name: o.tradingName || o.legalName || "", photo: "", role: e.conv.organizationType, online: false, verified: o.status === "verified" && !old.has(String(o._id)) },
       myRole: "requester",
       reference: reference(e.conv.refId),
       request: null,

@@ -18,6 +18,7 @@ const mongoose = require("mongoose");
 const Organization = require("../../models/organizationModel");
 const Membership = require("../../models/organizationMembershipModel");
 const { ApplicationError } = require("./applications");
+const oldRecords = require("../bloodBank/oldRecords");
 
 const ROLE_PERMISSIONS = Object.freeze({
   owner: ["*"],
@@ -158,7 +159,7 @@ async function requireOrgPermission(userId, organizationId, permission, { branch
   const found = await Membership.findOne({ userId, organizationId, status: "active" }).lean();
   if (!found) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const org = await Organization.findById(organizationId).lean();
-  if (!org) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
+  if (!org || (await oldRecords.isOld(org._id))) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   if (!fitsType(permission, org.type)) throw new ApplicationError(404, "NOT_FOUND", "This isn't part of this organization.");
   const allowed = limitTo(found, permission);
   if (!allowed) throw new ApplicationError(403, "NOT_ALLOWED", "Your role doesn't allow this. Ask the owner or a manager.");
@@ -176,7 +177,7 @@ async function requireOrgPermission(userId, organizationId, permission, { branch
 
 /** Active memberships of the user, with their organizations (newest first). */
 async function membershipsOf(userId) {
-  const ms = await Membership.find({ userId, status: "active" }).sort({ createdAt: -1 }).lean();
+  const ms = await oldRecords.withoutOld(await Membership.find({ userId, status: "active" }).sort({ createdAt: -1 }).lean(), (m) => m.organizationId);
   if (!ms.length) return [];
   const orgs = await Organization.find({ _id: { $in: ms.map((m) => m.organizationId) } }).lean();
   return ms
@@ -216,6 +217,8 @@ async function handleMemberLost(userId, reason, { now = Date.now() } = {}) {
       await require("./activity").record({ organizationId: m.organizationId, type: "member_left", data: { role: m.role, reason } });
       continue;
     }
+    // An old blood bank isn't part of the service: there is nothing to suspend or restore.
+    if (await oldRecords.isOld(m.organizationId)) continue;
     const reasonText =
       reason === "banned"
         ? "The owner's account was suspended by the platform. A new owner must be confirmed."
