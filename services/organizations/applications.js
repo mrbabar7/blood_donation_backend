@@ -113,13 +113,16 @@ async function currentDocuments(applicationId) {
   return OrgDocument.find({ applicationId, status: "current" }).sort({ createdAt: 1 }).lean();
 }
 
-/** The applicant's view of an application. Review flags are never included. */
-/** What the applicant may see of the review: never checks, notes, flags or reviewer names. */
+/**
+ * What the applicant may see of the review: never notes, flags, reviewer names or which check
+ * is open. A blood bank sees how many are done.
+ */
 function applicantReview(app, organization) {
   const r = app.review || {};
   const video = r.video || {};
   const showVideo = video.status && video.status !== "not_scheduled";
   return {
+    ...(isBloodBank(app) && UNDER_REVIEW.includes(app.status) ? { progress: reviewConfig.bloodBankProgress(app) } : {}),
     video: showVideo
       ? {
           status: video.status,
@@ -152,6 +155,7 @@ function applicantReview(app, organization) {
   };
 }
 
+/** The applicant's view of an application. */
 function toView(app, documents, { now = Date.now(), organization = null } = {}) {
   const authority = app.branch && app.branch.province ? config.licensingAuthorityFor(app.branch.province, app.type) : null;
   const editable = EDITABLE.includes(app.status);

@@ -34,7 +34,34 @@ const CHECKS = Object.freeze({
     help: "The authorization letter is signed by the owner or the board and names this representative.",
     appliesTo: (app) => !!(app.representative && app.representative.isOwner === false),
   },
+  responsible_doctor: {
+    label: "Responsible doctor",
+    help: "The PMDC number was looked up by hand on the PMDC website and belongs to this doctor.",
+    appliesTo: (app) => app.type === "bloodbank",
+  },
+  location: {
+    label: "Location",
+    help: "The map pin and the address are the place on the licence. Confirm it on the video call.",
+    appliesTo: (app) => app.type === "bloodbank",
+  },
 });
+
+// The checks of a blood bank as people see them: one line for each thing that is proven.
+// The video call is a line of its own.
+const BLOOD_BANK_CHECKS = Object.freeze([
+  { key: "licence", label: "PBTA licence", checks: ["licence_details", "licence_document", "licence_pbta"] },
+  { key: "registration", label: "Legal registration", checks: ["legal_registration"] },
+  { key: "doctor", label: "Responsible doctor", checks: ["responsible_doctor"] },
+  { key: "representative", label: "Representative", checks: ["representative_identity", "authorization"] },
+  { key: "location", label: "Location", checks: ["location"] },
+]);
+
+/** How many of those lines are complete: what a blood bank sees of the review. */
+function bloodBankProgress(app) {
+  const recorded = (app.review && app.review.checks) || {};
+  const done = ({ checks }) => checks.filter((k) => CHECKS[k].appliesTo(app)).every((k) => recorded[k] && recorded[k].result === "passed");
+  return { passed: BLOOD_BANK_CHECKS.filter(done).length, total: BLOOD_BANK_CHECKS.length };
+}
 
 // How the PBTA record was checked (PBTA has no public API).
 // How the licensing authority's record was checked (neither PBTA nor Rescue 1122 has a
@@ -92,7 +119,8 @@ const CORRECTABLE = Object.freeze({
 function checksAffectedBy({ section, field }) {
   if (section === "organization") return ["legal_registration"];
   if (section === "licence") return ["licence_details", "licence_document", "licence_pbta"];
-  if (section === "doctor") return ["licence_details"];
+  if (section === "doctor") return ["responsible_doctor"];
+  if (section === "branch") return ["province", "city", "fullAddress", "location"].includes(field) ? ["location"] : [];
   if (section === "representative") {
     return field === "fullName" || field === "cnic" ? ["representative_identity", "authorization"] : ["authorization"];
   }
@@ -150,6 +178,7 @@ function publicReviewConfig() {
     ],
     rejectionReasons: Object.entries(REJECTION_REASONS).map(([key, label]) => ({ key, label })),
     correctable: CORRECTABLE,
+    bloodBankChecks: BLOOD_BANK_CHECKS,
     secondChecks: Object.entries(SECOND_CHECKS).map(([key, label]) => ({ key, label })),
     bloodBank: require("../bloodBank/registration").publicOptions(),
   };
@@ -166,6 +195,7 @@ module.exports = {
   REJECTION_REASONS,
   CORRECTABLE,
   SECOND_CHECKS,
+  bloodBankProgress,
   LICENCE_WARNING_DAYS,
   LABELS,
   checksAffectedBy,

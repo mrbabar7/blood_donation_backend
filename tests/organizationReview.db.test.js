@@ -221,7 +221,7 @@ async function claimed(admin, over) {
 
 async function passAllChecks(admin, id) {
   let view;
-  for (const key of ["licence_details", "licence_document", "legal_registration", "representative_identity"]) {
+  for (const key of ["licence_details", "licence_document", "legal_registration", "representative_identity", "responsible_doctor", "location"]) {
     const r = await act(admin, "PUT", A(id, `/checks/${key}`), { result: "passed" });
     assert.equal(r.status, 200, `${key}: ${JSON.stringify(r.body)}`);
     view = r.body.application;

@@ -19,8 +19,8 @@ const pause = require("./branchPause");
 const { ApplicationError } = require("./applications");
 const { isPublicListing } = require("./listing");
 const oldRecords = require("../bloodBank/oldRecords");
-const { freeByGroup } = require("../bloodBank/levels");
-const { standingOf, standingsOf } = require("./standing");
+const { freeByGroup, expiringByBranch } = require("../bloodBank/levels");
+const { licenceState, standingOf, standingsOf } = require("./standing");
 const { ANSWERED_AT, answerTimes, median } = require("../bloodBank/report");
 
 const DAY = 24 * 3600 * 1000;
@@ -228,6 +228,87 @@ async function detail(admin, orgId, { now = Date.now() } = {}) {
   };
 }
 
+/** The blood banks of the platform whose branches, stock and activity are watched. */
+async function watched() {
+  const orgs = await Organization.find({ _id: { $nin: await oldRecords.ids() }, type: "bloodbank", status: { $in: ["verified", "suspended"] } }).select("legalName tradingName status").limit(2000).lean();
+  return new Map(orgs.map((o) => [String(o._id), { id: String(o._id), name: o.tradingName || o.legalName, status: o.status }]));
+}
+const paged = (rows, page) => {
+  const p = Math.max(1, Number(page) || 1);
+  return { items: rows.slice((p - 1) * 50, p * 50), total: rows.length, page: p, limit: 50 };
+};
+
+/** The licence of every open branch, the one that ends first on top, with a renewal under way. */
+async function licences({ state = "", page = 1, now = Date.now() } = {}) {
+  const orgs = await watched();
+  const organizationId = { $in: [...orgs.keys()] };
+  const [branches, renewals] = await Promise.all([
+    Branch.find({ organizationId, status: "active" }).select("organizationId name address.city isMain licence").lean(),
+    Request.find({ organizationId, type: "licence_renewal", open: true }).select("branchId status").lean(),
+  ]);
+  const rows = branches.map((b) => {
+    const { daysLeft, state: standing } = licenceState(b, now);
+    const renewal = renewals.find((r) => String(r.branchId) === String(b._id));
+    return {
+      branchId: String(b._id), branchName: b.name, isMain: !!b.isMain, city: b.address.city, bank: orgs.get(String(b.organizationId)),
+      number: b.licence.number, kind: b.licence.kind || "", expiryDate: b.licence.expiryDate, daysLeft, state: standing,
+      renewal: renewal ? { id: String(renewal._id), status: renewal.status } : null,
+    };
+  });
+  const totals = { valid: 0, expiring: 0, expired: 0, renewals: rows.filter((r) => r.renewal && r.renewal.status === "submitted").length };
+  for (const r of rows) totals[r.state] += 1;
+  const shown = state === "renewal" ? rows.filter((r) => r.renewal) : state ? rows.filter((r) => r.state === state) : rows;
+  shown.sort((a, b) => (a.daysLeft ?? -1) - (b.daysLeft ?? -1) || a.bank.name.localeCompare(b.bank.name));
+  return { ...paged(shown, page), totals };
+}
+
+/** The stock of every open branch: what is free, about to expire or never counted. The oldest update first. */
+async function stockHealth({ issue = "", page = 1, now = Date.now() } = {}) {
+  const orgs = await watched();
+  const branches = await Branch.find({ organizationId: { $in: [...orgs.keys()] }, status: "active" }).select("organizationId name address.city isMain").lean();
+  const ids = branches.map((b) => b._id);
+  const [listings, units, expiring, groups] = await Promise.all([
+    BloodBank.find({ branchId: { $in: ids } }).select("branchId stockUpdatedAt").lean(),
+    Unit.aggregate([
+      { $match: { branchId: { $in: ids }, $or: [{ state: "testing" }, { state: { $in: ["free", "held"] }, expiresAt: { $gt: new Date(now) } }] } },
+      { $group: { _id: { b: "$branchId", s: "$state" }, n: { $sum: 1 } } },
+    ]),
+    expiringByBranch(ids, now),
+    freeByGroup(ids, now),
+  ]);
+  const rows = branches.map((b) => {
+    const id = String(b._id);
+    const of = (state) => (units.find((u) => String(u._id.b) === id && u._id.s === state) || {}).n || 0;
+    const updatedAt = (listings.find((l) => String(l.branchId) === id) || {}).stockUpdatedAt || null;
+    const issues = [];
+    if (!updatedAt) issues.push("never_set");
+    else if (now - new Date(updatedAt).getTime() > LIMITS.staleStockDays * DAY) issues.push("stale");
+    if (expiring.get(id)) issues.push("expiring");
+    if (updatedAt && !of("free")) issues.push("empty");
+    return {
+      branchId: id, branchName: b.name, isMain: !!b.isMain, city: b.address.city, bank: orgs.get(String(b.organizationId)),
+      free: of("free"), held: of("held"), testing: of("testing"), expiring: expiring.get(id) || 0, byGroup: groups.get(id), updatedAt, issues,
+    };
+  });
+  const count = (key) => rows.filter((r) => r.issues.includes(key)).length;
+  const totals = { branches: rows.length, units: rows.reduce((a, r) => a + r.free, 0), never_set: count("never_set"), stale: count("stale"), expiring: count("expiring"), empty: count("empty") };
+  const shown = issue ? rows.filter((r) => r.issues.includes(issue)) : rows;
+  shown.sort((a, b) => new Date(a.updatedAt || 0) - new Date(b.updatedAt || 0) || a.bank.name.localeCompare(b.bank.name));
+  return { ...paged(shown, page), totals };
+}
+
+/** What happened at every blood bank, newest first. */
+async function bankActivity({ before = null, orgId = "" } = {}) {
+  const orgs = await watched();
+  const ids = orgId ? [orgId].filter((id) => orgs.has(String(id))) : [...orgs.keys()];
+  const feed = await activity.list({ $in: ids }, { before, limit: 50 });
+  const names = await Branch.find({ _id: { $in: feed.items.map((a) => a.branchId).filter(Boolean) } }).select("name").lean();
+  return {
+    items: feed.items.map(({ organizationId, ...a }) => ({ ...a, bank: orgs.get(organizationId), branchName: (names.find((b) => String(b._id) === a.branchId) || {}).name || "" })),
+    hasMore: feed.hasMore,
+  };
+}
+
 /** Blood requests across organizations, read-only; never who asked or how to reach them. */
 async function bloodRequests({ status = "", orgId = "", before = null, limit = 50 } = {}) {
   const filter = { organizationId: { $nin: await oldRecords.ids() } };
@@ -366,4 +447,4 @@ function reportCsv(r) {
   return `${lines.join("\n")}\n`;
 }
 
-module.exports = { LIMITS, setAuditWriter, list, detail, bloodRequests, report, reportCsv, flagsFrom };
+module.exports = { LIMITS, setAuditWriter, list, detail, licences, stockHealth, bankActivity, bloodRequests, report, reportCsv, flagsFrom };

@@ -219,9 +219,15 @@ async function licenceExpiredIds(now) {
   return orgs.filter((o) => o.applicationId && standings.get(String(o._id)) === "licence_expired").map((o) => o.applicationId);
 }
 
+/** `type` is one organization type or several with commas; anything else means every type. */
+function ofTypes(type) {
+  const types = String(type || "").split(",").filter((t) => config.ORGANIZATION_TYPES.includes(t));
+  return types.length ? { type: { $in: types } } : {};
+}
+
 async function listQueue({ tab = "new", q = "", city = "", type = "", page = 1, limit = 25, now = Date.now() } = {}) {
   const and = [{ $nor: [oldRecords.OLD_APPLICATIONS] }];
-  if (config.ORGANIZATION_TYPES.includes(type)) and.push({ type });
+  and.push(ofTypes(type));
   let suspendedOnly = false;
   if (tab === "suspended") {
     and.push({ status: "approved" });
@@ -259,13 +265,14 @@ async function listQueue({ tab = "new", q = "", city = "", type = "", page = 1, 
   return { items: apps.map((a) => queueRow(a, orgOf(a), standings.get(String(a.organizationId)) || null)), total, page: Math.max(Number(page) || 1, 1), limit: size };
 }
 
-async function queueCounts({ now = Date.now() } = {}) {
+async function queueCounts({ type = "", now = Date.now() } = {}) {
   const out = {};
-  for (const [k, f] of Object.entries(TABS)) out[k] = await Application.countDocuments({ $and: [f, { $nor: [oldRecords.OLD_APPLICATIONS] }] });
-  const current = { _id: { $nin: await oldRecords.ids() } };
+  const only = ofTypes(type);
+  for (const [k, f] of Object.entries(TABS)) out[k] = await Application.countDocuments({ $and: [f, only, { $nor: [oldRecords.OLD_APPLICATIONS] }] });
+  const current = { _id: { $nin: await oldRecords.ids() }, ...only };
   out.approved = await Organization.countDocuments({ ...current, status: "verified", applicationId: { $ne: null } });
   out.suspended = await Organization.countDocuments({ ...current, status: "suspended" });
-  out.licence_expired = (await licenceExpiredIds(now)).length;
+  out.licence_expired = await Application.countDocuments({ _id: { $in: await licenceExpiredIds(now) }, ...only });
   return out;
 }
 

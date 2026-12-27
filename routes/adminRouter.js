@@ -134,6 +134,9 @@ router.post("/organizations/:orgId/ownership-transfer", canReview, orgRequests.s
 // report for a period (F9). Read-only, except for pausing one branch.
 const orgOversight = require("../controllers/admin/organizationOversightController");
 router.get("/organization-oversight", canMonitor, orgOversight.list);
+router.get("/organization-oversight/licences", canMonitor, orgOversight.licences);
+router.get("/organization-oversight/stock", canMonitor, orgOversight.stockHealth);
+router.get("/organization-oversight/activity", canMonitor, orgOversight.activity);
 router.get("/organization-oversight/blood-requests", canMonitor, orgOversight.bloodRequests);
 router.get("/organization-oversight/report", canMonitor, orgOversight.report);
 router.get("/organization-oversight/report.csv", canMonitor, orgOversight.reportCsv);

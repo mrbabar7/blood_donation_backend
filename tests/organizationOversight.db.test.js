@@ -104,3 +104,53 @@ test("period report and CSV export", async (t) => {
   assert.ok(out.includes("'=HYPERLINK(1)"), "formula-like cells are neutralised");
   assert.ok(out.includes('"Punjab, PK"'));
 });
+
+test("the Blood Banks pages: licences, stock and activity of every branch", async (t) => {
+  if (h.skip(t)) return;
+  const admin = await h.makeAdmin();
+  const soon = await h.approvedOrg(admin, { licence: { expiryDate: h.day(5) } });
+  const later = await h.approvedOrg(admin);
+  const get = async (rest) => {
+    const r = await h.call(admin, "GET", O(rest));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return r.body;
+  };
+  const of = (body, s) => body.items.find((x) => x.bank.id === s.orgId);
+
+  let page = await get("/licences");
+  assert.ok(page.items.indexOf(of(page, soon)) < page.items.indexOf(of(page, later)), "the licence that ends first is on top");
+  assert.deepEqual([of(page, soon).daysLeft, of(page, soon).state, of(page, soon).renewal, of(page, later).state], [5, "expiring", null, "valid"]);
+  const renewal = await h.call(soon.user, "POST", W(soon.orgId, "/requests/licence-renewal"), {});
+  assert.equal(renewal.status, 201, JSON.stringify(renewal.body));
+  page = await get("/licences?state=renewal");
+  assert.ok(of(page, soon).renewal.id);
+  assert.equal(of(page, later), undefined);
+
+  await b.stock(later.user, later.orgId, later.branch._id, { units: 6, expiresOn: h.day(2) });
+  page = await get("/stock");
+  assert.deepEqual([of(page, later).free, of(page, later).expiring, of(page, later).byGroup["O+"]], [6, 6, 6]);
+  assert.deepEqual(of(page, later).issues, ["expiring"]);
+  assert.deepEqual(of(page, soon).issues, ["never_set"]);
+  assert.equal(of(await get("/stock?issue=never_set"), later), undefined);
+
+  await h.M.Activity.create({ organizationId: later.org._id, branchId: later.branch._id, type: "branch_updated", data: { phone: "0300 1234567", name: "Main" }, actorType: "user", actorName: "Ali" });
+  page = await get(`/activity?orgId=${later.orgId}`);
+  const row = page.items.find((x) => x.type === "branch_updated");
+  assert.deepEqual([row.bank.id, row.branchName, row.actorName, row.organizationId], [later.orgId, later.branch.name, "Ali", undefined]);
+  assert.equal((await get(`/activity?orgId=${"0".repeat(24)}`)).items.length, 0);
+  for (const rest of ["/licences", "/stock", "/activity"]) assert.equal((await h.call(soon.user, "GET", O(rest))).status, 401);
+});
+
+test("the queue and its counts can be limited to blood banks", async (t) => {
+  if (h.skip(t)) return;
+  const admin = await h.makeAdmin();
+  await h.submittedApp();
+  await h.submittedApp({ type: "hospital" });
+  const queue = async (type) => (await h.call(admin, "GET", `/admin/organization-applications?tab=new&limit=100&type=${type}`)).body;
+  const [banks, others, all] = [await queue("bloodbank"), await queue("ambulance,hospital"), await queue("")];
+  assert.ok(banks.items.length && banks.items.every((x) => x.type === "bloodbank"));
+  assert.ok(others.items.length && others.items.every((x) => x.type !== "bloodbank"));
+  assert.equal(banks.counts.new, banks.total);
+  assert.equal(others.counts.new, others.total);
+  assert.equal(all.counts.new, banks.total + others.total);
+});
