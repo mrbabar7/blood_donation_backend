@@ -62,7 +62,8 @@ function createCloudinaryDocumentStorage() {
         const up = c.uploader.upload_stream(
           // resource_type "image" also stores PDFs; "authenticated" makes every URL need a signature.
           { folder, public_id: id, type: "authenticated", resource_type: "image", format: ext, overwrite: false },
-          (e, r) => (e ? reject(e) : resolve(r)),
+          // 400 is about the file itself (damaged, or not a real picture), so sending it again can't help.
+          (e, r) => (e ? reject(e.http_code === 400 ? new DocumentError("This file can't be read. It may be damaged. Please choose another file.", 400, "BAD_FILE") : e) : resolve(r)),
         );
         up.end(file.buffer);
       });
