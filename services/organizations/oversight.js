@@ -20,7 +20,7 @@ const { ApplicationError } = require("./applications");
 const { isPublicListing } = require("./listing");
 const { freeByGroup } = require("../bloodBank/levels");
 const { standingOf, standingsOf } = require("./standing");
-const { DECLINE_REASONS } = require("../bloodBank/requests");
+const { ANSWERED_AT, answerTimes, median } = require("../bloodBank/report");
 
 const DAY = 24 * 3600 * 1000;
 const LIMITS = Object.freeze({ licenceSoonDays: 30, staleStockDays: 3, slowAnswerMinutes: 120, reportMaxDays: 366 });
@@ -39,20 +39,6 @@ async function auditLog(admin, action) {
     console.error("audit log failed:", err.message);
   }
 }
-
-// When the bank answered a request: it held blood, or said that it can't provide it.
-const ANSWERED_AT = {
-  $ifNull: ["$heldAt", { $cond: [{ $and: [{ $eq: ["$status", "not_provided"] }, { $in: ["$closedReason", DECLINE_REASONS] }] }, "$closedAt", null] }],
-};
-/** How long each answered request waited, shortest first: { o: organization, mins }. */
-const answerTimes = (match) =>
-  BloodRequest.aggregate([
-    { $match: match },
-    { $project: { o: "$organizationId", mins: { $divide: [{ $subtract: [ANSWERED_AT, "$createdAt"] }, 60000] } } },
-    { $match: { mins: { $ne: null } } },
-    { $sort: { mins: 1 } },
-  ]);
-const median = (list) => (list.length ? Math.round(list[Math.floor(list.length / 2)].mins) : null);
 
 /** Facts per organization that drive flags, in a few grouped queries. */
 async function factsFor(orgIds, { now = Date.now() } = {}) {

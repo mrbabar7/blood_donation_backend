@@ -15,7 +15,9 @@ const failure = (...args) => new (require("./applications").ApplicationError)(..
 const nameOf = (org) => org.tradingName || org.legalName;
 
 const on = (branch, side) => !!(branch && branch.pauses && branch.pauses[side] && branch.pauses[side].at);
-const isPaused = (branch) => on(branch, "owner") || on(branch, "platform");
+/** Who paused the branch: "platform" (also when both did), "owner" or "". */
+const pausedBy = (branch) => (on(branch, "platform") ? "platform" : on(branch, "owner") ? "owner" : "");
+const isPaused = (branch) => !!pausedBy(branch);
 
 /** Whether branches of this organization can be paused at all. */
 const available = (org) => org.type === "bloodbank";
@@ -110,4 +112,4 @@ async function resumeByPlatform(admin, orgId, branchId, { now = Date.now() } = {
   return view(done.branch, { platform: true });
 }
 
-module.exports = { isPaused, available, view, reasonOf, pause, resume, pauseByPlatform, resumeByPlatform, setAuditWriter };
+module.exports = { isPaused, pausedBy, available, view, reasonOf, pause, resume, pauseByPlatform, resumeByPlatform, setAuditWriter };

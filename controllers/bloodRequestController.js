@@ -31,8 +31,10 @@ exports.get = handle((req) => requests.get(req.user, req.params.orgId, req.param
 exports.bagsFor = handle((req) => requests.bagsFor(req.user, req.params.orgId, req.params.id, { component: req.query.component, minutes: req.query.minutes }));
 for (const name of ["open", "ask", "hold", "markReady", "change", "extend", "handover", "decline"]) exports[name] = staff(name);
 
-// Time limits.
 const branchOf = (req) => ({ branchId: req.query.branchId || null });
+exports.report = handle(async (req) => ({ report: await require("../services/bloodBank/report").forBank(req.user, req.params.orgId, { ...branchOf(req), days: req.query.days }) }));
+
+// Time limits.
 exports.settings = handle((req) => settings.get(req.user, req.params.orgId, branchOf(req)));
 exports.updateSettings = handle((req) => settings.update(req.user, req.params.orgId, req.body || {}, branchOf(req)));
 exports.platformSettings = handle(() => settings.platform());

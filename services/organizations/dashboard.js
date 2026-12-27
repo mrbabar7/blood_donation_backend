@@ -9,6 +9,7 @@ const members = require("./members");
 const activity = require("./activity");
 const v = require("./validation");
 const { isPublicListing, listingModelFor } = require("./listing");
+const { pausedBy } = require("./branchPause");
 
 const GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 const DAY = 24 * 3600 * 1000;
@@ -68,6 +69,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
       status: b.status,
       licence: { number: b.licence.number, expiryDate: b.licence.expiryDate, daysLeft: daysBetween(today, b.licence.expiryDate) },
       listed: !!(l && isPublicListing(l)),
+      pausedBy: pausedBy(b),
       listingId: l ? String(l._id) : null,
       stock: can("inventory.view") ? stockView(l) : null,
       stockUpdatedAt: l ? l.stockUpdatedAt || null : null,
@@ -159,6 +161,7 @@ function alertsFor({ org, role, branches, fleet = null, trips = null, hospital =
     else if (d <= LIMITS.licenceCriticalDays) out.push({ code: "LICENCE_EXPIRING", severity: "critical", branchId: b.id, data: { days: d, renewalOpen } });
     else if (d <= LIMITS.licenceWarningDays) out.push({ code: "LICENCE_EXPIRING", severity: "warning", branchId: b.id, data: { days: d, renewalOpen } });
   }
+  for (const b of branches) if (b.pausedBy) out.push({ code: "BRANCH_PAUSED", severity: "warning", branchId: b.id, data: { by: b.pausedBy } });
   const draft = openRequests.find((r) => r.type === "licence_renewal" && r.status === "draft");
   if (draft && can("licence.renew")) out.push({ code: "RENEWAL_NOT_SENT", severity: "warning", data: { requestId: String(draft._id) } });
   if (can("inventory.view") && org.status === "verified") {
