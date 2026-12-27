@@ -163,7 +163,6 @@ app.use("/support", require("./routes/supportRouter"));
 const ourHeroesRouter = require("./routes/ourHeroesRouter");
 app.use("/our-heroes", ourHeroesRouter);
 app.use("/api/our-heroes", ourHeroesRouter);
-app.use("/reservations", require("./routes/reservationRouter"));
 // Blood requests to blood banks.
 app.use("/blood-requests", require("./routes/bloodRequestRouter"));
 app.use("/organizations", require("./routes/organizationRouter"));

@@ -338,7 +338,7 @@ const supportResolved = ({ name }, lang) => ({
 });
 
 // ---------------------------------------------------------------------------
-// ACTIVITY (one layout, many events): reservations, account notices,
+// ACTIVITY (one layout, many events): account notices,
 // broadcasts, reminders… Driven by the in-app notification that already
 // exists for each event. Blood requests are not e-mailed: their events are
 // In-App and Push only (FD 14).
@@ -357,7 +357,6 @@ const BADGE = {
 // type (createNotification) -> look
 const TYPE_MAP = {
   chat_history_deleted: { kind: "neutral", badge: "notice", head: ["Chat history was deleted", "چیٹ کی ہسٹری حذف کر دی گئی"] },
-  reservation_update: { kind: "info", badge: "update", head: ["Blood reservation update", "خون کی ریزرویشن کی اپڈیٹ"], cta: ["View reservation", "ریزرویشن دیکھیں"] },
 };
 // Some bodies are "<urdu>\n<english>": show only the reader's language.
 const bodyForLang = (message, lang) => {

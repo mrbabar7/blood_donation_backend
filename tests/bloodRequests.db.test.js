@@ -507,13 +507,11 @@ test("the daily check notices a reservation that disagrees with its hold", async
   assert.deepEqual(await kinds(), ["hold_without_request"]);
 });
 
-test("the Donor-Seeker requests and the current reservations are untouched", async (t) => {
+test("the Donor-Seeker requests are untouched", async (t) => {
   if (h.skip(t)) return;
   await setup();
   const Donor = require("../models/bloodRequestModel");
-  const before = [await Donor.countDocuments(), await h.M.Reservation.countDocuments()];
+  const before = await Donor.countDocuments();
   await ready();
-  assert.deepEqual([await Donor.countDocuments(), await h.M.Reservation.countDocuments()], before);
-  const r = await h.call(await h.makeUser(), "POST", "/reservations", { bankId: String(x.listing._id), bloodGroup: "A+", units: 1 });
-  assert.equal(r.status, 201, "the current reservation flow still works");
+  assert.equal(await Donor.countDocuments(), before);
 });

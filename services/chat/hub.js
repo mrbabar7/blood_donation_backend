@@ -1,5 +1,5 @@
 // One chat for every conversation in the app: donors and seekers about a blood request,
-// and people and organizations about a reservation, a trip or a hospital request.
+// and people and organizations about a blood bank request, a trip or a hospital request.
 //
 // Rules, all enforced here on every call:
 // - A thread is loaded and authorized for the caller first (threads.js). Roles and the
@@ -647,7 +647,7 @@ async function delivered(userId, { key = null, now = Date.now() } = {}) {
   }
   if (!k || k.prefix === "s") {
     const Conversation = require("../../models/conversationModel");
-    const convs = await Conversation.find({ userId, userUnread: { $gt: 0 }, ...(k ? { _id: k.id } : {}) }).limit(100).lean();
+    const convs = await Conversation.find({ userId, kind: { $in: require("./contexts").KINDS }, userUnread: { $gt: 0 }, ...(k ? { _id: k.id } : {}) }).limit(100).lean();
     for (const c of convs) await require("./conversations").markDelivered(c, "user", now);
   }
   return { ok: true };

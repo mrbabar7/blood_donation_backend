@@ -130,11 +130,11 @@ router.post("/organization-requests/:id/approve/send-back", canReview, orgReques
 router.post("/organization-requests/:id/reject", canReview, orgRequests.reject);
 router.post("/organizations/:orgId/ownership-transfer", canReview, orgRequests.startOwnershipTransfer);
 
-// Oversight of verified blood banks: standing, branches, team, stock, reservations, and a
+// Oversight of verified blood banks: standing, branches, team, stock, requests, and a
 // report for a period (F9). Read-only, except for pausing one branch.
 const orgOversight = require("../controllers/admin/organizationOversightController");
 router.get("/organization-oversight", canMonitor, orgOversight.list);
-router.get("/organization-oversight/reservations", canMonitor, orgOversight.reservations);
+router.get("/organization-oversight/blood-requests", canMonitor, orgOversight.bloodRequests);
 router.get("/organization-oversight/report", canMonitor, orgOversight.report);
 router.get("/organization-oversight/report.csv", canMonitor, orgOversight.reportCsv);
 router.get("/organization-oversight/:orgId", canMonitor, orgOversight.detail);

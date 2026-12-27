@@ -5,7 +5,7 @@
 //   owner              one per organization; full control, including ownership transfer
 //   manager            runs the organization day to day, manages staff below manager
 //   inventory_officer  keeps blood stock up to date
-//   front_desk         answers reservations and requests
+//   front_desk         answers blood requests and hands blood over
 //   dispatcher         (ambulance) answers emergency requests and sends vehicles
 //   driver             (ambulance) drives the trips given to them
 //   coordinator        (hospital) keeps departments, services and availability up to date

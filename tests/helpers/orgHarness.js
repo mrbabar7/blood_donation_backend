@@ -68,7 +68,6 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
       Admin: require("../../models/adminModel"),
       BloodBank: require("../../models/bankModel"),
       Hospital: require("../../models/hospitalModel"),
-      Reservation: require("../../models/reservationModel"),
       Activity: require("../../models/organizationActivityModel"),
       Invitation: require("../../models/organizationInvitationModel"),
       Notification: require("../../models/notificationModel"),
@@ -89,13 +88,13 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
       ChatFlag: require("../../models/chatModerationModels").ChatFlag,
     };
     for (const m of Object.values(h.M)) await m.syncIndexes();
+    // Its collection is prepared by services/bloodBank/setup.js, not here.
+    h.M.BloodRequest = require("../../models/bloodBankRequestModel");
     injectAuth();
     injectAdminAuth();
     const capture = async (n) => { h.notes.push(n); };
     const auditCapture = async (a) => { h.audits.push(a); };
     require("../../services/organizations/team").setNotifier(capture);
-    require("../../services/organizations/branches").setNotifier(capture);
-    require("../../services/organizations/reservations").setNotifier(capture);
     require("../../services/organizations/trips").setNotifier(capture);
     require("../../services/bloodBank/alerts").setSender(async (n) => { h.notes.push(n); return true; });
     require("../../services/organizations/careRequests").setNotifier(capture);
@@ -132,7 +131,6 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
     app.use("/organizations", require("../../routes/organizationRouter"));
     app.use("/admin", require("../../routes/adminRouter"));
     app.use("/forms", require("../../routes/formRouter"));
-    app.use("/reservations", require("../../routes/reservationRouter"));
     app.use("/blood-requests", require("../../routes/bloodRequestRouter"));
     app.use("/conversations", require("../../routes/conversationRouter"));
     app.use("/chats", require("../../routes/chatsRouter"));
@@ -269,6 +267,14 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
   };
 
   /** A fully approved blood bank. With two-person approval, a second admin confirms. */
+  /** A request to the blood bank `s` (from approvedOrg), stored as if `user` had sent it. */
+  h.bloodRequest = (s, user, over = {}) =>
+    h.M.BloodRequest.create({
+      number: `BB-${Math.random().toString(36).slice(2, 8).toUpperCase()}`, userId: user._id, organizationId: s.org._id, branchId: s.branch._id, bankName: "Bank", branchName: s.branch.name,
+      bloodGroup: "O+", component: "red_cells", units: 2, urgency: "urgent", consentAt: new Date(), status: "sent", open: true, priority: 0, limits: {},
+      history: [{ type: "sent", status: "sent", at: new Date(), by: "requester" }], ...over,
+    });
+
   h.approvedOrg = async (admin, over = {}, user = null) => {
     const { app, user: u } = await h.claimed(admin, over, user);
     await h.passAllChecks(admin, app.id);

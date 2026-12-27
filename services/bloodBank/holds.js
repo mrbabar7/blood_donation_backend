@@ -107,7 +107,7 @@ async function change(session, { requestId, organizationId, removeUnitIds = [], 
   if (!out.length && !addUnitIds.length && !addUnits) throw invalid({ removeUnitIds: "Choose what to change." });
   const incoming = addUnitIds.length || addUnits ? await choose(session, h, { unitIds: addUnitIds, units: addUnits, after: h.closesAt, now, except: out.map((u) => u._id) }) : [];
   const count = bags.length - out.length + incoming.length;
-  if (count < 1) throw new ApplicationError(409, "HOLD_EMPTY", "This would leave no bag. Cancel the reservation instead.");
+  if (count < 1) throw new ApplicationError(409, "HOLD_EMPTY", "This would leave no bag. Tell the person that you can't provide it instead.");
   if (count > MAX_UNITS) throw invalid({ addUnits: "That is too many bags for one request." });
   const a = open(session, { type: "hold_changed", organizationId, branchId: h.branchId, actor, now, reason, note });
   if (removeTo === "discarded") await a.move(out, "discarded", { freeNumber: reason === "entry_mistake" });

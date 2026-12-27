@@ -1,9 +1,9 @@
 // Service conversations: a person and a verified organization talking about one
-// reservation, ambulance trip or hospital request (see contexts.js).
+// blood bank request, ambulance trip or hospital request (see contexts.js).
 //
 // Rules, all enforced here on every call:
 // - The person is the context's requester. Staff need the context's own permission at
-//   the context's branch (reservations, dispatch or intake), checked against their
+//   the context's branch (blood requests, dispatch or intake), checked against their
 //   current membership, so leaving, a role change or a branch change takes effect at
 //   once. An ambulance trip's assigned driver can also take part.
 // - Reading needs the "view" permission; writing needs the "manage" permission.
@@ -554,13 +554,13 @@ async function rowsView(convs, side) {
 /** The person's own conversations with organizations, newest first. */
 async function inbox(user, { before = null, limit = 30 } = {}) {
   const n = Math.min(LIMITS.pageMax, Math.max(1, Number(limit) || 30));
-  const filter = { userId: user._id, messageCount: { $gt: 0 } };
+  const filter = { userId: user._id, kind: { $in: contexts.KINDS }, messageCount: { $gt: 0 } };
   if (before) {
     const d = new Date(before);
     if (!Number.isNaN(d.getTime())) filter.lastMessageAt = { $lt: d };
   }
   const rows = await Conversation.find(filter).sort({ lastMessageAt: -1 }).limit(n + 1).lean();
-  const unread = await Conversation.aggregate([{ $match: { userId: user._id, userUnread: { $gt: 0 } } }, { $group: { _id: null, n: { $sum: 1 } } }]);
+  const unread = await Conversation.aggregate([{ $match: { userId: user._id, kind: { $in: contexts.KINDS }, userUnread: { $gt: 0 } } }, { $group: { _id: null, n: { $sum: 1 } } }]);
   return { items: await rowsView(rows.slice(0, n), "user"), hasMore: rows.length > n, unreadConversations: unread.length ? unread[0].n : 0 };
 }
 
@@ -585,7 +585,9 @@ async function orgInbox(user, orgId, { branchId = null, unread = false, before =
   if (members.can(membership, perm, { type: org.type })) {
     const only = branchId && isId(branchId) ? new mongoose.Types.ObjectId(String(branchId)) : null;
     if (only && !members.coversBranch(membership, only)) throw new ApplicationError(403, "NOT_YOUR_BRANCH", "You don't work at this branch.");
-    filter.$or = readableKinds(org, membership, only);
+    const kinds = readableKinds(org, membership, only);
+    // An empty $or is dropped, which would show every conversation: match nothing instead.
+    filter.$or = kinds.length ? kinds : [{ _id: null }];
   } else if (org.type === "ambulance" && members.roleCan(membership.role, "trips.drive", org.type)) {
     const Trip = require("../../models/ambulanceTripModel");
     const trips = await Trip.find({ organizationId: org._id, driverUserId: user._id }).select("_id").sort({ createdAt: -1 }).limit(200).lean();

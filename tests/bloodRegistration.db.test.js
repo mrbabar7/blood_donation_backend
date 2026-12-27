@@ -199,7 +199,7 @@ test("three permissions: reviewing, suspending and monitoring each open only the
     ["review", "POST", h.A(o.app.id, "/approve/send-back")], ["review", "POST", AR(o.orgId, "/approve/send-back")],
     ["suspend", "POST", h.A(o.app.id, "/suspend")], ["suspend", "POST", h.A(o.app.id, "/reinstate")], ["suspend", "POST", `${branch}/pause`], ["suspend", "POST", `${branch}/resume`],
     ["monitor", "GET", "/admin/organization-oversight"], ["monitor", "GET", `/admin/organization-oversight/${o.orgId}`], ["monitor", "GET", "/admin/organization-oversight/report"],
-    ["monitor", "GET", "/admin/organization-oversight/reservations"], ["monitor", "GET", "/admin/ambulance-oversight"], ["monitor", "GET", "/admin/hospital-oversight"],
+    ["monitor", "GET", "/admin/organization-oversight/blood-requests"], ["monitor", "GET", "/admin/ambulance-oversight"], ["monitor", "GET", "/admin/hospital-oversight"],
   ];
   for (const [need, method, url] of cases) {
     for (const [name, admin] of Object.entries(who)) {

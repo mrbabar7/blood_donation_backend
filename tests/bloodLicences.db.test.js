@@ -64,9 +64,8 @@ test("every licence expired: its own status everywhere, not a suspension; an app
   assert.deepEqual(tab.items.map((x) => [x.id, x.standing]), [[o.app.id, "licence_expired"]]);
   assert.equal((await row("suspended")).items.length, 0);
   const page = ok(await h.call(admin, "GET", `/admin/organization-oversight/${o.orgId}`));
-  assert.deepEqual([page.newBloodBank, page.organization.standing], [true, "licence_expired"]);
+  assert.equal(page.organization.standing, "licence_expired");
   assert.equal(ok(await h.call(admin, "GET", "/admin/organization-oversight")).items.find((x) => x.id === o.orgId).standing, "licence_expired");
-  assert.equal(ok(await h.call(admin, "GET", h.A(o.app.id))).application.newBloodBank, true);
   assert.ok(!(await h.publicBankIds()).includes(String(o.listing._id)));
 
   const R = (id, rest) => `/organizations/requests/${id}${rest}`;

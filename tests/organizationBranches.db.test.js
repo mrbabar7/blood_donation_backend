@@ -109,7 +109,7 @@ test("a licence already registered is refused; reviewers see nearby branches of 
   assert.equal(await h.M.Branch.countDocuments({ organizationId: a.org._id }), 1);
 });
 
-test("unverified details can be edited; verified ones can't; closing hides the branch and closes reservations", async (t) => {
+test("unverified details can be edited; verified ones can't; closing hides the branch and closes its requests", async (t) => {
   if (h.skip(t)) return;
   const admin = await h.makeAdmin();
   const { user, orgId, org, branch } = await h.approvedOrg(admin);
@@ -129,23 +129,23 @@ test("unverified details can be edited; verified ones can't; closing hides the b
   assert.equal(listing.openMinutes, 480);
   assert.equal(listing.timing, "08:00 to 20:00");
 
-  // A reservation waiting at the branch is closed with it.
+  // A request waiting at the branch is closed with it.
   const seeker = await h.makeUser();
-  r = await h.call(seeker, "POST", "/reservations", { bankId: String(listing._id), bloodGroup: "O+", units: 1 });
+  const ask = (bloodGroup) => h.call(seeker, "POST", "/blood-requests", { branchId: String(added._id), bloodGroup, component: "red_cells", units: 1, urgency: "urgent", contactPhone: "0300 1234567", consent: true }, { "idempotency-key": `ask-${bloodGroup.replace("+", "")}-${added._id}` });
+  r = await ask("O+");
   assert.equal(r.status, 201, JSON.stringify(r.body));
   r = await h.call(user, "POST", W(orgId, `/branches/${branch._id}/close`), { reason: "Moving out" });
   assert.equal(r.body.code, "MAIN_BRANCH");
   r = await h.call(user, "POST", W(orgId, `/branches/${added._id}/close`), { reason: "Lease ended" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.reservationsClosed, 1);
-  const res = await h.M.Reservation.findOne({ bankId: listing._id }).lean();
-  assert.equal(res.status, "cancelled");
-  assert.equal(res.closedReason, "branch_closed");
+  assert.equal(r.body.requestsClosed, 1);
+  const asked = await h.M.BloodRequest.findOne({ branchId: added._id }).lean();
+  assert.deepEqual([asked.status, asked.closedReason], ["not_provided", "bank_unavailable"]);
   listing = await h.M.BloodBank.findOne({ branchId: added._id }).lean();
   assert.equal(listing.isVerified, false);
   assert.ok(!(await h.publicBankIds()).includes(String(listing._id)));
-  r = await h.call(seeker, "POST", "/reservations", { bankId: String(listing._id), bloodGroup: "A+", units: 1 });
-  assert.equal(r.status, 403);
+  r = await ask("A+");
+  assert.equal(r.body.code, "BANK_NOT_SERVING", JSON.stringify(r.body));
   // The licence of a closed branch still can't be registered by anyone else.
   assert.equal((await h.M.Branch.findById(added._id).lean()).dedupeActive, true);
 });

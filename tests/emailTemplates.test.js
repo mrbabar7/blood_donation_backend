@@ -17,7 +17,7 @@ const SAMPLE = {
   contactAck: { name: "Ali", reference: "SUP-AB12C", subject: "Hi" },
   supportReply: { name: "Ali", agent: "Hina", text: "Hello" },
   supportResolved: { name: "Ali" },
-  activity: { name: "Ali", type: "reservation_update", title: "Accepted", message: "Donor X accepted." },
+  activity: { name: "Ali", type: "activity_update", title: "Accepted", message: "Donor X accepted." },
 };
 
 test("every template renders in English and Urdu with no leftover placeholders", () => {
@@ -47,8 +47,8 @@ test("user-supplied text is escaped", () => {
 
 test("bilingual body picks the right line", () => {
   const body = "ڈونر نے قبول کر لیا\nA donor accepted";
-  assert.ok(render("activity", { name: "A", type: "reservation_update", title: "t", message: body }, "en").html.includes("A donor accepted"));
-  assert.ok(render("activity", { name: "A", type: "reservation_update", title: "t", message: body }, "ur").html.includes("ڈونر نے قبول کر لیا"));
+  assert.ok(render("activity", { name: "A", type: "activity_update", title: "t", message: body }, "en").html.includes("A donor accepted"));
+  assert.ok(render("activity", { name: "A", type: "activity_update", title: "t", message: body }, "ur").html.includes("ڈونر نے قبول کر لیا"));
 });
 
 test("legacy OTP/contact templates still fill via fill()", () => {
@@ -79,17 +79,17 @@ const mailer = require("../email-sender/mailer");
 
 test("activity emails: sent to user in their language, deduped, skips chat & phone-only users", async () => {
   sent.length = 0;
-  assert.equal(await mailer.emailActivity({ userId: "u1", title: "T", message: "M", type: "reservation_update", requestId: "r1" }), true);
+  assert.equal(await mailer.emailActivity({ userId: "u1", title: "T", message: "M", type: "activity_update", requestId: "r1" }), true);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, "ali@example.com");
   assert.ok(sent[0].html.includes('lang="ur"'));
   // duplicate within a minute
-  await mailer.emailActivity({ userId: "u1", title: "T", message: "M", type: "reservation_update", requestId: "r1" });
+  await mailer.emailActivity({ userId: "u1", title: "T", message: "M", type: "activity_update", requestId: "r1" });
   assert.equal(sent.length, 1);
   // chat is in-app only
   await mailer.emailActivity({ userId: "u1", title: "T", message: "M", category: "chat" });
   // user without email
-  assert.equal(await mailer.emailActivity({ userId: "u2", title: "T", message: "M", type: "reservation_update" }), false);
+  assert.equal(await mailer.emailActivity({ userId: "u2", title: "T", message: "M", type: "activity_update" }), false);
   assert.equal(sent.length, 1);
 });
 

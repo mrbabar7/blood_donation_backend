@@ -86,17 +86,6 @@ exports.closeBranch = handle(async (req) => branches.close(req.user, req.params.
 
 const q = (req) => req.query || {};
 
-// Blood reservations (F8).
-const reservations = require("../services/organizations/reservations");
-exports.reservations = handle(async (req) =>
-  reservations.list(req.user, req.params.orgId, { branchId: q(req).branchId || null, status: q(req).status || "open", before: q(req).before, limit: q(req).limit }),
-);
-exports.reservation = handle(async (req) => reservations.get(req.user, req.params.orgId, req.params.id));
-exports.confirmReservation = handle(async (req) => reservations.confirm(req.user, req.params.orgId, req.params.id, body(req)));
-exports.declineReservation = handle(async (req) => reservations.decline(req.user, req.params.orgId, req.params.id, body(req)));
-exports.fulfilReservation = handle(async (req) => reservations.fulfil(req.user, req.params.orgId, req.params.id, body(req)));
-exports.noShowReservation = handle(async (req) => reservations.noShow(req.user, req.params.orgId, req.params.id, body(req)));
-
 // Ambulance services: fleet and drivers.
 const fleet = require("../services/organizations/fleet");
 exports.vehicles = handle(async (req) => fleet.listVehicles(req.user, req.params.orgId, { branchId: q(req).branchId || null }));

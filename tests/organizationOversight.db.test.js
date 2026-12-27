@@ -1,5 +1,5 @@
 // F9 admin oversight on a real MongoDB: the list with flags, one organization in full
-// (audited), reservations across organizations without phone numbers, the period report
+// (audited), blood requests across organizations without who asked, the period report
 // and its CSV, and who may see it.
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -16,11 +16,13 @@ test("oversight list flags what needs attention; detail is complete and audited"
   const a = await h.approvedOrg(admin, { licence: { expiryDate: h.day(12) } });
   const b = await h.approvedOrg(admin);
   const seeker = await h.makeUser({ name: "Sana Seeker" });
-  let r = await h.call(seeker, "POST", "/reservations", { bankId: String(a.listing._id), bloodGroup: "O+", units: 1 });
-  const resId = r.body.reservation.id;
-  await h.M.Reservation.collection.updateOne({ _id: new mongoose.Types.ObjectId(resId) }, { $set: { createdAt: new Date(Date.now() - 3 * 3600e3) } });
+  await h.bloodRequest(a, seeker, { contactName: "Sana Seeker", contactPhone: "0300 1234567" });
+  await h.M.BloodRequest.collection.updateOne({ organizationId: a.org._id }, { $set: { createdAt: new Date(Date.now() - 3 * 3600e3) } });
+  // Waiting for the person's reply is not the bank being slow.
+  await h.bloodRequest(b, seeker, { status: "needs_info" });
+  await h.M.BloodRequest.collection.updateOne({ organizationId: b.org._id }, { $set: { createdAt: new Date(Date.now() - 3 * 3600e3) } });
 
-  r = await h.call(admin, "GET", O());
+  let r = await h.call(admin, "GET", O());
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const rowA = r.body.items.find((x) => x.id === a.orgId);
   assert.ok(rowA.flags.some((f) => f.code === "SLOW_ANSWERS"));
@@ -28,7 +30,7 @@ test("oversight list flags what needs attention; detail is complete and audited"
   assert.equal(rowA.pending, 1);
   assert.ok(rowA.ownerName);
   assert.equal(r.body.items[0].id, a.orgId, "most urgent first");
-  assert.ok(r.body.totals.slowReservations >= 1);
+  assert.ok(r.body.totals.slowRequests >= 1);
   r = await h.call(admin, "GET", O("?flag=SLOW_ANSWERS"));
   assert.ok(r.body.items.every((x) => x.flags.some((f) => f.code === "SLOW_ANSWERS")));
   assert.ok(!r.body.items.some((x) => x.id === b.orgId));
@@ -39,17 +41,17 @@ test("oversight list flags what needs attention; detail is complete and audited"
   assert.equal(r.body.branches.length, 1);
   assert.equal(r.body.branches[0].listed, true);
   assert.equal(r.body.team[0].role, "owner");
-  assert.ok(r.body.activity.some((x) => x.type === "reservation_received"));
-  assert.equal(r.body.reservations30d.byStatus.pending, 1);
+  assert.equal(r.body.bloodRequests30d.byStatus.sent, 1);
   assert.ok(h.audits.some((x) => /Opened the oversight page/.test(x.action)), "opening it is audited");
   r = await h.call(admin, "GET", O("/not-an-id"));
   assert.equal(r.status, 404);
 
-  // Reservations across organizations: no phone numbers.
-  r = await h.call(admin, "GET", O(`/reservations?orgId=${a.orgId}`));
+  // Requests across organizations: what was asked, never who asked.
+  r = await h.call(admin, "GET", O(`/blood-requests?orgId=${a.orgId}`));
   assert.equal(r.body.items.length, 1);
-  assert.equal(r.body.items[0].requesterPhone, undefined);
-  assert.equal(r.body.items[0].requesterName, "Sana Seeker");
+  assert.deepEqual([r.body.items[0].status, r.body.items[0].units, r.body.items[0].answerMinutes], ["sent", 2, null]);
+  assert.ok(!/Sana|0300/.test(JSON.stringify(r.body)));
+  assert.equal((await h.call(admin, "GET", O("/blood-requests?status=collected"))).body.items.length, 0);
 
   // People without admin access can't see it.
   r = await h.call(seeker, "GET", O());
@@ -59,27 +61,31 @@ test("oversight list flags what needs attention; detail is complete and audited"
 test("period report and CSV export", async (t) => {
   if (h.skip(t)) return;
   const admin = await h.makeAdmin();
-  const { user, orgId, branch, listing } = await h.approvedOrg(admin);
+  const s = await h.approvedOrg(admin);
+  const { user, orgId, branch } = s;
   const seeker = await h.makeUser();
   const batchId = await b.stock(user, orgId, branch._id, { bloodGroup: "A+", units: 4 });
   await b.post(user, orgId, `/batches/${batchId}/discard`, { units: 2, reason: "damaged" });
-  let r = await h.call(seeker, "POST", "/reservations", { bankId: String(listing._id), bloodGroup: "A+", units: 2 });
-  const id = r.body.reservation.id;
-  await h.call(user, "POST", W(orgId, `/reservations/${id}/confirm`), {});
-  await h.call(user, "POST", W(orgId, `/reservations/${id}/fulfil`), {});
-  r = await h.call(seeker, "POST", "/reservations", { bankId: String(listing._id), bloodGroup: "B+", units: 1 });
-  await h.call(user, "POST", W(orgId, `/reservations/${r.body.reservation.id}/decline`), { reason: "no_stock" });
+  const ago = (min) => new Date(Date.now() - min * 60e3);
+  const closed = { open: false, closedAt: ago(0) };
+  const past = async (minutes, over) => {
+    const doc = await h.bloodRequest(s, seeker, over);
+    await h.M.BloodRequest.collection.updateOne({ _id: doc._id }, { $set: { createdAt: ago(minutes) } });
+  };
+  await past(60, { ...closed, status: "collected", heldAt: ago(50) }); // answered in 10 minutes
+  await past(60, { ...closed, status: "not_collected", heldAt: ago(30) }); // in 30
+  await past(60, { ...closed, status: "not_provided", closedReason: "no_stock" }); // in 60
+  await past(60, { ...closed, status: "not_provided", closedReason: "bank_unavailable" }); // nobody answered
+  await past(60, { ...closed, status: "not_answered", closedReason: "bank_did_not_answer" });
 
-  r = await h.call(admin, "GET", O("/report"));
+  let r = await h.call(admin, "GET", O("/report"));
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const row = r.body.report.rows.find((x) => x.id === orgId);
-  assert.equal(row.reservations, 2);
-  assert.equal(row.fulfilled, 1);
-  assert.equal(row.declined, 1);
+  assert.deepEqual([row.requests, row.answered, row.collected, row.notProvided, row.notAnswered, row.notCollected, row.cancelled], [5, 3, 1, 2, 1, 1, 0]);
+  assert.equal(row.medianAnswerMinutes, 30);
   assert.equal(row.unitsReceived, 4);
   assert.equal(row.unitsDiscarded, 2);
-  assert.ok(r.body.report.totals.declineReasons.no_stock >= 1);
-  assert.ok(row.medianAnswerMinutes !== null);
+  assert.ok(r.body.report.totals.notProvidedReasons.no_stock >= 1);
 
   r = await h.call(admin, "GET", O(`/report?from=${h.day(5)}&to=${h.day(1)}`));
   assert.equal(r.status, 400);
