@@ -33,9 +33,10 @@ test("the level counts only free whole blood and red cells", async (t) => {
   const { Operation } = b.models();
   assert.equal(+l.stockUpdatedAt, +(await Operation.findOne({ branchId: bid }).sort({ at: -1 }).lean()).at);
 
-  const r = await h.call(null, "GET", "/forms/bloodbanks?limit=30&bloodGroup=O%2B&minLevel=medium");
+  const r = await h.call(null, "GET", "/forms/bloodbanks?limit=30&bloodGroup=O%2B");
   const seen = r.body.data.find((x) => String(x._id) === String(l._id));
   assert.deepEqual(Object.keys(seen.stock[0]).sort(), ["_id", "bloodGroup", "level"], "no numbers");
+  assert.deepEqual(seen.levels, [{ component: "plasma", bloodGroup: "A+", level: "high" }, { component: "whole_blood", bloodGroup: "O+", level: "medium" }], "every component on its own, only what is free");
   assert.equal(seen.stockRevision, undefined);
 });
 
@@ -68,7 +69,10 @@ test("holding, releasing, moving and expiry change the level too", async (t) => 
   const later = Date.now() + 5 * 86400e3;
   await levels.publish(bid, { now: later });
   assert.equal(await level(bid), "none", "expired bags don't count, even before the job closes them");
+  const touched = +(await listing(bid)).stockUpdatedAt;
   assert.equal(await stock.expireDue({ now: later }), 5);
+  await levels.publish(bid, { now: later });
+  assert.equal(+(await listing(bid)).stockUpdatedAt, touched, "bags that expire by themselves aren't an update by the staff");
   assert.deepEqual([await level(bid), await level(second._id)], ["none", "none"]);
 });
 

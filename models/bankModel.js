@@ -48,7 +48,12 @@ const BloodBankSchema = new mongoose.Schema(
       type: [{ bloodGroup: String, level: { type: String, enum: ["high", "medium", "low", "none"], default: "none" } }],
       default: [],
     },
-    // When the branch's stock last changed (the dashboard points out stale stock).
+    // The same per component, for search. A blood group that isn't listed has none.
+    levels: {
+      type: [{ _id: false, component: String, bloodGroup: String, level: { type: String, enum: ["high", "medium", "low"] } }],
+      default: [],
+    },
+    // When the branch's staff last changed its stock (old levels aren't shown as current).
     stockUpdatedAt: { type: Date, default: null },
     stockRevision: { type: Number, default: 0 },
 

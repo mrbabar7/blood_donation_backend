@@ -16,7 +16,7 @@ const PUBLIC_COMPONENTS = ["whole_blood", "red_cells"];
 const oids = (ids) => ids.map((id) => new mongoose.Types.ObjectId(String(id)));
 const levelFor = (units) => ["high", "medium", "low"].find((l) => units >= LEVELS[l]) || "none";
 
-/** Free bags that count towards the levels: branch id -> { "O+": 3 }. */
+/** Free bags that count towards the level per blood group: branch id -> { "O+": 3 }. */
 async function freeByGroup(branchIds, now = Date.now()) {
   const rows = await Unit.aggregate([
     { $match: { branchId: { $in: oids(branchIds) }, state: "free", component: { $in: PUBLIC_COMPONENTS }, expiresAt: { $gt: new Date(now) } } },
@@ -25,6 +25,16 @@ async function freeByGroup(branchIds, now = Date.now()) {
   const out = new Map(branchIds.map((id) => [String(id), {}]));
   for (const r of rows) out.get(String(r._id.b))[r._id.g] = r.n;
   return out;
+}
+
+/** The level of each component and blood group a branch has free, in a fixed order. */
+async function levelsOf(branchId, now) {
+  const rows = await Unit.aggregate([
+    { $match: { branchId: oids([branchId])[0], state: "free", expiresAt: { $gt: new Date(now) } } },
+    { $group: { _id: { component: "$component", bloodGroup: "$bloodGroup" }, n: { $sum: 1 } } },
+    { $sort: { _id: 1 } },
+  ]);
+  return rows.map((r) => ({ component: r._id.component, bloodGroup: r._id.bloodGroup, level: levelFor(r.n) }));
 }
 
 /** Free bags of any component that expire within EXPIRING_DAYS: branch id -> number. */
@@ -43,19 +53,24 @@ async function expiringByBranch(branchIds, now = Date.now()) {
  */
 async function publish(branchId, { now = Date.now() } = {}) {
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    const listing = await BloodBank.findOne({ branchId }).select("stock stockUpdatedAt stockRevision").lean();
+    const listing = await BloodBank.findOne({ branchId }).select("stock levels stockUpdatedAt stockRevision").lean();
     if (!listing) return false; // not approved yet
     const free = (await freeByGroup([branchId], now)).get(String(branchId));
-    const last = await Operation.findOne({ branchId }).sort({ at: -1, _id: -1 }).select("at").lean();
+    const levels = await levelsOf(branchId, now);
+    // Bags that expired by themselves don't mean that anyone looked at the stock.
+    const last = await Operation.findOne({ branchId, actorType: "user" }).sort({ at: -1, _id: -1 }).select("at").lean();
     const stock = BLOOD_GROUPS.map((g) => ({ bloodGroup: g, level: levelFor(free[g] || 0) }));
     const at = last ? last.at : null;
     const before = new Map((listing.stock || []).map((s) => [s.bloodGroup, s.level]));
-    const changed = before.size !== stock.length || stock.some((s) => s.level !== before.get(s.bloodGroup));
+    const line = (l) => `${l.component} ${l.bloodGroup} ${l.level}`;
+    const changed =
+      before.size !== stock.length || stock.some((s) => s.level !== before.get(s.bloodGroup)) ||
+      levels.map(line).join() !== (listing.levels || []).map(line).join();
     if (!changed && +(listing.stockUpdatedAt || 0) === +(at || 0)) return true;
     const revision = listing.stockRevision || 0;
     const saved = await BloodBank.updateOne(
       { _id: listing._id, stockRevision: revision || { $in: [0, null] } },
-      { $set: { stock, stockUpdatedAt: at, stockRevision: revision + 1 } },
+      { $set: { stock, levels, stockUpdatedAt: at, stockRevision: revision + 1 } },
     );
     if (saved.matchedCount) {
       if (changed) clearDirectoryCaches();
@@ -94,4 +109,4 @@ async function refresh({ now = Date.now() } = {}) {
   return done;
 }
 
-module.exports = { LEVELS, levelFor, freeByGroup, expiringByBranch, publish, touch, publishTouched, refresh };
+module.exports = { LEVELS, PUBLIC_COMPONENTS, levelFor, freeByGroup, expiringByBranch, publish, touch, publishTouched, refresh };

@@ -9,13 +9,11 @@
 //                         coordinates always sort last
 //    Response adds { hasMore, nextCursor } and, on the first page only, `total` (the
 //    number of listings matching the query).
-//  - Optional filters (paginated mode): `search` (name/address, case-insensitive,
-//    literal match), `bloodGroup=B-` (blood banks only: that group's stock not "none";
-//    `minLevel=medium` asks for at least that level), `hasOPlus=1` (older form of
-//    bloodGroup=O+).
+//  - Optional filter: `search` (name/address, case-insensitive, literal match).
 //  - `toPublic` (optional) turns each stored listing into what the public may see.
 //  - `extraAnd` (optional) adds filter clauses a directory builds from its own query
-//    parameters (hospitals: service, department, free beds).
+//    parameters (hospitals: service, department, free beds; blood banks: blood group,
+//    component, open now).
 const mongoose = require("mongoose");
 const { withDistance, haversineKm, validCoord } = require("./geo");
 const { cached } = require("./ttlCache");
@@ -49,10 +47,7 @@ function decodeNearCursor(raw) {
   }
 }
 
-const BLOOD_GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
-const LEVELS_FROM = { low: ["low", "medium", "high"], medium: ["medium", "high"], high: ["high"] };
-
-async function listDirectory({ Model, key, baseFilter, req, res, supportsStock = false, toPublic = (x) => x, extraAnd = [] }) {
+async function listDirectory({ Model, key, baseFilter, req, res, toPublic = (x) => x, extraAnd = [] }) {
   const q = req.query || {};
   const send = (status, body) => res.status(status).json(body.data ? { ...body, data: body.data.map(toPublic) } : body);
 
@@ -63,12 +58,6 @@ async function listDirectory({ Model, key, baseFilter, req, res, supportsStock =
   if (search) {
     const re = new RegExp(escapeRegex(search), "i");
     and.push({ $or: [{ name: re }, { address: re }] });
-  }
-  const hasOPlus = supportsStock && (q.hasOPlus === "1" || q.hasOPlus === "true");
-  const group = supportsStock && BLOOD_GROUPS.includes(q.bloodGroup) ? q.bloodGroup : hasOPlus ? "O+" : null;
-  if (group) {
-    const levels = LEVELS_FROM[q.minLevel] || LEVELS_FROM.low;
-    and.push({ stock: { $elemMatch: { bloodGroup: group, level: { $in: levels } } } });
   }
   and.push(...extraAnd);
   const queryFilter = and.length ? { ...baseFilter, $and: and } : { ...baseFilter };
