@@ -114,7 +114,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
 
   const [teamRows, openRequests, feed] = await Promise.all([
     Membership.aggregate([{ $match: { organizationId: org._id, status: "active" } }, { $group: { _id: "$role", n: { $sum: 1 } } }]),
-    Request.find({ organizationId: org._id, open: true }).select("type status").lean(),
+    Request.find({ organizationId: org._id, open: true }).select("type status branchId").lean(),
     activity.list(org._id, { branchIds: membership.branchIds && membership.branchIds.length ? membership.branchIds : null, limit: 8 }),
   ]);
   const byRole = Object.fromEntries(teamRows.map((r) => [r._id, r.n]));
@@ -139,7 +139,7 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
     hospital,
     careRequests,
     team,
-    requests: openRequests.map((r) => ({ id: String(r._id), type: r.type, status: r.status })),
+    requests: openRequests.map((r) => ({ id: String(r._id), type: r.type, status: r.status, branchId: r.branchId ? String(r.branchId) : null })),
     alerts: alertsFor({ org, role, branches: branchId ? branches.filter((b) => b.id === String(branchId)) : branches, fleet, trips, hospital, careRequests, openRequests, team, now }),
     activity: feed.items,
     generatedAt: new Date(now),
@@ -154,16 +154,18 @@ function alertsFor({ org, role, branches, fleet = null, trips = null, hospital =
   const out = [];
   const can = (p) => members.roleCan(role, p, org.type);
   if (org.status === "suspended") out.push({ code: "SUSPENDED", severity: "critical", data: { reason: org.suspension.code || "admin" } });
-  const renewalOpen = openRequests.some((r) => r.type === "licence_renewal");
+  const renewals = openRequests.filter((r) => r.type === "licence_renewal" && branches.some((b) => b.id === String(r.branchId)));
   for (const b of branches) {
+    const renewalOpen = renewals.some((r) => String(r.branchId) === b.id);
     const d = b.licence.daysLeft;
     if (d < 0) out.push({ code: "LICENCE_EXPIRED", severity: "critical", branchId: b.id, data: { expiryDate: b.licence.expiryDate, renewalOpen } });
     else if (d <= LIMITS.licenceCriticalDays) out.push({ code: "LICENCE_EXPIRING", severity: "critical", branchId: b.id, data: { days: d, renewalOpen } });
     else if (d <= LIMITS.licenceWarningDays) out.push({ code: "LICENCE_EXPIRING", severity: "warning", branchId: b.id, data: { days: d, renewalOpen } });
   }
   for (const b of branches) if (b.pausedBy) out.push({ code: "BRANCH_PAUSED", severity: "warning", branchId: b.id, data: { by: b.pausedBy } });
-  const draft = openRequests.find((r) => r.type === "licence_renewal" && r.status === "draft");
-  if (draft && can("licence.renew")) out.push({ code: "RENEWAL_NOT_SENT", severity: "warning", data: { requestId: String(draft._id) } });
+  for (const draft of can("licence.renew") ? renewals.filter((r) => r.status === "draft") : []) {
+    out.push({ code: "RENEWAL_NOT_SENT", severity: "warning", branchId: String(draft.branchId), data: { requestId: String(draft._id) } });
+  }
   if (can("inventory.view") && org.status === "verified") {
     for (const b of branches) {
       if (!b.stock) continue;

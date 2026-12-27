@@ -16,6 +16,42 @@ const expire = (id, days) => h.M.Branch.updateOne({ _id: id }, { $set: { "licenc
 const mine = async (o, who = o.user) => ok(await h.call(who, "GET", "/organizations/workspace")).organizations.find((x) => x.id === o.orgId);
 const told = (u, re) => h.M.Notification.countDocuments({ userId: u._id, message: re });
 
+// First in this file: the earlier index is replaced when the first renewal starts.
+test("two branches renew at the same time, each once, also in a database with the earlier index", async (t) => {
+  if (h.skip(t)) return;
+  const admin = await h.makeAdmin();
+  const o = await h.approvedOrg(admin);
+  const A = String(o.branch._id);
+  const B = String((await b.secondBranch(o.org, o.branch))._id);
+  await Promise.all([expire(A, 5), expire(B, 5)]);
+  const Request = require("../models/organizationRequestModel");
+  await Request.collection.createIndex({ organizationId: 1, type: 1 }, { unique: true, partialFilterExpression: { open: true } });
+
+  const start = (branchId, number) => h.call(o.user, "POST", W(o.orgId, "/requests/licence-renewal"), { branchId, number, issueDate: h.day(-1), expiryDate: h.day(300) });
+  const both = await Promise.all([start(A, "REN-A"), start(A, "REN-A"), start(B, "REN-B")]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 201, 409]);
+  assert.equal(both.find((r) => r.status === 409).body.code, "ALREADY_OPEN");
+  assert.ok(!(await Request.collection.indexExists("organizationId_1_type_1")));
+  const requests = both.filter((r) => r.status === 201).map((r) => r.body.request);
+  const of = (branchId) => requests.find((r) => r.branchId === branchId).id;
+
+  const alerts = async () => ok(await h.call(o.user, "GET", W(o.orgId, "/dashboard"))).dashboard.alerts;
+  assert.deepEqual((await alerts()).filter((a) => a.code === "RENEWAL_NOT_SENT").map((a) => [a.branchId, a.data.requestId]).sort(), [[A, of(A)], [B, of(B)]].sort());
+
+  // One is approved; the other stays open and its branch keeps its own dates.
+  ok(await h.call(o.user, "PUT", `/organizations/requests/${of(A)}/files/licence`, h.fileForm(h.PDF, "application/pdf")));
+  ok(await h.call(o.user, "POST", `/organizations/requests/${of(A)}/submit`, {}));
+  ok(await h.call(admin, "POST", `/admin/organization-requests/${of(A)}/approve`, { method: "pbta_website", documentMatches: true }));
+  assert.deepEqual((await alerts()).filter((a) => a.code === "LICENCE_EXPIRING").map((a) => [a.branchId, a.data.renewalOpen]), [[B, true]]);
+  assert.equal((await h.M.Branch.findById(A).lean()).licence.number, "REN-A");
+  assert.equal((await h.M.Branch.findById(B).lean()).licence.expiryDate, h.day(5));
+
+  // The other kinds stay at one per organization.
+  const transfer = { type: "ownership_transfer", organizationId: o.org._id };
+  await Request.create(transfer);
+  await assert.rejects(Request.create(transfer), /E11000/);
+});
+
 test("an expired licence stops its own branch only; the team is told once before and once when it happens", async (t) => {
   if (h.skip(t)) return;
   const o = await h.approvedOrg(await h.makeAdmin());

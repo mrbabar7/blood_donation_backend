@@ -81,17 +81,35 @@ const requestSchema = new mongoose.Schema(
       decidedByName: { type: String, default: "" },
       note: { type: String, default: "" },
     },
-    // At most one open request of each type per organization (see the index below).
+    // At most one open request of each type per organization, and one licence renewal per
+    // branch: only renewals have a branch while they are open (see the index below).
     open: { type: Boolean, default: true },
     history: { type: [eventSchema], default: [] },
   },
   { timestamps: true },
 );
 
-requestSchema.index({ organizationId: 1, type: 1 }, { unique: true, partialFilterExpression: { open: true } });
+requestSchema.index({ organizationId: 1, type: 1, branchId: 1 }, { unique: true, partialFilterExpression: { open: true } });
 requestSchema.index({ status: 1, type: 1, submittedAt: 1 });
 requestSchema.index({ targetUserId: 1, status: 1 });
 
-module.exports = mongoose.model("OrganizationRequest", requestSchema);
+const Request = mongoose.model("OrganizationRequest", requestSchema);
+
+// Databases made earlier still have an index that allows one renewal per organization. It is
+// removed once the index above exists, before the first renewal starts.
+let replaced = null;
+Request.allowRenewalPerBranch = () => {
+  replaced ??= (async () => {
+    await Request.createIndexes();
+    if (await Request.collection.indexExists("organizationId_1_type_1")) await Request.collection.dropIndex("organizationId_1_type_1");
+  })().catch((err) => {
+    if (err && err.codeName === "IndexNotFound") return; // another server was first
+    replaced = null; // tried again next time
+    throw err;
+  });
+  return replaced;
+};
+
+module.exports = Request;
 module.exports.REQUEST_TYPES = REQUEST_TYPES;
 module.exports.REQUEST_STATUSES = REQUEST_STATUSES;

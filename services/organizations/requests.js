@@ -248,6 +248,7 @@ async function startLicenceRenewal(user, orgId, body = {}, { now = Date.now() } 
   if (!branch) throw new ApplicationError(404, "NOT_FOUND", "Branch not found.");
   if (!members.coversBranch(membership, branch._id)) throw new ApplicationError(403, "NOT_YOUR_BRANCH", "You don't work at this branch.");
   const data = validateRenewal(body, branch, org, now, { requireAll: false });
+  await Request.allowRenewalPerBranch();
   try {
     const r = await Request.create({
       type: "licence_renewal",
@@ -262,7 +263,7 @@ async function startLicenceRenewal(user, orgId, body = {}, { now = Date.now() } 
     await feed(r, r.history[0]);
     return memberView(r.toObject(), org, { viewerId: user._id });
   } catch (err) {
-    if (err && err.code === 11000) throw new ApplicationError(409, "ALREADY_OPEN", "A licence renewal is already in progress for this organization.");
+    if (err && err.code === 11000) throw new ApplicationError(409, "ALREADY_OPEN", "A licence renewal is already in progress for this branch.");
     throw err;
   }
 }
