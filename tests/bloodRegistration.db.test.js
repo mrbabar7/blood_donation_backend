@@ -314,6 +314,7 @@ test("an ownership transfer can be sent back as well", async (t) => {
   const [first, second, third] = [await h.makeAdmin(), await h.makeAdmin(), await h.makeAdmin()];
   const o = await h.approvedOrg(first);
   const { id, next } = await transfer(o);
+  assert.equal(ok(await h.call(next, "GET", R(id))).request.organizationType, "bloodbank", "the new owner's page needs it before they are a member");
   const approve = (who) => h.call(who, "POST", AR(id, "/approve"), { identityVerified: true });
   const back = (who) => h.call(who, "POST", AR(id, "/approve/send-back"), { reason: "The picture can't be read" });
   refused(await back(second), 409, "NO_APPROVAL_PENDING");

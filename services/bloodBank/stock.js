@@ -139,8 +139,16 @@ async function overview(user, orgId, { branchId = null, now = Date.now() } = {})
   };
 }
 
-/** Batches of a branch. "current" ones still have usable bags, earliest expiry first. */
-async function batches(user, orgId, { branchId, bloodGroup, component, show = "current", page = 1, now = Date.now() } = {}) {
+const RECENT_DAYS = 7;
+const anywhere = (words) => new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+
+/**
+ * Batches of a branch. "current" ones still have usable bags, earliest expiry first, and after
+ * them those that expired in the last days, whose bags have to be taken away. "expiring" ones
+ * have usable bags that expire soon. "all" is every batch, newest first; so is a search (`q`)
+ * by batch reference or bag number.
+ */
+async function batches(user, orgId, { branchId, bloodGroup, component, show = "current", q = "", page = 1, now = Date.now() } = {}) {
   if (!branchId) throw invalid({ branchId: "Choose a branch." });
   const { branch } = await access(user, orgId, "inventory.view", branchId);
   const match = { branchId: branch._id };
@@ -148,14 +156,22 @@ async function batches(user, orgId, { branchId, bloodGroup, component, show = "c
   if (COMPONENTS.includes(component)) match.component = component;
   const p = Math.min(1000, Math.max(1, Math.floor(Number(page)) || 1));
   const skip = (p - 1) * PAGE;
+  const words = typeof q === "string" ? q.trim().slice(0, 60) : "";
   let rows;
-  if (show === "all") {
-    rows = await Batch.find(match).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(PAGE + 1).lean();
+  if (words || show === "all") {
+    const found = words ? [{ reference: anywhere(words) }, { _id: { $in: await Unit.distinct("batchId", { ...match, bagNumber: anywhere(words) }) } }] : null;
+    rows = await Batch.find(found ? { ...match, $or: found } : match).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(PAGE + 1).lean();
   } else {
+    const at = new Date(now);
+    const usable = [{ state: { $in: ["testing", "free"] }, expiresAt: { $gt: at } }, { state: "held" }];
+    const wanted =
+      show === "expiring"
+        ? { state: { $in: ["testing", "free", "held"] }, expiresAt: { $gt: at, $lte: new Date(now + EXPIRING_DAYS * DAY) } }
+        : { $or: [...usable, { state: { $in: ["testing", "free", "expired"] }, expiresAt: { $gt: new Date(now - RECENT_DAYS * DAY), $lte: at } }] };
     const live = await Unit.aggregate([
-      { $match: { ...match, $or: [{ state: { $in: ["testing", "free"] }, expiresAt: { $gt: new Date(now) } }, { state: "held" }] } },
-      { $group: { _id: "$batchId", expiresAt: { $min: "$expiresAt" } } },
-      { $sort: { expiresAt: 1, _id: 1 } },
+      { $match: { ...match, ...wanted } },
+      { $group: { _id: "$batchId", expiresAt: { $min: "$expiresAt" }, usable: { $max: { $or: [{ $eq: ["$state", "held"] }, { $gt: ["$expiresAt", at] }] } } } },
+      { $sort: { usable: -1, expiresAt: 1, _id: 1 } },
       { $skip: skip },
       { $limit: PAGE + 1 },
     ]);
