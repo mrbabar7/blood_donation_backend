@@ -20,7 +20,7 @@ async function computeLive() {
     const settings = await PlatformSettings.findOne().select("criticalRequestAlertMinutes maintenanceMode").lean();
     const alertCutoff = new Date(Date.now() - (settings?.criticalRequestAlertMinutes ?? 15) * 60000);
 
-    const [openFlags, missedCalls, liveCalls, onlineUsers, onlineDonors, openChats, unreadChats, pendingVerification, pendingBloodBanks, waitingRequests, staleRequests, newUsersToday] = await Promise.all([
+    const [openFlags, missedCalls, liveCalls, onlineUsers, onlineDonors, openChats, unreadChats, pendingVerification, pendingBloodBanks, pendingOthers, waitingRequests, staleRequests, newUsersToday] = await Promise.all([
       ChatFlag.countDocuments({ status: "open" }),
       SupportCall.countDocuments({ status: "missed", disposition: "" }),
       SupportCall.countDocuments({ status: { $in: ["ringing", "active"] } }),
@@ -31,6 +31,7 @@ async function computeLive() {
       OrganizationApplication.countDocuments({ status: "submitted", $nor: [OLD_APPLICATIONS] }),
       // The Blood Banks menu: to be reviewed, or waiting for the second person.
       OrganizationApplication.countDocuments({ type: "bloodbank", $or: [{ status: "submitted" }, { status: "in_review", "review.approval.requestedBy": { $ne: null } }], $nor: [OLD_APPLICATIONS] }),
+      OrganizationApplication.countDocuments({ status: "submitted", type: { $ne: "bloodbank" } }),
       DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending" }),
       DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending", createdAt: { $lt: alertCutoff } }),
       User.countDocuments({ createdAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) } }),
@@ -39,7 +40,7 @@ async function computeLive() {
     return {
       success: true,
       live: {
-        onlineUsers, onlineDonors, openChats, unreadChats, pendingVerification, pendingBloodBanks,
+        onlineUsers, onlineDonors, openChats, unreadChats, pendingVerification, pendingBloodBanks, pendingOthers,
         openFlags, missedCalls, liveCalls,
         waitingRequests, staleRequests, newUsersToday,
         maintenanceMode: !!settings?.maintenanceMode,
