@@ -11,8 +11,9 @@ const limit = rateLimit({ name: "blood:staff", max: 300, windowMs: 10 * 60 * 100
 
 router.use(guard, protect);
 router.get("/", c.list);
-// Before "/:id", so the word isn't read as a request id.
+// Before "/:id", so these words aren't read as a request id.
 router.get("/settings", c.settings);
+router.get("/report", c.report);
 router.put("/settings", limit, c.updateSettings);
 router.get("/:id", c.get);
 router.get("/:id/bags", c.bagsFor);
