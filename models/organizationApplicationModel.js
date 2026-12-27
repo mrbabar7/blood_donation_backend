@@ -94,6 +94,8 @@ const applicationSchema = new mongoose.Schema(
         legal_registration: { type: checkSchema, default: () => ({}) },
         representative_identity: { type: checkSchema, default: () => ({}) },
         authorization: { type: checkSchema, default: () => ({}) },
+        responsible_doctor: { type: checkSchema, default: () => ({}) },
+        location: { type: checkSchema, default: () => ({}) },
       },
       video: {
         status: { type: String, enum: ["not_scheduled", "scheduled", "passed", "failed", "no_show"], default: "not_scheduled" },

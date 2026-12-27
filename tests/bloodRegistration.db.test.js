@@ -98,7 +98,7 @@ test("a reviewer can send single new fields back, and only those open again", as
   ok(await h.call(user, "POST", APP(app.id, "/submit"), { declarationAccepted: true }));
   const view = ok(await h.call(admin, "GET", h.A(app.id))).application;
   assert.equal(view.doctor.pmdcNumber, "54321-P");
-  assert.equal(view.review.checks.licence_details.result, null, "the check that covers it is open again");
+  assert.equal(view.review.checks.responsible_doctor.result, null, "the check that covers it is open again");
   assert.equal(view.review.checks.legal_registration.result, "passed");
 });
 
@@ -368,4 +368,26 @@ test("pictures of identity cards are deleted after the set time; the check, the 
   assert.ok((await cnics(old.app.id)).every((d) => d.status === "current"), "an application from before is never touched");
   assert.ok((await cnics(waiting.app.id)).every((d) => d.status === "current"), "still being reviewed");
   assert.equal(await mongoose.connection.db.collection("blood_bank_profiles").countDocuments({ organizationId: o.org._id }), 1);
+});
+
+test("a blood bank needs the doctor and the location checked too, and sees only how many checks are done", async (t) => {
+  if (h.skip(t)) return;
+  const admin = await h.makeAdmin();
+  const { app, user } = await h.claimed(admin);
+  const progress = async () => ok(await h.call(user, "GET", APP(app.id))).application.review.progress;
+  assert.deepEqual(await progress(), { passed: 0, total: 5 });
+  await h.passAllChecks(admin, app.id);
+  assert.deepEqual(await progress(), { passed: 5, total: 5 });
+  const pass = (key, result) => h.call(admin, "PUT", h.A(app.id, `/checks/${key}`), { result });
+  const view = ok(await pass("location", null)).application;
+  assert.ok(view.requiredChecks.includes("responsible_doctor"));
+  assert.ok(view.approvalBlockers.some((x) => x.check === "location"));
+  assert.deepEqual(await progress(), { passed: 4, total: 5 });
+  await pass("location", "passed");
+  // Moving the pin opens the location check again, and nothing else.
+  ok(await h.call(admin, "POST", h.A(app.id, "/corrections"), { items: [{ section: "branch", field: "location", reason: "The pin is on another street" }] }));
+  ok(await h.call(user, "PUT", APP(app.id, "/sections/branch"), { data: { location: { latitude: 31.52, longitude: 74.35 } } }));
+  ok(await h.call(user, "POST", APP(app.id, "/submit"), { declarationAccepted: true }));
+  assert.deepEqual(await progress(), { passed: 4, total: 5 });
+  assert.ok(!/passed by|licence_details/.test(JSON.stringify(ok(await h.call(user, "GET", APP(app.id))).application.review)));
 });

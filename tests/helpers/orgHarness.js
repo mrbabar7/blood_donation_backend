@@ -244,11 +244,12 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
   h.CONFIRMED = { confirmations: { licence: true, video: true, location: true } };
 
   h.passAllChecks = async (admin, id) => {
-    for (const key of ["licence_details", "licence_document", "legal_registration", "representative_identity"]) {
+    const stored = await h.M.Application.findById(id).select("type").lean();
+    const forBloodBank = stored && stored.type === "bloodbank" ? ["responsible_doctor", "location"] : [];
+    for (const key of ["licence_details", "licence_document", "legal_registration", "representative_identity", ...forBloodBank]) {
       const r = await h.call(admin, "PUT", A(id, `/checks/${key}`), { result: "passed" });
       assert.equal(r.status, 200, `${key}: ${JSON.stringify(r.body)}`);
     }
-    const stored = await h.M.Application.findById(id).select("type").lean();
     const method = stored && stored.type === "ambulance" ? "pes_phone" : stored && stored.type === "hospital" ? "phc_portal" : "pbta_website";
     const r = await h.call(admin, "PUT", A(id, "/checks/licence_pbta"), { result: "passed", method, reference: "Authority register" });
     assert.equal(r.status, 200, JSON.stringify(r.body));

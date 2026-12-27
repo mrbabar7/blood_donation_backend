@@ -27,6 +27,12 @@ exports.detail = handle(async (req) => seenBy(req.admin, await svc.detail(req.ad
 const pause = require("../../services/organizations/branchPause");
 exports.pauseBranch = handle((req) => pause.pauseByPlatform(req.admin, req.params.orgId, req.params.branchId, req.body || {}));
 exports.resumeBranch = handle((req) => pause.resumeByPlatform(req.admin, req.params.orgId, req.params.branchId));
+exports.licences = handle(async (req) => svc.licences({ state: q(req).state, page: q(req).page }));
+exports.stockHealth = handle(async (req) => svc.stockHealth({ issue: q(req).issue, page: q(req).page }));
+exports.activity = handle(async (req) => {
+  const page = await svc.bankActivity({ before: q(req).before, orgId: q(req).orgId });
+  return { ...page, items: seenBy(req.admin, { activity: page.items }).activity };
+});
 exports.bloodRequests = handle(async (req) => svc.bloodRequests({ status: q(req).status, orgId: q(req).orgId, before: q(req).before, limit: q(req).limit }));
 exports.report = handle(async (req) => ({ report: await svc.report({ from: q(req).from, to: q(req).to }) }));
 exports.reportCsv = async (req, res) => {

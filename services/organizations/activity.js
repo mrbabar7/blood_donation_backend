@@ -27,6 +27,7 @@ async function record({ organizationId, branchId = null, type, actor = null, act
 function view(a) {
   return {
     id: String(a._id),
+    organizationId: String(a.organizationId),
     type: a.type,
     branchId: a.branchId ? String(a.branchId) : null,
     actorType: a.actorType,
