@@ -7,7 +7,7 @@ const Operation = require("../../models/bloodStockOperationModel");
 const BloodBank = require("../../models/bankModel");
 const { BLOOD_GROUPS } = require("../../models/bloodBatchModel");
 const { DAY, EXPIRING_DAYS } = require("./rules");
-const { PUBLIC_LISTING_FILTER, clearDirectoryCaches } = require("../organizations/listing");
+const { clearDirectoryCaches } = require("../organizations/listing");
 
 // Free bags of whole blood and red cells behind each level: what a patient can be given.
 const LEVELS = Object.freeze({ low: 1, medium: 5, high: 15 });
@@ -103,7 +103,7 @@ async function publishTouched(session) {
 /** Every listing the public can see, in case an update was missed. */
 async function refresh({ now = Date.now() } = {}) {
   let done = 0;
-  for (const l of await BloodBank.find({ ...PUBLIC_LISTING_FILTER, branchId: { $ne: null } }).select("branchId").lean()) {
+  for (const l of await BloodBank.find({ ...(await require("./oldRecords").publicFilter()), branchId: { $ne: null } }).select("branchId").lean()) {
     if (await publish(l.branchId, { now })) done += 1;
   }
   return done;

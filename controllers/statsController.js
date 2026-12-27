@@ -15,6 +15,7 @@ let statsCache = { at: 0, payload: null };
 
 const { COMPLETED_CARDS } = require("../services/requestLifecycle/queries");
 const { PUBLIC_LISTING_FILTER } = require("../services/organizations/listing");
+const { publicFilter } = require("../services/bloodBank/oldRecords");
 
 exports.getPlatformStats = async (req, res) => {
   try {
@@ -25,7 +26,7 @@ exports.getPlatformStats = async (req, res) => {
       Donor.countDocuments(),
       DonationRequest.countDocuments(COMPLETED_CARDS),
       Hospital.countDocuments({ ...PUBLIC_LISTING_FILTER }),
-      BloodBank.countDocuments({ ...PUBLIC_LISTING_FILTER }),
+      BloodBank.countDocuments(await publicFilter()),
       Ambulance.countDocuments({ ...PUBLIC_LISTING_FILTER }),
       // Average time from a request being created to being marked completed,
       // in minutes — powers the guest home's "Avg. match time" stat. Only

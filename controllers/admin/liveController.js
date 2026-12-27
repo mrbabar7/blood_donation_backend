@@ -2,6 +2,7 @@ const User = require("../../models/userMode");
 const { SupportConversation } = require("../../models/supportMessageModel");
 const { Donor, DonationRequest } = require("../../models/formModel");
 const OrganizationApplication = require("../../models/organizationApplicationModel");
+const { OLD_APPLICATIONS } = require("../../services/bloodBank/oldRecords");
 const PlatformSettings = require("../../models/platformSettingsModel");
 const { ChatFlag } = require("../../models/chatModerationModels");
 const SupportCall = require("../../models/supportCallModel");
@@ -27,7 +28,7 @@ async function computeLive() {
       Donor.countDocuments({ isOnline: true }),
       SupportConversation.countDocuments({ status: "open" }),
       SupportConversation.countDocuments({ unreadByAdmin: { $gt: 0 } }),
-      OrganizationApplication.countDocuments({ status: "submitted" }),
+      OrganizationApplication.countDocuments({ status: "submitted", $nor: [OLD_APPLICATIONS] }),
       DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending" }),
       DonationRequest.countDocuments({ engine: "v2", "lc.final.status": null, "lc.stage": "pending", createdAt: { $lt: alertCutoff } }),
       User.countDocuments({ createdAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) } }),

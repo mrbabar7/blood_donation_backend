@@ -26,6 +26,7 @@ const activity = require("./activity");
 const { ApplicationError, checkCity, logEvent } = require("./applications");
 const { requireNoConflict } = require("./conflict");
 const { BLOOD_FORM } = require("./identityFiles");
+const oldRecords = require("../bloodBank/oldRecords");
 const bloodBank = require("../bloodBank/registration");
 
 const isId = (x) => mongoose.isValidObjectId(x);
@@ -126,7 +127,7 @@ const isBloodBank = (org) => !!org && org.type === "bloodbank";
 async function load(id) {
   if (!isId(id)) throw new ApplicationError(404, "NOT_FOUND", "Request not found.");
   const r = await Request.findById(id).lean();
-  if (!r) throw new ApplicationError(404, "NOT_FOUND", "Request not found.");
+  if (!r || (await oldRecords.isOld(r.organizationId))) throw new ApplicationError(404, "NOT_FOUND", "Request not found.");
   return r;
 }
 
@@ -431,7 +432,7 @@ async function startOwnershipTransfer(user, orgId, body = {}) {
 
 /** Transfers waiting for this person to accept. */
 async function incomingForUser(user) {
-  const list = await Request.find({ targetUserId: user._id, status: { $in: ["awaiting_acceptance", "submitted"] } }).sort({ createdAt: -1 }).lean();
+  const list = await oldRecords.withoutOld(await Request.find({ targetUserId: user._id, status: { $in: ["awaiting_acceptance", "submitted"] } }).sort({ createdAt: -1 }).lean(), (r) => r.organizationId);
   const orgs = await Organization.find({ _id: { $in: list.map((r) => r.organizationId) } }).lean();
   return list.map((r) => memberView(r, orgs.find((o) => String(o._id) === String(r.organizationId)), { viewerId: user._id }));
 }
@@ -483,14 +484,15 @@ const ADMIN_TABS = {
 };
 
 async function adminList({ tab = "open", type = "", page = 1, limit = 25 } = {}) {
-  const filter = { ...(ADMIN_TABS[tab] || ADMIN_TABS.open) };
+  const current = { organizationId: { $nin: await oldRecords.ids() } };
+  const filter = { ...(ADMIN_TABS[tab] || ADMIN_TABS.open), ...current };
   if (Request.REQUEST_TYPES.includes(type)) filter.type = type;
   const p = Math.max(1, Number(page) || 1);
   const l = Math.min(100, Math.max(1, Number(limit) || 25));
   const [items, total, counts] = await Promise.all([
     Request.find(filter).sort({ submittedAt: 1, createdAt: 1 }).skip((p - 1) * l).limit(l).lean(),
     Request.countDocuments(filter),
-    Promise.all(Object.entries(ADMIN_TABS).map(async ([k, f]) => [k, await Request.countDocuments(f)])),
+    Promise.all(Object.entries(ADMIN_TABS).map(async ([k, f]) => [k, await Request.countDocuments({ ...f, ...current })])),
   ]);
   const orgs = await Organization.find({ _id: { $in: items.map((r) => r.organizationId) } }).select("type legalName tradingName status").lean();
   return {
@@ -536,7 +538,7 @@ async function adminFileLink(admin, id, fileId) {
 async function adminStartOwnershipTransfer(admin, orgId, body = {}) {
   if (!isId(orgId)) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const org = await Organization.findById(orgId).lean();
-  if (!org || !["verified", "suspended"].includes(org.status)) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
+  if (!org || !["verified", "suspended"].includes(org.status) || (await oldRecords.isOld(org._id))) throw new ApplicationError(404, "NOT_FOUND", "Organization not found.");
   const note = str(body.note, 500);
   if (note.length < 10) throw new ApplicationError(400, "INVALID", "Some details need fixing.", { note: "Say why the platform is starting this transfer (at least 10 characters)." });
   const target = await findTargetUser(body.contact);
@@ -588,6 +590,7 @@ async function approveRenewal(admin, r, body, now) {
   if (!d.expiryDate || d.expiryDate <= v.pktToday(now)) throw new ApplicationError(400, "LICENCE_EXPIRED", "The renewed licence has already expired.");
   const authority = config.licensingAuthorityFor(branch.address.province, org.type);
   const key = `${authority.code}:${v.normalizeKey(d.number)}`;
+  await oldRecords.release({ licenceKey: key });
   if (await Branch.exists({ _id: { $ne: branch._id }, dedupeActive: true, "licence.key": key })) {
     throw new ApplicationError(409, "DUPLICATE_LICENCE", "Another organization's branch holds this licence number.");
   }
@@ -892,6 +895,7 @@ async function submitNewBranch(user, r, org, body, now) {
   const missing = missingFiles(r);
   if (missing.length) throw new ApplicationError(400, "INCOMPLETE", "Upload the licence for the new branch first.", { missing });
   const { key } = licenceKeyFor(org, data);
+  await oldRecords.release({ licenceKey: key });
   if (await Branch.exists({ dedupeActive: true, "licence.key": key })) {
     throw new ApplicationError(409, "DUPLICATE_LICENCE", "This licence is already registered to a branch.", { number: "Already registered." });
   }

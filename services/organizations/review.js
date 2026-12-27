@@ -8,6 +8,7 @@
 // Application:  submitted -> in_review -> changes_requested -> submitted -> ... -> approved | rejected
 // Organization: under_review -> verified | rejected;  verified <-> suspended
 const mongoose = require("mongoose");
+const oldRecords = require("../bloodBank/oldRecords");
 const Application = require("../../models/organizationApplicationModel");
 const Organization = require("../../models/organizationModel");
 const Branch = require("../../models/organizationBranchModel");
@@ -106,7 +107,7 @@ async function auditLog(admin, action) {
 async function load(id) {
   if (!isId(id)) throw new ApplicationError(404, "NOT_FOUND", "Application not found.");
   const app = await Application.findById(id).lean();
-  if (!app || app.status === "draft") throw new ApplicationError(404, "NOT_FOUND", "Application not found.");
+  if (!app || app.status === "draft" || oldRecords.isOldApplication(app)) throw new ApplicationError(404, "NOT_FOUND", "Application not found.");
   return app;
 }
 
@@ -213,13 +214,13 @@ function queueRow(app, org, standing = null) {
 
 /** Approved organizations whose licences have all expired, suspended for it or not. */
 async function licenceExpiredIds(now) {
-  const orgs = await Organization.find({ $or: [{ status: "verified", type: "bloodbank" }, { status: "suspended", "suspension.code": "licence_expired" }] }).select("status suspension applicationId").lean();
+  const orgs = await Organization.find({ _id: { $nin: await oldRecords.ids() }, $or: [{ status: "verified", type: "bloodbank" }, { status: "suspended", "suspension.code": "licence_expired" }] }).select("status suspension applicationId").lean();
   const standings = await standingsOf(orgs, now);
   return orgs.filter((o) => o.applicationId && standings.get(String(o._id)) === "licence_expired").map((o) => o.applicationId);
 }
 
 async function listQueue({ tab = "new", q = "", city = "", type = "", page = 1, limit = 25, now = Date.now() } = {}) {
-  const and = [];
+  const and = [{ $nor: [oldRecords.OLD_APPLICATIONS] }];
   if (config.ORGANIZATION_TYPES.includes(type)) and.push({ type });
   let suspendedOnly = false;
   if (tab === "suspended") {
@@ -260,9 +261,10 @@ async function listQueue({ tab = "new", q = "", city = "", type = "", page = 1, 
 
 async function queueCounts({ now = Date.now() } = {}) {
   const out = {};
-  for (const [k, f] of Object.entries(TABS)) out[k] = await Application.countDocuments(f);
-  out.approved = await Organization.countDocuments({ status: "verified", applicationId: { $ne: null } });
-  out.suspended = await Organization.countDocuments({ status: "suspended" });
+  for (const [k, f] of Object.entries(TABS)) out[k] = await Application.countDocuments({ $and: [f, { $nor: [oldRecords.OLD_APPLICATIONS] }] });
+  const current = { _id: { $nin: await oldRecords.ids() } };
+  out.approved = await Organization.countDocuments({ ...current, status: "verified", applicationId: { $ne: null } });
+  out.suspended = await Organization.countDocuments({ ...current, status: "suspended" });
   out.licence_expired = (await licenceExpiredIds(now)).length;
   return out;
 }
@@ -798,8 +800,9 @@ async function bloodBankLicences(org, now) {
  */
 async function runLicenceExpiry({ now = Date.now() } = {}) {
   const today = v.pktToday(now);
+  const current = { _id: { $nin: await oldRecords.ids() } };
   const warnBy = v.pktToday(now + rc.LICENCE_WARNING_DAYS * 24 * 3600 * 1000);
-  const orgs = await Organization.find({ status: "verified" }).select("_id type applicationId tradingName legalName").lean();
+  const orgs = await Organization.find({ ...current, status: "verified" }).select("_id type applicationId tradingName legalName").lean();
   let suspended = 0;
   let warned = 0;
   for (const org of orgs) {
@@ -832,7 +835,7 @@ async function runLicenceExpiry({ now = Date.now() } = {}) {
     }
   }
   // Repairs any listing a failed sync left behind (verified and suspended organizations).
-  const live = await Organization.find({ status: { $in: ["verified", "suspended"] } }).select("applicationId").lean();
+  const live = await Organization.find({ ...current, status: { $in: ["verified", "suspended"] } }).select("applicationId").lean();
   for (const org of live) {
     const app = org.applicationId ? await Application.findById(org.applicationId).lean() : null;
     if (app && app.status === "approved") await syncListing(app, now);

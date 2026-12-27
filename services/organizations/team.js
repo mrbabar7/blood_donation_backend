@@ -12,6 +12,7 @@ const Invitation = require("../../models/organizationInvitationModel");
 const Branch = require("../../models/organizationBranchModel");
 const User = require("../../models/userMode");
 const members = require("./members");
+const oldRecords = require("../bloodBank/oldRecords");
 const activity = require("./activity");
 const { ApplicationError } = require("./applications");
 
@@ -213,7 +214,7 @@ async function cancelInvitation(user, orgId, invitationId, { now = Date.now() } 
 
 /** Invitations waiting for this person. */
 async function mine(user, { now = Date.now() } = {}) {
-  const inv = await Invitation.find({ targetUserId: user._id, status: "pending", expiresAt: { $gt: new Date(now) } }).sort({ createdAt: -1 }).lean();
+  const inv = await oldRecords.withoutOld(await Invitation.find({ targetUserId: user._id, status: "pending", expiresAt: { $gt: new Date(now) } }).sort({ createdAt: -1 }).lean(), (i) => i.organizationId);
   const Organization = require("../../models/organizationModel");
   const orgs = await Organization.find({ _id: { $in: inv.map((i) => i.organizationId) } }).lean();
   const branches = await Branch.find({ _id: { $in: inv.flatMap((i) => i.branchIds || []) } }).select("name").lean();
@@ -226,7 +227,7 @@ async function mine(user, { now = Date.now() } = {}) {
 async function loadMine(user, invitationId, now) {
   if (!isId(invitationId)) throw new ApplicationError(404, "NOT_FOUND", "Invitation not found.");
   const inv = await Invitation.findOne({ _id: invitationId, targetUserId: user._id }).lean();
-  if (!inv) throw new ApplicationError(404, "NOT_FOUND", "Invitation not found.");
+  if (!inv || (await oldRecords.isOld(inv.organizationId))) throw new ApplicationError(404, "NOT_FOUND", "Invitation not found.");
   if (inv.status !== "pending") throw new ApplicationError(409, "NOT_OPEN", "This invitation is no longer open.");
   if (expired(inv, now)) throw new ApplicationError(410, "EXPIRED", "This invitation has expired. Ask for a new one.");
   return inv;

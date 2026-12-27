@@ -20,17 +20,16 @@ const body = (req) => req.body || {};
 
 exports.listMine = handle(async (req) => {
   const list = await members.membershipsOf(req.user._id);
-  const Branch = require("../models/organizationBranchModel");
-  const mains = await Branch.find({ organizationId: { $in: list.map(({ org }) => org._id) }, isMain: true })
-    .select("organizationId name licence.number licence.expiryDate")
-    .lean();
+  const branchesOf = await require("../services/organizations/workplaces").branchesFor(list);
   const standings = await require("../services/organizations/standing").standingsOf(list.map(({ org }) => org));
-  const mainOf = (orgId) => mains.find((b) => String(b.organizationId) === String(orgId));
+  const mainOf = (orgId) => branchesOf.get(String(orgId)).main;
   return {
     organizations: list.map(({ membership, org }) => ({
       mainBranch: mainOf(org._id)
         ? { id: String(mainOf(org._id)._id), name: mainOf(org._id).name, licence: { number: mainOf(org._id).licence.number, expiryDate: mainOf(org._id).licence.expiryDate } }
         : null,
+      // The branches this person works at.
+      branches: branchesOf.get(String(org._id)).mine,
       id: String(org._id),
       type: org.type,
       name: org.tradingName || org.legalName,
