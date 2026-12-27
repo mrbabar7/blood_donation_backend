@@ -26,10 +26,10 @@ test("approved blood bank: invite, stock, found by group, held, handed over, rep
 
   // A seeker finds it by blood group and asks for two bags.
   require("../utils/ttlCache").clear();
-  r = await h.call(null, "GET", "/forms/bloodbanks?limit=30&bloodGroup=B-&minLevel=medium");
+  r = await h.call(null, "GET", "/forms/bloodbanks?limit=30&bloodGroup=B-&component=red_cells");
   const found = r.body.data.find((x) => String(x._id) === String(listing._id));
   assert.ok(found, "found by blood group");
-  assert.equal(found.stock.find((s) => s.bloodGroup === "B-").level, "medium");
+  assert.equal(found.availability, "medium");
   const seeker = await h.makeUser({ name: "Sana Seeker" });
   const post = (who, url, body = {}) => h.call(who, "POST", url, body, { "idempotency-key": b.key() });
   r = await post(seeker, "/blood-requests", { branchId: String(found.branchId || branch._id), bloodGroup: "B-", component: "red_cells", units: 2, urgency: "urgent", contactPhone: "0300 1234567", hospital: "Mayo Hospital", consent: true });

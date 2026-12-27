@@ -1,21 +1,25 @@
 const { listDirectory } = require("../../utils/directoryList");
 const BloodBank = require("../../models/bankModel");
 const mongoose = require("mongoose");
-const { PUBLIC_LISTING_FILTER, publicListing } = require("../../services/organizations/listing");
+const { PUBLIC_LISTING_FILTER } = require("../../services/organizations/listing");
 const { withDistance } = require("../../utils/geo");
+const finder = require("../../services/bloodBank/finder");
 
 // Public directory of verified blood banks. Pagination, search and
-// distance handling are shared across all four directories (utils/directoryList.js).
+// distance handling are shared with the other directories (utils/directoryList.js).
+//   bloodGroup, component : banks to try for that blood (see services/bloodBank/finder.js)
+//   openNow=1             : open at this moment
 const getBloodBanks = async (req, res) => {
   try {
+    const extraAnd = await finder.filters(req.query);
     await listDirectory({
       Model: BloodBank,
       key: "bloodbanks",
       baseFilter: { ...PUBLIC_LISTING_FILTER },
       req,
       res,
-      supportsStock: true,
-      toPublic: publicListing,
+      extraAnd,
+      toPublic: (l) => finder.view(l, req.query),
     });
   } catch (err) {
     console.error("Error fetching bloodbanks directory:", err);
@@ -35,11 +39,15 @@ const getBloodBank = async (req, res) => {
     const bank = await BloodBank.findOne({ _id: req.params.id, ...PUBLIC_LISTING_FILTER }).lean();
     if (!bank) return res.status(404).json({ success: false, message: "Blood bank not found." });
     const others = await BloodBank.find({ organizationId: bank.organizationId, _id: { $ne: bank._id }, ...PUBLIC_LISTING_FILTER })
-      .select("name addressDetails location stock stockUpdatedAt open24h openMinutes closeMinutes phone")
+      .select("name addressDetails location stock levels stockUpdatedAt open24h openMinutes closeMinutes operatingDays phone branchId")
       .lean();
     const coords = req.query && req.query.lat !== undefined ? { lat: req.query.lat, lng: req.query.lng } : {};
     const [one] = withDistance([bank], coords);
-    res.json({ success: true, data: publicListing(one), otherBranches: withDistance(others, coords).map(publicListing) });
+    res.json({
+      success: true,
+      data: { ...finder.view(one), services: await finder.services(bank.branchId) },
+      otherBranches: withDistance(others, coords).map((l) => finder.view(l)),
+    });
   } catch (err) {
     console.error("Error fetching blood bank:", err);
     res.status(500).json({ success: false, message: "Server Error: Unable to fetch this blood bank." });
