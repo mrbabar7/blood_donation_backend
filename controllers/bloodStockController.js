@@ -16,8 +16,8 @@ const change = (name, status) =>
 
 exports.overview = handle((req) => stock.overview(req.user, req.params.orgId, { branchId: req.query.branchId || null }));
 exports.batches = handle((req) => {
-  const { branchId, bloodGroup, component, show, page } = req.query;
-  return stock.batches(req.user, req.params.orgId, { branchId, bloodGroup, component, show, page });
+  const { branchId, bloodGroup, component, show, q, page } = req.query;
+  return stock.batches(req.user, req.params.orgId, { branchId, bloodGroup, component, show, q, page });
 });
 exports.batch = handle((req) => stock.batch(req.user, req.params.orgId, req.params.batchId));
 exports.unitHistory = handle((req) => stock.unitHistory(req.user, req.params.orgId, req.params.unitId));

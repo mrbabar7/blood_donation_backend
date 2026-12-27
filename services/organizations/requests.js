@@ -159,6 +159,7 @@ function memberView(r, org, { viewerId } = {}) {
     revision: r.revision,
     organizationId: String(r.organizationId),
     organizationName: orgName(org),
+    organizationType: org ? org.type : "",
     branchId: r.branchId ? String(r.branchId) : null,
     requestedByName: r.requestedByName,
     startedByPlatform: !!r.requestedByAdmin,

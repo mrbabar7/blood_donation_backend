@@ -200,7 +200,10 @@ test("expired bags leave the usable stock at that moment, and the daily job only
   assert.equal(await free(expiryMoment(h.day(2), "18:30").getTime()), 0);
   assert.equal((await stock.overview(user, orgId)).branches[0].totals.expiringSoon, 3);
   await assert.rejects(stock.backToTesting(user, orgId, id, { units: 1 }, { key: b.key(), now: midnight }), { code: "NOT_ENOUGH_UNITS" });
-  assert.equal((await stock.batches(user, orgId, { branchId: bid, now: midnight })).items.length, 1);
+  const listed = async (now, more = {}) => (await stock.batches(user, orgId, { branchId: bid, now, ...more })).items.map((x) => x.id);
+  assert.deepEqual(await listed(midnight), [timed, id], "what just expired comes last, to be taken away");
+  assert.deepEqual(await listed(midnight + 8 * 86400000), [], "and is left out after a week");
+  assert.deepEqual(await listed(midnight, { show: "expiring" }), [timed]);
   assert.equal((await stock.batches(user, orgId, { branchId: bid, now: midnight, show: "all" })).items.length, 2);
 
   // Two servers run the job together.
@@ -211,6 +214,21 @@ test("expired bags leave the usable stock at that moment, and the daily job only
   assert.equal((await stock.history(user, orgId, { branchId: bid })).items[0].byStaff, false);
   assert.ok(timed);
   await b.agrees(bid);
+});
+
+test("batches are found by their reference or a bag number, at that branch only", async (t) => {
+  if (h.skip(t)) return;
+  const { user, orgId, org, branch, bid } = await bank();
+  const second = await b.secondBranch(org, branch);
+  const red = await b.stock(user, orgId, bid, { units: 1, reference: "RC-118 (a)" });
+  const far = await b.stock(user, orgId, bid, { units: 2, expiresOn: h.day(30), bagNumbers: ["W100", "W101"] });
+  await b.stock(user, orgId, second._id, { units: 1, reference: "RC-118 (a)" });
+  const find = async (q, more = "") => (await b.get(user, orgId, `/batches?branchId=${bid}&q=${encodeURIComponent(q)}${more}`)).body.items.map((x) => x.id);
+  assert.deepEqual(await find("rc-118 (A)"), [red]);
+  assert.deepEqual(await find("w101"), [far]);
+  assert.deepEqual(await find("w10", "&bloodGroup=AB-"), []);
+  assert.deepEqual(await find(".*"), []);
+  assert.equal((await b.get(user, orgId, `/batches?branchId=${bid}&q[$ne]=1`)).status, 200);
 });
 
 test("each role does only its own part, at its own branch, in its own bank", async (t) => {
