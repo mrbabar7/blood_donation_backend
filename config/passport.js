@@ -1,6 +1,7 @@
 const passport = require("passport");
 const GoogleStrategy = require("passport-google-oauth20").Strategy;
 const userModel = require("../models/userMode");
+const { cleanEmail } = require("../utils/emailCodes");
 const { sendTemplate } = require("../email-sender/mailer");
 const dotenv = require("dotenv");
 
@@ -23,17 +24,23 @@ passport.use(
     },
     async (accessToken, refreshToken, profile, done) => {
       try {
-        const email = profile.emails[0].value;
+        // Only an address that Google itself has confirmed may find or create an account.
+        const email = cleanEmail(profile.emails?.[0]?.value);
+        const confirmed = profile._json?.email_verified ?? profile.emails?.[0]?.verified;
+        if (!email || (confirmed !== true && confirmed !== "true")) return done(null, false);
 
         let user =
           (await userModel.findOne({ googleId: profile.id })) ||
-          (await userModel.findOne({ email: email }));
+          (await userModel.findOne({ email }));
 
         const googlePhoto = getGooglePhotoUrl(profile);
 
         if (user) {
           let dirty = false;
           if (!user.googleId) {
+            // Nobody had proved this address was theirs, so a password chosen before
+            // now may belong to someone else and must stop working.
+            if (!user.isVerified) user.password = undefined;
             user.googleId = profile.id;
             user.isVerified = true;
             dirty = true;
@@ -49,7 +56,7 @@ passport.use(
 
         user = await userModel.create({
           name: profile.displayName,
-          email: email,
+          email,
           profilePicture: googlePhoto,
           googleId: profile.id,
           authProvider: "google",

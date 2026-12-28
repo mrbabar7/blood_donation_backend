@@ -26,7 +26,7 @@
     "test:authprovider": "node --test tests/authProvider.test.js",
     "test:bloodbank": "node --test tests/bloodStock.db.test.js tests/bloodLevels.db.test.js tests/bloodHolds.db.test.js tests/bloodBankSetup.db.test.js tests/bloodRequests.db.test.js tests/bloodSettings.db.test.js tests/bloodAlerts.db.test.js tests/bloodPrivacy.db.test.js tests/bloodBranches.db.test.js tests/bloodRegistration.db.test.js tests/bloodLicences.db.test.js tests/bloodReport.db.test.js",
     "test:transactions": "node --test tests/transactionSupport.db.test.js",
-    "test:security": "node --test tests/socketSecurity.test.js tests/chatRetention.test.js tests/callAuth.test.js tests/sessionService.test.js",
+    "test:security": "node --test tests/authCodes.db.test.js tests/socketSecurity.test.js tests/chatRetention.test.js tests/callAuth.test.js tests/sessionService.test.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

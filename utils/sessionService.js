@@ -4,6 +4,7 @@ const JWT_SECRET = require("../config/jwtSecret");
 const Session = require("../models/sessionModel");
 const userModel = require("../models/userMode");
 const policy = require("../config/sessionPolicy");
+const { challengeFor } = require("../config/googleSignIn");
 const {
   hashSecret,
   newOpaqueSecret,
@@ -88,12 +89,13 @@ async function startSession(user, req, claims = claimsFor(user)) {
 }
 
 /** Google (mobile): park a pending session, return a one-time code. */
-async function startPendingSession(user, req) {
+async function startPendingSession(user, req, challenge = null) {
   const code = newOpaqueSecret();
   await Session.create({
     userId: user._id,
     refreshTokenHash: null,
     handoffHash: hashSecret(code),
+    handoffChallenge: challenge,
     handoffExpiresAt: new Date(Date.now() + policy.HANDOFF_TTL_MS),
     // Provisional; reset to now + 30d when the code is exchanged.
     expiresAt: new Date(Date.now() + policy.HANDOFF_TTL_MS),
@@ -102,8 +104,11 @@ async function startPendingSession(user, req) {
   return code;
 }
 
-/** Exchange the one-time code for real tokens. Atomic => single use. */
-async function completeHandoff(code, req) {
+/**
+ * Exchange the one-time code for real tokens. Atomic => single use. When the sign-in
+ * started with a challenge, only the app that holds its verifier can use the code.
+ */
+async function completeHandoff(code, req, verifier) {
   if (typeof code !== "string" || code.length < 20 || code.length > 200)
     return null;
   const now = new Date();
@@ -113,6 +118,7 @@ async function completeHandoff(code, req) {
     {
       handoffHash: hashSecret(code),
       handoffExpiresAt: { $gt: now },
+      handoffChallenge: { $in: [null, challengeFor(verifier)] },
       refreshTokenHash: null,
       revokedAt: null,
     },
@@ -123,7 +129,7 @@ async function completeHandoff(code, req) {
         lastUsedAt: now,
         ...clientMeta(req),
       },
-      $unset: { handoffHash: "", handoffExpiresAt: "" },
+      $unset: { handoffHash: "", handoffExpiresAt: "", handoffChallenge: "" },
     },
     { new: true },
   );

@@ -22,6 +22,8 @@ const sessionSchema = new mongoose.Schema(
     // One-time Google hand-off code (hashed) + its expiry. Cleared on use.
     handoffHash: { type: String, default: null, index: true, sparse: true },
     handoffExpiresAt: { type: Date, default: null },
+    // Hash of the secret held by the app that started the sign-in (PKCE).
+    handoffChallenge: { type: String, default: null },
 
     // ABSOLUTE end of the session. Set once; rotation never moves it. Also the
     // TTL index key, so MongoDB deletes dead sessions automatically.

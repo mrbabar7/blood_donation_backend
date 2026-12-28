@@ -4,16 +4,18 @@ const { deriveAuthProvider } = require("../../utils/authProvider");
 const { createNotification } = require("../notificationController");
 const { revokeAllForUser } = require("../../utils/sessionService");
 const { sendingEmail } = require("../../email-sender/emailService");
-const { APP_NAME } = require("../../email-sender/brand");
 const {
   renderOtpEmail,
 } = require("../../email-sender/otpVerificationEmailTemplate");
-const { langFor, rememberLang, sendTemplate, sendToUser } = require("../../email-sender/mailer");
+const { langFor, sendTemplate } = require("../../email-sender/mailer");
+const { cleanEmail, cleanCode, issueCode, useCode, dropCodes } = require("../../utils/emailCodes");
+const { localize } = require("../../utils/localizedMessages");
+const { refuseCode } = require("./codeResponses");
 
 const forgotPassword = async (req, res) => {
   try {
-    const { email } = req.body;
-    const user = await userModel.findOne({ email });
+    const email = cleanEmail(req.body?.email);
+    const user = email && (await userModel.findOne({ email }));
 
     if (!user) {
       return res
@@ -21,11 +23,7 @@ const forgotPassword = async (req, res) => {
         .json({ success: false, message: "No account found with this email" });
     }
 
-    // Generate 6-digit OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    user.otp = otp;
-    user.otpExpires = new Date(Date.now() + 5 * 60 * 1000); // 5 Minutes
-    await user.save();
+    const otp = await issueCode({ userId: user._id, purpose: "reset", email });
 
     const { subject: otpSubject, html } = renderOtpEmail({
       purpose: "reset",
@@ -50,27 +48,25 @@ const forgotPassword = async (req, res) => {
 
 const resetPassword = async (req, res) => {
   try {
-    const { email, otp, newPassword } = req.body;
+    const email = cleanEmail(req.body?.email);
+    const code = cleanCode(req.body?.otp);
+    const newPassword = req.body?.newPassword;
+    if (!email || !code) return refuseCode(req, res);
+
+    // Checked first, so a password that is refused does not use up the code.
+    if (typeof newPassword !== "string" || newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        field: "password",
+        message: localize(req, "passwordTooShort"),
+      });
+    }
+
     const user = await userModel.findOne({ email });
+    if (!user) return refuseCode(req, res);
 
-    // Validate User and OTP
-    if (!user) {
-      return res
-        .status(404)
-        .json({ success: false, message: "User not found" });
-    }
-
-    if (user.otp !== otp) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Invalid OTP code" });
-    }
-
-    if (new Date() > user.otpExpires) {
-      return res
-        .status(400)
-        .json({ success: false, message: "OTP has expired" });
-    }
+    const result = await useCode({ userId: user._id, purpose: "reset", email, code });
+    if (!result.ok) return refuseCode(req, res, result.reason);
 
     // Pin the sign-in method before a password exists: a Google/phone account
     // that recovers via email must not silently become a "manual" account.
@@ -80,12 +76,10 @@ const resetPassword = async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     user.password = await bcrypt.hash(newPassword, salt);
 
-    // Clear OTP fields and any existing session tokens
-    user.otp = undefined;
-    user.otpExpires = undefined;
     user.token = undefined; // Legacy single-token field
 
     await user.save();
+    await dropCodes(user._id);
     // Force logout everywhere: revokes every refresh-token session.
     await revokeAllForUser(user._id, "password_reset");
 
