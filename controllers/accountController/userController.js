@@ -711,7 +711,7 @@ exports.deleteAccount = async (req, res) => {
       });
     }
 
-    const done = await require("../../services/accountDeletion").deleteAccount(user);
+    const done = await require("../../services/accountDeletion").deleteAccount(user, { sessionId: req.sessionId });
     if (!done.ok) {
       const { localize } = require("../../utils/localizedMessages");
       return res.status(409).json({ success: false, code: done.code, cardId: done.cardId, message: localize(req, done.messageKey) });

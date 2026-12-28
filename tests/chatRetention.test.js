@@ -141,6 +141,8 @@ const addRequest = (n, state) => {
   return r._id;
 };
 
+// The support chat is not a conversation between users: it goes with the account that wrote it
+// (services/accountErasure.js).
 test("no hard-delete of chat messages remains anywhere in the server code", () => {
   const offenders = [];
   const walk = (dir) => {
@@ -148,7 +150,7 @@ test("no hard-delete of chat messages remains anywhere in the server code", () =
       if (["node_modules", "tests", ".git"].includes(e.name)) continue;
       const p = path.join(dir, e.name);
       if (e.isDirectory()) walk(p);
-      else if (p.endsWith(".js") && /Message\.(deleteMany|deleteOne|findByIdAndDelete|findOneAndDelete)\(/.test(fs.readFileSync(p, "utf8")))
+      else if (p.endsWith(".js") && /(?<!Support)Message\.(deleteMany|deleteOne|findByIdAndDelete|findOneAndDelete)\(/.test(fs.readFileSync(p, "utf8")))
         offenders.push(path.relative(root, p));
     }
   };
