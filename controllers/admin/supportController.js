@@ -101,7 +101,9 @@ exports.getThread = async (req, res) => {
 
     if (conversation && conversation.unreadByAdmin > 0) {
       await SupportConversation.updateOne({ userId }, { $set: { unreadByAdmin: 0 } });
-      await SupportMessage.updateMany({ userId, senderType: "user", readAt: null }, { $set: { readAt: new Date() } });
+      const readAt = new Date();
+      await SupportMessage.updateMany({ userId, senderType: "user", readAt: null }, { $set: { readAt } });
+      emitToUser(userId, "support_read", { at: readAt });
       emitToAdmins("support:read", { userId: String(userId) });
     }
 
@@ -155,7 +157,7 @@ exports.reply = async (req, res) => {
       userId,
       title: "New reply from support",
       message: text.slice(0, 140),
-      link: "/help-center",
+      link: "/help-center?chat=1",
       emailCopy: false,
     });
     res.status(201).json({ success: true, message, conversation });
@@ -230,7 +232,7 @@ exports.markResolved = async (req, res) => {
       userId,
       title: "Support conversation resolved",
       message: "We've marked your support conversation as resolved. Message us again anytime if you still need help.",
-      link: "/help-center",
+      link: "/help-center?chat=1",
       emailCopy: false,
     });
     await writeAuditLog({ actorId: req.admin._id, actorName: req.admin.name, action: `Marked support conversation resolved`, category: "platform" });
@@ -283,7 +285,7 @@ exports.startConversation = async (req, res) => {
     );
     emitToUser(userId, "support_message", { _id: message._id, senderType: "admin", senderName: req.admin.name, text, createdAt: message.createdAt });
     emitToAdmins("support:new_message", { userId: String(userId), message, conversation, fromAdminId: String(req.admin._id) });
-    createNotification({ userId, title: "Message from support", message: text.slice(0, 140), link: "/help-center", emailCopy: false });
+    createNotification({ userId, title: "Message from support", message: text.slice(0, 140), link: "/help-center?chat=1", emailCopy: false });
     await writeAuditLog({ actorId: req.admin._id, actorName: req.admin.name, action: `Started a support conversation with ${user.name}`, category: "platform" });
     res.status(201).json({ success: true, message, conversation });
   } catch (error) {
