@@ -1,11 +1,11 @@
 const bcrypt = require("bcrypt");
 const userModel = require("../../models/userMode");
 const { sendingEmail } = require("../../email-sender/emailService");
-const { APP_NAME } = require("../../email-sender/brand");
 const {
   renderOtpEmail,
 } = require("../../email-sender/otpVerificationEmailTemplate");
 const { langFor, rememberLang, sendTemplate, sendToUser } = require("../../email-sender/mailer");
+const { issueCode } = require("../../utils/emailCodes");
 const { localize } = require("../../utils/localizedMessages");
 
 const signUp = async (req, res) => {
@@ -33,23 +33,18 @@ const signUp = async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    // 3. OTP Generation (5-minute expiry)
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const otpExpires = new Date(Date.now() + 5 * 60 * 1000);
-
-    // 4. Create User (Unverified Status)
-    await userModel.create({
+    // 3. Create User (Unverified Status)
+    const user = await userModel.create({
       name,
       email,
       password: hashedPassword,
       authProvider: "manual",
-      otp,
-      otpExpires,
       isVerified: false, // Explicitly set false until OTP is verified
       language: langFor(null, req),
     });
 
-    // 5. Email Service
+    // 4. Verification code (5 minutes), sent by email
+    const otp = await issueCode({ userId: user._id, purpose: "verify", email: user.email });
     const { subject, html: htmlContent } = renderOtpEmail({
       purpose: "verify",
       name,
@@ -59,7 +54,7 @@ const signUp = async (req, res) => {
 
     await sendingEmail(email, subject, htmlContent);
 
-    // 6. Response for Expo
+    // 5. Response for Expo
     // We return the email so the app can use it in the 'Verify OTP' fetch call
     res.status(201).json({
       success: true,

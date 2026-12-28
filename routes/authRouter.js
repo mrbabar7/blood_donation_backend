@@ -5,13 +5,13 @@ const {
   authenticateAccessToken,
   extractAccessToken,
   rotateRefreshToken,
-  completeHandoff,
   revokeSession,
   revokeByRefreshToken,
 } = require("../utils/sessionService");
 const { ACCESS_TOKEN_TTL_MS } = require("../config/sessionPolicy");
 const userModel = require("../models/userMode");
 const { rateLimit, identifierKey } = require("../middlewares/rateLimitMiddleware");
+const googleExchange = require("../controllers/authController/googleExchange");
 const login = require("../controllers/authController/logIn");
 const signUp = require("../controllers/authController/signUp");
 const savePushToken = require("../controllers/authController/savePushToken");
@@ -103,30 +103,7 @@ router.post("/refresh", rateLimit({ windowMs: 60000, max: 30 }), async (req, res
 
 // Mobile Google sign-in: the OAuth redirect carries a one-time code (see
 // routes/googleSignup.js); this swaps it for the real tokens.
-router.post("/google/exchange", rateLimit({ windowMs: 60000, max: 20 }), async (req, res) => {
-  try {
-    const result = await completeHandoff(req.body?.code, req);
-    if (!result) {
-      return res.status(401).json({ success: false, code: "HANDOFF_INVALID", message: "Sign-in link expired. Please try again." });
-    }
-    const { user } = result;
-    res.status(200).json({
-      success: true,
-      token: result.token,
-      refreshToken: result.refreshToken,
-      sessionExpiresAt: result.sessionExpiresAt,
-      user: {
-        userId: user._id,
-        name: user.name,
-        email: user.email,
-        profilePicture: user.profilePicture || "",
-      },
-    });
-  } catch (err) {
-    console.error("Google exchange error:", err.message);
-    res.status(500).json({ success: false, message: "Could not complete sign-in" });
-  }
-});
+router.post("/google/exchange", rateLimit({ windowMs: 60000, max: 20 }), googleExchange);
 
 // Revokes the server-side session. Works for mobile (Bearer and/or the
 // refreshToken in the body — the latter still works after the access token has

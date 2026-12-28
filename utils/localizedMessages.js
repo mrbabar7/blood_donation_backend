@@ -56,13 +56,13 @@ const messages = {
     en: "User not found",
     ur: "صارف نہیں ملا",
   },
-  invalidOtp: {
-    en: "Invalid OTP",
-    ur: "غلط OTP",
+  tooManyCodeAttempts: {
+    en: "Too many incorrect attempts. Please request a new code.",
+    ur: "بہت زیادہ غلط کوششیں ہوئیں۔ براہ کرم نیا کوڈ منگوائیں۔",
   },
-  otpExpired: {
-    en: "OTP Expired",
-    ur: "OTP کی میعاد ختم ہو گئی",
+  emailAlreadyVerified: {
+    en: "This email is already verified. Please sign in.",
+    ur: "اس ای میل کی تصدیق ہو چکی ہے۔ براہ کرم سائن ان کریں۔",
   },
   accountVerifiedSuccess: {
     en: "Account verified successfully!",

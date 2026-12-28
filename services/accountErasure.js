@@ -251,6 +251,7 @@ async function removeOwn(person) {
     model("availabilitySubscriptionModel").deleteMany({ $or: [{ seekerId: userId }, ...(person.donorId ? [{ donorId: person.donorId }] : [])] }),
     model("idempotencyKeyModel").deleteMany({ userId }),
     model("sendLimitModel").deleteMany({ userId }),
+    model("emailCodeModel").deleteMany({ userId }),
     person.phone && model("phoneOtpModel").deleteMany({ phone: person.phone }),
     person.email && model("emailLogModel").deleteMany({ to: person.email }),
   ]);

@@ -41,6 +41,7 @@ const match = (doc, filter) =>
     const v = doc[k];
     if (cond && typeof cond === "object" && !(cond instanceof Date) && !(typeof cond.toHexString === "function")) {
       if ("$gt" in cond) return v > cond.$gt;
+      if ("$in" in cond) return cond.$in.some((x) => (x === null ? v === null || v === undefined : String(v) === String(x)));
       if ("$ne" in cond) return String(v) !== String(cond.$ne);
     }
     if (cond === null) return v === null || v === undefined;

@@ -1,43 +1,41 @@
 const { sendingEmail } = require("../../email-sender/emailService");
-const { APP_NAME } = require("../../email-sender/brand");
-const {
-  renderOtpEmail,
-} = require("../../email-sender/otpVerificationEmailTemplate");
-const { langFor, rememberLang, sendTemplate, sendToUser } = require("../../email-sender/mailer");
+const { renderOtpEmail } = require("../../email-sender/otpVerificationEmailTemplate");
+const { langFor, rememberLang, sendTemplate } = require("../../email-sender/mailer");
 const userModel = require("../../models/userMode");
 const { createNotification } = require("../notificationController");
 const { startSession } = require("../../utils/sessionService");
 const { ACCESS_TOKEN_TTL_MS } = require("../../config/sessionPolicy");
 const { localize } = require("../../utils/localizedMessages");
+const { cleanEmail, cleanCode, issueCode, useCode } = require("../../utils/emailCodes");
+const { refuseCode } = require("./codeResponses");
 
+// Confirms the address of a new account and signs it in. An account that is already
+// confirmed signs in with its password, never here.
 const verifyOTP = async (req, res) => {
   try {
-    const { email, otp } = req.body;
+    const email = cleanEmail(req.body?.email);
+    const code = cleanCode(req.body?.otp);
+    if (!email || !code) return refuseCode(req, res);
+
     const user = await userModel.findOne({ email });
+    if (!user || user.isVerified) return refuseCode(req, res);
 
-    if (!user) {
-      return res
-        .status(404)
-        .json({ success: false, message: localize(req, "userNotFound") });
+    const result = await useCode({ userId: user._id, purpose: "verify", email, code });
+    if (!result.ok) return refuseCode(req, res, result.reason);
+
+    if (user.isBanned) {
+      return res.status(403).json({
+        success: false,
+        code: "ACCOUNT_SUSPENDED",
+        message: "This account has been suspended. Contact support.",
+      });
     }
 
-    if (user.otp !== otp) {
-      return res.status(400).json({ success: false, message: localize(req, "invalidOtp") });
-    }
-
-    if (new Date() > user.otpExpires) {
-      return res.status(400).json({ success: false, message: localize(req, "otpExpired") });
-    }
-
-    // Update User Status
     user.isVerified = true;
-    user.otp = undefined;
-    user.otpExpires = undefined;
-
+    rememberLang(user, req);
     await user.save();
 
     // Welcome email (fire-and-forget — never blocks or breaks verification).
-    rememberLang(user, req);
     sendTemplate(user.email, "welcome", { name: user.name }, langFor(user, req));
     createNotification({
       userId: user._id,
@@ -82,8 +80,8 @@ const verifyOTP = async (req, res) => {
 
 const resendOTP = async (req, res) => {
   try {
-    const { email } = req.body;
-    const user = await userModel.findOne({ email });
+    const email = cleanEmail(req.body?.email);
+    const user = email && (await userModel.findOne({ email }));
 
     if (!user) {
       return res
@@ -91,15 +89,19 @@ const resendOTP = async (req, res) => {
         .json({ success: false, message: localize(req, "userNotFound") });
     }
 
-    const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    user.otp = newOtp;
-    user.otpExpires = new Date(Date.now() + 5 * 60 * 1000);
-    await user.save();
+    if (user.isVerified) {
+      return res.status(400).json({
+        success: false,
+        code: "ALREADY_VERIFIED",
+        message: localize(req, "emailAlreadyVerified"),
+      });
+    }
 
+    const code = await issueCode({ userId: user._id, purpose: "verify", email });
     const { subject, html: htmlContent } = renderOtpEmail({
       purpose: "resend",
       name: user.name,
-      code: newOtp,
+      code,
       lang: langFor(user, req),
     });
 

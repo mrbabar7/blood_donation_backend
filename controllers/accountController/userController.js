@@ -13,6 +13,8 @@ const { langFor, sendTemplate } = require("../../email-sender/mailer");
 const { createNotification } = require("../notificationController");
 const { resolveImageField, ImageUploadError } = require("../../utils/imageUpload");
 const smsService = require("../../utils/smsService");
+const { cleanEmail, cleanCode, newCode, storeCode, useCode } = require("../../utils/emailCodes");
+const { refuseCode } = require("../authController/codeResponses");
 const { deriveAuthProvider, canChangePassword, linkedProviders } = require("../../utils/authProvider");
 
 // Same shape check as phone sign-in (authController/phoneAuthController.js);
@@ -28,7 +30,7 @@ exports.getUserProfile = async (req, res) => {
   try {
     const userId = req.user.id || req.user._id;
     // Password hash is read only to derive eligibility; it is never returned.
-    const user = await userModel.findById(userId).select("-emailChangeOtp");
+    const user = await userModel.findById(userId);
 
     if (!user) {
       return res
@@ -125,7 +127,7 @@ exports.updatePersonalInfo = async (req, res) => {
 
     const updatedUser = await userModel
       .findByIdAndUpdate(userId, updateOperation, { new: true })
-      .select("-password -emailChangeOtp");
+      .select("-password");
 
     // Sync in Donor document if exists (Donor's name field is `fullName`,
     // not `name` — was previously written as `name`, which the Donor schema
@@ -174,7 +176,7 @@ exports.updateProfilePicture = async (req, res) => {
 
     const updatedUser = await userModel
       .findByIdAndUpdate(userId, { profilePicture: resolvedImage }, { new: true })
-      .select("-password -emailChangeOtp");
+      .select("-password");
 
     return res.status(200).json({
       success: true,
@@ -449,12 +451,9 @@ exports.requestEmailChange = async (req, res) => {
         .json({ success: false, message: "New email address is required." });
     }
 
-    const formattedEmail = newEmail.trim().toLowerCase();
-
-    // Basic format check so we never generate/send an OTP for something
-    // that isn't a valid email address in the first place.
-    const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!EMAIL_REGEX.test(formattedEmail)) {
+    // Never send a code for something that isn't an email address in the first place.
+    const formattedEmail = cleanEmail(newEmail);
+    if (!formattedEmail) {
       return res.status(400).json({
         success: false,
         message: "Please enter a valid email address.",
@@ -479,8 +478,7 @@ exports.requestEmailChange = async (req, res) => {
     }
 
     // Generate 6-digit OTP (5-min expiration)
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expires = new Date(Date.now() + 5 * 60 * 1000);
+    const otp = newCode();
 
     // Send BEFORE persisting: if the mail server rejects/fails, the account
     // is left exactly as it was (no dangling pendingEmail/OTP the user could
@@ -505,9 +503,8 @@ exports.requestEmailChange = async (req, res) => {
     }
 
     user.pendingEmail = formattedEmail;
-    user.emailChangeOtp = otp;
-    user.emailChangeOtpExpires = expires;
     await user.save();
+    await storeCode({ userId: user._id, purpose: "emailChange", email: formattedEmail, code: otp });
 
     return res.status(200).json({
       success: true,
@@ -537,7 +534,7 @@ exports.resendEmailChangeOtp = async (req, res) => {
       });
     }
 
-    const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    const newOtp = newCode();
     const userName = user.fullName || user.name || "User";
     const { subject, html: htmlContent } = renderOtpEmail({
       purpose: "emailChange",
@@ -558,9 +555,7 @@ exports.resendEmailChangeOtp = async (req, res) => {
       });
     }
 
-    user.emailChangeOtp = newOtp;
-    user.emailChangeOtpExpires = new Date(Date.now() + 5 * 60 * 1000);
-    await user.save();
+    await storeCode({ userId: user._id, purpose: "emailChange", email: user.pendingEmail, code: newOtp });
 
     return res.status(200).json({
       success: true,
@@ -580,7 +575,7 @@ exports.resendEmailChangeOtp = async (req, res) => {
 exports.verifyEmailChange = async (req, res) => {
   try {
     const userId = req.user.id || req.user._id;
-    const { otp } = req.body;
+    const otp = cleanCode(req.body?.otp);
 
     if (!otp) {
       return res
@@ -589,31 +584,15 @@ exports.verifyEmailChange = async (req, res) => {
     }
 
     const user = await userModel.findById(userId);
-    if (!user || !user.pendingEmail || !user.emailChangeOtp) {
+    if (!user || !user.pendingEmail) {
       return res.status(400).json({
         success: false,
         message: "No pending email change request found. Please request again.",
       });
     }
 
-    if (new Date() > user.emailChangeOtpExpires) {
-      user.pendingEmail = undefined;
-      user.emailChangeOtp = undefined;
-      user.emailChangeOtpExpires = undefined;
-      await user.save();
-
-      return res.status(400).json({
-        success: false,
-        message: "OTP has expired. Please request a new email change.",
-      });
-    }
-
-    if (user.emailChangeOtp !== otp.trim()) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid OTP code provided. Please try again.",
-      });
-    }
+    const result = await useCode({ userId: user._id, purpose: "emailChange", email: user.pendingEmail, code: otp });
+    if (!result.ok) return refuseCode(req, res, result.reason);
 
     const updatedEmail = user.pendingEmail;
     const previousEmail = user.email;
@@ -627,8 +606,6 @@ exports.verifyEmailChange = async (req, res) => {
     });
     if (stillAvailable) {
       user.pendingEmail = undefined;
-      user.emailChangeOtp = undefined;
-      user.emailChangeOtpExpires = undefined;
       await user.save();
 
       return res.status(400).json({
@@ -640,8 +617,6 @@ exports.verifyEmailChange = async (req, res) => {
 
     user.email = updatedEmail;
     user.pendingEmail = undefined;
-    user.emailChangeOtp = undefined;
-    user.emailChangeOtpExpires = undefined;
     await user.save();
 
     // Sync email in Donor record if present

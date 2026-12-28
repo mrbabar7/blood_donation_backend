@@ -13,8 +13,6 @@ const userSchema = new mongoose.Schema(
     // accounts have no value and are derived - see utils/authProvider.js.
     authProvider: { type: String, enum: ["google", "manual", "phone"], default: undefined },
     profilePicture: { type: String, default: "" },
-    otp: { type: String },
-    otpExpires: { type: Date },
     isVerified: { type: Boolean, default: false },
     token: { type: String, default: null },
     pushToken: { type: String, default: null },
@@ -53,8 +51,6 @@ const userSchema = new mongoose.Schema(
       lastDonationDate: { type: Date, default: null },
     },
     pendingEmail: { type: String, default: null },
-    emailChangeOtp: { type: String, default: null },
-    emailChangeOtpExpires: { type: Date, default: null },
     // Notification preferences screen (Profile > Notification preferences).
     // Every category defaults to the design's initial state; a missing field on
     // an older document falls back to these same defaults when read, so no

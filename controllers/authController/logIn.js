@@ -3,11 +3,11 @@ const { startSession } = require("../../utils/sessionService");
 const { ACCESS_TOKEN_TTL_MS } = require("../../config/sessionPolicy");
 const userModel = require("../../models/userMode");
 const { sendingEmail } = require("../../email-sender/emailService");
-const { APP_NAME } = require("../../email-sender/brand");
 const {
   renderOtpEmail,
 } = require("../../email-sender/otpVerificationEmailTemplate");
 const { langFor, rememberLang, sendLoginAlert, sendTemplate, sendToUser } = require("../../email-sender/mailer");
+const { issueCode } = require("../../utils/emailCodes");
 const { localize } = require("../../utils/localizedMessages");
 
 const login = async (req, res) => {
@@ -42,12 +42,19 @@ const login = async (req, res) => {
       });
     }
 
-    // 3. Verification check (Sending OTP)
+    // 3. Password check, before anything is sent to the address
+    const isPassEqual = !!user.password && (await bcrypt.compare(password, user.password));
+    if (!isPassEqual) {
+      return res.status(403).json({
+        success: false,
+        field: "password",
+        message: localize(req, "invalidPassword"),
+      });
+    }
+
+    // 4. Verification check (Sending OTP)
     if (!user.isVerified) {
-      const otp = Math.floor(100000 + Math.random() * 900000).toString();
-      user.otp = otp;
-      user.otpExpires = new Date(Date.now() + 5 * 60 * 1000);
-      await user.save();
+      const otp = await issueCode({ userId: user._id, purpose: "verify", email: user.email });
 
       const { subject: otpSubject, html: htmlContent } = renderOtpEmail({
         purpose: "verify",
@@ -62,16 +69,6 @@ const login = async (req, res) => {
         success: false,
         message: localize(req, "emailNotVerifiedOtpSent"),
         notVerified: true,
-      });
-    }
-
-    // 4. Password check
-    const isPassEqual = await bcrypt.compare(password, user.password);
-    if (!isPassEqual) {
-      return res.status(403).json({
-        success: false,
-        field: "password",
-        message: localize(req, "invalidPassword"),
       });
     }
 
