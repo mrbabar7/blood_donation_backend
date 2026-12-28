@@ -374,7 +374,7 @@ test("an address keeps its place on the map only while its text stays the same",
     const at = { latitude: 31.5, longitude: 74.3 };
     assert.deepEqual(await put({ city: "Lahore", coords: at }), { province: "Punjab", city: "Lahore", coords: at });
     assert.deepEqual(await put({ city: "Multan" }), { province: "Punjab", city: "Multan", coords: { latitude: null, longitude: null } });
-    assert.deepEqual(await put({ phone: "0300", user: "someone-else", isPrimary: true }), { phone: "0300" });
+    assert.deepEqual(await put({ phone: "03001234567", user: "someone-else", isPrimary: true }), { phone: "03001234567" });
     assert.deepEqual((await put({ addressLine: "2 Road", coords: { latitude: 200, longitude: "a" } })).coords, { latitude: null, longitude: null });
   } finally {
     [Address.findOneAndUpdate, Address.findOne] = keep;
