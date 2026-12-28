@@ -1,4 +1,3 @@
-const bcrypt = require("bcrypt");
 const userModel = require("../../models/userMode");
 const { deriveAuthProvider } = require("../../utils/authProvider");
 const { createNotification } = require("../notificationController");
@@ -9,6 +8,8 @@ const {
 } = require("../../email-sender/otpVerificationEmailTemplate");
 const { langFor, sendTemplate } = require("../../email-sender/mailer");
 const { cleanEmail, cleanCode, issueCode, useCode, dropCodes } = require("../../utils/emailCodes");
+const { hashPassword } = require("../../utils/passwords");
+const { newPasswordProblem } = require("../../utils/accountRules");
 const { localize } = require("../../utils/localizedMessages");
 const { refuseCode } = require("./codeResponses");
 
@@ -54,11 +55,12 @@ const resetPassword = async (req, res) => {
     if (!email || !code) return refuseCode(req, res);
 
     // Checked first, so a password that is refused does not use up the code.
-    if (typeof newPassword !== "string" || newPassword.length < 6) {
+    const problem = newPasswordProblem(newPassword);
+    if (problem) {
       return res.status(400).json({
         success: false,
         field: "password",
-        message: localize(req, "passwordTooShort"),
+        message: localize(req, problem),
       });
     }
 
@@ -73,8 +75,7 @@ const resetPassword = async (req, res) => {
     if (!user.authProvider) user.authProvider = deriveAuthProvider(user);
 
     // Securely hash the new password
-    const salt = await bcrypt.genSalt(10);
-    user.password = await bcrypt.hash(newPassword, salt);
+    user.password = await hashPassword(newPassword);
 
     user.token = undefined; // Legacy single-token field
 

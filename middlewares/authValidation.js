@@ -1,63 +1,36 @@
 const Joi = require("joi");
+const { cleanEmail } = require("../utils/emailCodes");
+const { cleanName, nameProblem, newPasswordProblem } = require("../utils/accountRules");
+const { localize } = require("../utils/localizedMessages");
+
+const refuse = (req, res, field, key) =>
+  res.status(400).json({ success: false, field, message: localize(req, key) });
+
+// A new address must also end in a domain that exists, which catches most typing mistakes
+const newEmail = (value) => {
+  const email = cleanEmail(value);
+  return email && !Joi.string().email().validate(email).error ? email : null;
+};
 
 const validateSignup = (req, res, next) => {
-  const signUpObject = Joi.object({
-    name: Joi.string().min(5).max(20).required().messages({
-      "string.empty": "Username is required",
-      "string.min": "Name must have at least 5 characters.",
-      "string.max": "Name must not exceed 20 characters.",
-      "any.required": "Username is required",
-    }),
-
-    email: Joi.string().email().required().messages({
-      "string.empty": "Email is required",
-      "string.email": "Please provide a valid email address",
-      "any.required": "Email is required",
-    }),
-    // Increased to 6 to match your signUp.js logic
-    password: Joi.string().min(6).max(12).required().messages({
-      "string.empty": "Password is required",
-      "string.min": "Password must be at least 6 characters long",
-      "string.max": "Password must not exceed 12 characters",
-      "any.required": "Password is required",
-    }),
-  });
-
-  const { error } = signUpObject.validate(req.body);
-  if (error) {
-    // Changed status to 400 (Standard for Validation Errors)
-    return res.status(400).json({
-      success: false,
-      field: error.details[0].path[0],
-      message: error.details[0].message,
-    });
-  }
+  const { name, email, password } = req.body || {};
+  const badName = nameProblem(name);
+  if (badName) return refuse(req, res, "name", badName);
+  const address = newEmail(email);
+  if (!address) return refuse(req, res, "email", "emailInvalid");
+  const badPassword = newPasswordProblem(password);
+  if (badPassword) return refuse(req, res, "password", badPassword);
+  req.body = { name: cleanName(name), email: address, password };
   next();
 };
 
+// Says nothing about the length of the password: it may be older than today's rules
 const validateLogin = (req, res, next) => {
-  const logInObject = Joi.object({
-    email: Joi.string().email().required().messages({
-      "string.empty": "Email is required",
-      "string.email": "Please provide a valid email address",
-      "any.required": "Email is required",
-    }),
-    password: Joi.string().min(4).max(12).required().messages({
-      "string.empty": "Password is required",
-      "string.min": "Password must be at least 4 characters long",
-      "string.max": "Password must not exceed 12 characters",
-      "any.required": "Password is required",
-    }),
-  });
-
-  const { error } = logInObject.validate(req.body);
-  if (error) {
-    return res.status(400).json({
-      success: false,
-      field: error.details[0].path[0],
-      message: error.details[0].message,
-    });
-  }
+  const { email, password } = req.body || {};
+  const address = cleanEmail(email);
+  if (!address) return refuse(req, res, "email", "emailInvalid");
+  if (typeof password !== "string" || !password) return refuse(req, res, "password", "passwordRequired");
+  req.body = { ...req.body, email: address, password };
   next();
 };
 

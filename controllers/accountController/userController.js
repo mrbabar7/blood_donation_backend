@@ -1,6 +1,5 @@
 const userModel = require("../../models/userMode"); // Adjust path if model name is userModel or userMode
 const { Donor } = require("../../models/formModel");
-const bcrypt = require("bcryptjs");
 const { revokeAllForUser } = require("../../utils/sessionService");
 
 // Import your existing email service and template
@@ -15,6 +14,9 @@ const { resolveImageField, ImageUploadError } = require("../../utils/imageUpload
 const smsService = require("../../utils/smsService");
 const { cleanEmail, cleanCode, newCode, storeCode, useCode } = require("../../utils/emailCodes");
 const { refuseCode } = require("../authController/codeResponses");
+const { hashPassword, checkPassword } = require("../../utils/passwords");
+const { cleanName, nameProblem, newPasswordProblem } = require("../../utils/accountRules");
+const { localize } = require("../../utils/localizedMessages");
 const { deriveAuthProvider, canChangePassword, linkedProviders } = require("../../utils/authProvider");
 
 // Same shape check as phone sign-in (authController/phoneAuthController.js);
@@ -77,12 +79,11 @@ exports.getUserProfile = async (req, res) => {
 exports.updatePersonalInfo = async (req, res) => {
   try {
     const userId = req.user.id || req.user._id;
-    const { fullName, phone } = req.body;
-
-    if (!fullName) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Full Name is required." });
+    const { phone } = req.body;
+    const fullName = cleanName(req.body.fullName);
+    const badName = nameProblem(fullName);
+    if (badName) {
+      return res.status(400).json({ success: false, field: "fullName", message: localize(req, badName) });
     }
 
     // The mobile number is identity data: it can only be CHANGED through the
@@ -223,24 +224,21 @@ exports.changePassword = async (req, res) => {
       });
     }
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({
-        success: false,
-        message: "New password must be at least 6 characters long.",
-      });
+    const problem = newPasswordProblem(newPassword);
+    if (problem) {
+      return res.status(400).json({ success: false, field: "newPassword", message: localize(req, problem) });
     }
 
-    const isMatch = await bcrypt.compare(currentPassword, user.password);
+    const isMatch = await checkPassword(currentPassword, user.password);
     if (!isMatch) {
       return res.status(400).json({
         success: false,
         field: "currentPassword",
-        message: "Incorrect current password.",
+        message: localize(req, "currentPasswordWrong"),
       });
     }
 
-    const salt = await bcrypt.genSalt(10);
-    user.password = await bcrypt.hash(newPassword, salt);
+    user.password = await hashPassword(newPassword);
     await user.save();
 
     // Security event: every OTHER device is signed out; this one stays signed in.
@@ -678,7 +676,7 @@ exports.deleteAccount = async (req, res) => {
         .json({ success: false, message: "User not found." });
     }
 
-    const isMatch = await bcrypt.compare(password, user.password);
+    const isMatch = await checkPassword(password, user.password);
     if (!isMatch) {
       return res.status(400).json({
         success: false,
@@ -688,7 +686,6 @@ exports.deleteAccount = async (req, res) => {
 
     const done = await require("../../services/accountDeletion").deleteAccount(user, { sessionId: req.sessionId });
     if (!done.ok) {
-      const { localize } = require("../../utils/localizedMessages");
       return res.status(409).json({ success: false, code: done.code, cardId: done.cardId, message: localize(req, done.messageKey) });
     }
 
