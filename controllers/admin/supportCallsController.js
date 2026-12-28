@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 const SupportCall = require("../../models/supportCallModel");
 const User = require("../../models/userMode");
 const { buildIceConfig } = require("../../services/iceConfigService");
-const { agentsOnline } = require("../../services/supportCallService");
+const { agentsOnline } = require("../../services/supportAvailability");
 const { createNotification } = require("../notificationController");
 const { writeAuditLog } = require("./auditLogController");
 

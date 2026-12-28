@@ -12,6 +12,9 @@ const adminSchema = new mongoose.Schema(
     // support_agent) or the key of a custom role (models/roleModel.js).
     role: { type: String, default: "support_agent", trim: true },
     status: { type: String, enum: ["active", "invited", "disabled"], default: "invited" },
+    // The agent's own choice for support calls. Busy is never stored: it is worked out from
+    // the call they are on (services/supportAvailability.js).
+    supportStatus: { type: String, enum: ["available", "away"], default: "available" },
     invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
     lastLoginAt: { type: Date, default: null },
     // 2FA (TOTP) — totpSecret is only set once the admin has verified a code

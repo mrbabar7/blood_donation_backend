@@ -252,7 +252,7 @@ const initSocket = (server) => {
     // ACTIVE admin joins the private `admins` room — everything staff-only
     // (new support messages, live counters) is emitted to that room, so no
     // consumer socket can ever receive it.
-    socket.on("admin_join", async (token) => {
+    socket.on("admin_join", async (token, client) => {
       try {
         // Only a socket that authenticated as an admin in the handshake may
         // join staff rooms, and only as that same admin.
@@ -261,19 +261,20 @@ const initSocket = (server) => {
         if (!decoded || !decoded.isAdmin || !decoded.adminId) return;
         if (String(decoded.adminId) !== socket.data.verifiedAdminId) return;
         const Admin = require("../models/adminModel");
-        const admin = await Admin.findById(decoded.adminId).select("name status role");
+        const admin = await Admin.findById(decoded.adminId).select("name status role supportStatus");
         if (!admin || admin.status !== "active") return;
         socket.join(ADMIN_ROOM);
         socket.data.adminId = String(admin._id);
         socket.data.adminName = admin.name;
+        socket.data.adminSessionId = decoded.sessionId ? String(decoded.sessionId) : "";
         // Staff with the "support_calls" permission can receive in-app support calls.
         const { permissionsFor, ensureRolesFresh } = require("../config/adminPermissions");
         await ensureRolesFresh();
         socket.data.canTakeCalls = permissionsFor(admin.role).includes("support_calls");
         // Permission-scoped rooms: admin notifications are only delivered to staff allowed to see them.
         permissionsFor(admin.role).forEach((perm) => socket.join(ADMIN_PERM_ROOM_PREFIX + perm));
-        socket.data.available = true;
-        socket.emit("admin_joined", { adminId: String(admin._id), name: admin.name, canTakeCalls: !!socket.data.canTakeCalls });
+        const support = await require("./supportCallService").agentJoined(socket, admin, client);
+        socket.emit("admin_joined", { adminId: String(admin._id), name: admin.name, canTakeCalls: !!socket.data.canTakeCalls, ...support });
       } catch (_) {
         // Bad/expired token: stay silent, the socket simply isn't an admin socket.
       }
