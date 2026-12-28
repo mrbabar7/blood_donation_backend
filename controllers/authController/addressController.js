@@ -3,6 +3,7 @@ const Address = require("../../models/addressModel");
 const { validCoord } = require("../../utils/geo");
 const { checkPlace, isUnreadableAddress } = require("../../services/places");
 const { localize } = require("../../utils/localizedMessages");
+const { validatePhone } = require("../../utils/phone");
 
 /** The place of the address on the map, or empty: it is never kept from another address. */
 const coordsOf = (body) => {
@@ -11,7 +12,7 @@ const coordsOf = (body) => {
 };
 const sourceOf = (body) => (["live", "manual"].includes(body.source) ? body.source : null);
 const refuse = (req, res, field) =>
-  res.status(400).json({ success: false, field, message: localize(req, { province: "provinceNotListed", city: "cityNotListed", addressLine: "addressNotReadable" }[field]) });
+  res.status(400).json({ success: false, field, message: localize(req, { province: "provinceNotListed", city: "cityNotListed", addressLine: "addressNotReadable", phone: "phoneNotValid" }[field]) });
 const EDITABLE = ["fullName", "phone", "province", "city", "addressLine"];
 
 // 1. Add New Address
@@ -28,15 +29,10 @@ exports.addAddress = async (req, res) => {
       });
     }
 
+    if (validatePhone(phone).error) return refuse(req, res, "phone");
     const place = await checkPlace(province, city);
     if (!place.ok) return refuse(req, res, place.field);
     if (isUnreadableAddress(addressLine)) return refuse(req, res, "addressLine");
-
-    // Demote all existing user addresses from being primary
-    await Address.updateMany(
-      { user: req.user.id },
-      { $set: { isPrimary: false } },
-    );
 
     // Create new address and mark it as primary automatically
     const newAddress = new Address({
@@ -52,6 +48,11 @@ exports.addAddress = async (req, res) => {
     });
 
     await newAddress.save();
+    // The others only once this one is kept: a failed save must not leave the person without a primary
+    await Address.updateMany(
+      { user: req.user.id, _id: { $ne: newAddress._id } },
+      { $set: { isPrimary: false } },
+    );
 
     res.status(201).json({
       success: true,
@@ -180,10 +181,11 @@ exports.updateAddress = async (req, res) => {
     const body = req.body || {};
     const set = Object.fromEntries(EDITABLE.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
     // An address saved before the list changed can still have its other parts edited
-    if (set.province !== undefined || set.city !== undefined || set.addressLine !== undefined) {
-      const current = await Address.findOne({ _id: id, user: req.user.id }).select("province city addressLine").lean();
+    if (set.province !== undefined || set.city !== undefined || set.addressLine !== undefined || set.phone !== undefined) {
+      const current = await Address.findOne({ _id: id, user: req.user.id }).select("province city addressLine phone").lean();
       if (!current) return res.status(404).json({ success: false, message: "Address record not found or unauthorized." });
       const next = { ...current, ...set };
+      if (next.phone !== current.phone && validatePhone(next.phone).error) return refuse(req, res, "phone");
       if (next.province !== current.province || next.city !== current.city) {
         const place = await checkPlace(next.province, next.city);
         if (!place.ok) return refuse(req, res, place.field);

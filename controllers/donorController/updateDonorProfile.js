@@ -2,6 +2,18 @@ const { Donor } = require("../../models/formModel");
 const { recheckDonorAlerts } = require("../../services/availabilityAlerts");
 const { checkPlace } = require("../../services/places");
 const { localize } = require("../../utils/localizedMessages");
+const { validatePhone } = require("../../utils/phone");
+
+const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+
+/** The first of these answers that is changed to something not allowed; one saved earlier may stay as it is. */
+function wrongAnswer(donor, sent) {
+  const changed = (k) => sent[k] !== undefined && sent[k] !== donor[k];
+  if (changed("fullName") && !(typeof sent.fullName === "string" && sent.fullName.trim())) return { field: "fullName", text: "fullNameNeeded" };
+  if (changed("mobileNumber") && validatePhone(sent.mobileNumber).error) return { field: "mobileNumber", text: "phoneNotValid" };
+  if (changed("bloodType") && !BLOOD_GROUPS.includes(sent.bloodType)) return { field: "bloodType", text: "bloodGroupNotListed" };
+  return null;
+}
 
 exports.updateDonorProfile = async (req, res) => {
   try {
@@ -15,6 +27,8 @@ exports.updateDonorProfile = async (req, res) => {
     }
 
     const updatedData = req.body;
+    const wrong = wrongAnswer(donor, updatedData);
+    if (wrong) return res.status(400).json({ success: false, field: wrong.field, message: localize(req, wrong.text) });
     const today = new Date();
     const nextAvailable = donor.nextAvailableDate
       ? new Date(donor.nextAvailableDate)

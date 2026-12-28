@@ -117,12 +117,12 @@ test("updating: no partial or wrong place, and an old address stays editable", a
   const user = { id: String(oid()) };
   const old = await Address.create({ ...line, user: user.id, city: "Old Name", coords: { latitude: 30.9, longitude: 73.6 } });
   const put = (body) => run(address.updateAddress, { user, params: { id: String(old._id) }, body });
-  assert.equal((await put({ ...line, city: "Old Name", phone: "0311" })).status, 200);
+  assert.equal((await put({ ...line, city: "Old Name", phone: "03111234567" })).status, 200);
   assert.equal((await put({ city: "Karachi" })).status, 400);
   assert.equal((await Address.findById(old._id)).city, "Old Name");
   const moved = await put({ province: "Sindh", city: "Karachi", addressLine: "Block 5, Clifton", source: "manual" });
   assert.deepEqual([moved.body.data.province, moved.body.data.city, moved.body.data.source, moved.body.data.coords], ["Sindh", "Karachi", "manual", { latitude: null, longitude: null }]);
-  assert.equal((await put({ phone: "0322" })).body.data.source, "manual");
+  assert.equal((await put({ phone: "03221234567" })).body.data.source, "manual");
   assert.equal((await run(address.updateAddress, { user: { id: String(oid()) }, params: { id: String(old._id) }, body: line })).status, 404);
 });
 
@@ -140,4 +140,53 @@ test("a donor: the same rule, and a position never stays from another place", as
   assert.equal((await put({ province: "Sindh", district: "Karachi" })).status, 200);
   const saved = await Donor.findOne({ userId: user.id });
   assert.deepEqual([saved.district, saved.location.latitude, saved.geo?.coordinates?.length ?? 0], ["Karachi", null, 0]);
+});
+
+test("a phone number must look like one, and a refused address leaves the primary one alone", async (t) => {
+  if (skip(t)) return;
+  await reset();
+  const user = { id: String(oid()) };
+  const add = (over) => run(address.addAddress, { user, body: { ...line, ...over } });
+  const first = (await add({})).body.data._id;
+  for (const phone of ["0311", "call me", "+92 "]) {
+    const r = await add({ phone });
+    assert.deepEqual([r.status, r.body.field], [400, "phone"], phone);
+  }
+  assert.equal((await Address.findById(first)).isPrimary, true);
+  const second = (await add({ phone: "+92 300 1234567" })).body.data._id;
+  assert.deepEqual((await Address.find({ user: user.id, isPrimary: true })).map((a) => String(a._id)), [second]);
+  const put = (body) => run(address.updateAddress, { user, params: { id: first }, body });
+  assert.equal((await put({ phone: "12" })).body.field, "phone");
+  // Saved before this rule: its other parts can still be edited
+  await Address.updateOne({ _id: first }, { $set: { phone: "0311" } });
+  assert.equal((await put({ ...line, phone: "0311", fullName: "Ali B" })).status, 200);
+});
+
+test("a new address that can't be stored doesn't take the primary mark from the others", async (t) => {
+  if (skip(t)) return;
+  await reset();
+  const user = { id: String(oid()) };
+  const add = () => run(address.addAddress, { user, body: line });
+  const first = (await add()).body.data._id;
+  t.mock.method(Address.prototype, "save", async () => { throw new Error("down"); });
+  assert.equal((await add()).status, 500);
+  assert.equal((await Address.findById(first)).isPrimary, true);
+});
+
+test("a donor's name, number and blood group are checked when they change", async (t) => {
+  if (skip(t)) return;
+  await reset();
+  const user = { id: String(oid()) };
+  await run(registerAsDonor, { user, body: { fullName: "Donor", age: 30, gender: "Male", bloodType: "O+", mobileNumber: "0311", province: "Punjab", district: "Renala Khurd" } });
+  const put = (body, headers = {}) => run(updateDonorProfile, { user, body, headers });
+  for (const [body, field] of [[{ fullName: "  " }, "fullName"], [{ mobileNumber: "+92 3" }, "mobileNumber"], [{ mobileNumber: "" }, "mobileNumber"], [{ bloodType: "C+" }, "bloodType"], [{ bloodType: "" }, "bloodType"]]) {
+    const r = await put(body);
+    assert.deepEqual([r.status, r.body.field], [400, field], JSON.stringify(body));
+  }
+  assert.match((await put({ bloodType: "C+" }, { "x-lang": "ur" })).body.message, /بلڈ گروپ/);
+  // The number saved at registration is sent back unchanged by older app versions
+  assert.equal((await put({ fullName: "Donor B", mobileNumber: "0311", bloodType: "A-" })).status, 200);
+  const saved = await Donor.findOne({ userId: user.id });
+  assert.deepEqual([saved.fullName, saved.bloodType, saved.district], ["Donor B", "A-", "Renala Khurd"]);
+  assert.equal((await put({ visibilityScope: "nearby" })).status, 200, "other settings go through the same address");
 });
