@@ -7,8 +7,11 @@ const PlatformSettings = require("../models/platformSettingsModel");
 exports.getMyThread = async (req, res) => {
   try {
     const userId = req.user.id || req.user._id;
-    const messages = await SupportMessage.find({ userId, isInternalNote: { $ne: true } }).sort({ createdAt: 1 });
-    res.status(200).json({ success: true, messages });
+    const [messages, conversation] = await Promise.all([
+      SupportMessage.find({ userId, isInternalNote: { $ne: true } }).sort({ createdAt: 1 }),
+      SupportConversation.findOne({ userId }).select("status").lean(),
+    ]);
+    res.status(200).json({ success: true, messages, resolved: conversation?.status === "resolved" });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -26,6 +29,11 @@ exports.sendMyMessage = async (req, res) => {
     const clean = typeof text === "string" ? text.trim() : "";
     if (!clean) return res.status(400).json({ success: false, message: "Message required." });
     if (clean.length > 4000) return res.status(400).json({ success: false, message: "Message is too long." });
+
+    // A retry of a message that did arrive: answer with the stored one instead of sending it twice.
+    const clientId = typeof req.body.clientId === "string" && req.body.clientId.length <= 64 && req.body.clientId ? req.body.clientId : undefined;
+    const stored = clientId && (await SupportMessage.findOne({ userId, clientId }));
+    if (stored) return res.status(200).json({ success: true, message: stored });
 
     const now = new Date();
     const existing = await SupportConversation.findOne({ userId }).select("waitingSince status");
@@ -48,7 +56,14 @@ exports.sendMyMessage = async (req, res) => {
       upsert: true,
       new: true,
     });
-    const message = await SupportMessage.create({ userId, senderType: "user", senderName: req.user.name, text: clean });
+    let message;
+    try {
+      message = await SupportMessage.create({ userId, senderType: "user", senderName: req.user.name, text: clean, clientId });
+    } catch (err) {
+      // The same send arrived twice at the same moment: the other one stored it.
+      if (err.code !== 11000) throw err;
+      return res.status(200).json({ success: true, message: await SupportMessage.findOne({ userId, clientId }) });
+    }
 
     // Live ping for every staff member currently signed in to the dashboard.
     emitToAdmins("support:new_message", {

@@ -15,6 +15,8 @@ const supportMessageSchema = new mongoose.Schema(
     adminId: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
     // Private staff-only note. NEVER returned by the consumer endpoints.
     isInternalNote: { type: Boolean, default: false },
+    // Set by the app: a retry of the same send carries the same clientId and is stored once.
+    clientId: { type: String, default: undefined, maxlength: 64 },
     // When the other side saw it (user -> admin messages: when staff opened the thread).
     readAt: { type: Date, default: null },
     // New Request Lifecycle "Report a Problem" (RL-95): the card the report is about.
@@ -25,6 +27,7 @@ const supportMessageSchema = new mongoose.Schema(
   { timestamps: true }
 );
 supportMessageSchema.index({ userId: 1, createdAt: 1 });
+supportMessageSchema.index({ userId: 1, clientId: 1 }, { unique: true, partialFilterExpression: { clientId: { $type: "string" } } });
 
 const supportConversationSchema = new mongoose.Schema(
   {
