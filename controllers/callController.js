@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const Call = require("../models/callModel");
 const userModel = require("../models/userMode");
+const { DELETED_NAME } = require("../utils/deletedAccount");
 const callState = require("../services/callStateService");
 const callLifecycle = require("../services/callLifecycleService");
 const {
@@ -33,7 +34,9 @@ const serializeCallForUser = (c, userId, usersById) => {
     _id: c._id,
     requestId: c.requestId,
     otherUserId,
-    otherName: other?.name || "Unknown",
+    otherName: other ? other.name || "Unknown" : DELETED_NAME,
+    // No account to call back any more
+    otherDeleted: !other,
     otherProfilePicture: other?.profilePicture || "",
     direction: isOutgoing ? "outgoing" : "incoming",
     status: c.status,

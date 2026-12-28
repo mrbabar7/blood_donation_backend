@@ -14,7 +14,7 @@ const OBJECT_ID = /^[a-f0-9]{24}$/i;
 const PARTICIPANT_TTL_MS = Number(process.env.CALL_AUTH_CACHE_MS) || 30_000;
 const str = (v) => (v == null ? "" : String(v));
 
-function createCallAuth({ DonationRequest, Donor, cache = cached, isBlocked = async () => false }) {
+function createCallAuth({ DonationRequest, Donor, cache = cached, isBlocked = async () => false, hasAccount = async () => true }) {
   // Always a fresh read: status + the two participants' user ids.
   async function fetchRequest(requestId) {
     const id = str(requestId);
@@ -59,6 +59,7 @@ function createCallAuth({ DonationRequest, Donor, cache = cached, isBlocked = as
     // status makes the conversation read-only, so no new calls either).
     if (!p.access.write) return { ok: false, reason: "request_not_open" };
     if (await isBlocked(caller, callee)) return { ok: false, reason: "blocked" };
+    if (!(await hasAccount(callee))) return { ok: false, reason: "account_deleted" };
     return { ok: true };
   }
 
@@ -87,7 +88,8 @@ const get = () => {
   if (!instance) {
     const { DonationRequest, Donor } = require("../models/formModel");
     const { isBlockedBetween } = require("../utils/blocks");
-    instance = createCallAuth({ DonationRequest, Donor, isBlocked: isBlockedBetween });
+    const User = require("../models/userMode");
+    instance = createCallAuth({ DonationRequest, Donor, isBlocked: isBlockedBetween, hasAccount: async (id) => !!(await User.findById(id).select("_id").lean()) });
   }
   return instance;
 };

@@ -73,6 +73,7 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
   async function notifySeeker(request, event, key) {
     if (!inApp) return;
     const c = request.campaign || {};
+    if (c.endedBy === "account_closed") return; // nobody is there to read it
     const by = event === "campaign_decision" ? c.decisionDueAt : null;
     const [title, message] = notifications.campaignText(event, { by }, await repo.getUserLanguage(request.seekerId));
     const data = { screen: "Campaign", engine: "v2", event, requestId: String(request._id), params: { requestId: String(request._id) }, role: "seeker" };
@@ -509,6 +510,28 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
     return (await maybeFinalize(saved._id, now)) || (await repo.getRequest(saved._id));
   }
 
+  /**
+   * The seeker is deleting the account. First every campaign stops (no replacement offer,
+   * reminder or check-in any more); the caller then ends the open cards as Account Closed,
+   * and `finish` gives the campaigns their final status.
+   */
+  async function closeCampaignsOfAccount(seekerUserId, now) {
+    const ids = [];
+    for (const found of await repo.listOpenCampaignsOfSeeker(seekerUserId)) {
+      for (let i = 0; i < 3; i += 1) {
+        const request = await repo.getRequest(found._id);
+        if (!request || isFinalCampaign(request.campaign)) break;
+        const saved = await saveCampaign(request, { ...request.campaign, status: "closing", decisionDueAt: null, endedAt: now, endedBy: "account_closed" });
+        if (!saved) continue;
+        await recordCampaign(saved, "v2_campaign_end", { role: "system" }, now, { endedBy: "account_closed" });
+        for (const u of await repo.listUnitsOfRequest(saved._id)) if (u.offerUntil) await repo.updateUnit(u._id, { offerUntil: null });
+        ids.push(saved._id);
+        break;
+      }
+    }
+    return { finish: async () => { for (const id of ids) await maybeFinalize(id, now); } };
+  }
+
   /** T-39 and "all Units completed": the final campaign status. Returns the request when it became final. */
   async function maybeFinalize(requestId, now) {
     for (let i = 0; i < 3; i += 1) {
@@ -746,6 +769,7 @@ function createCampaignHandlers({ repo, clock, notify, record, changeCard, stamp
     createStreakRequest,
     getCampaign,
     settleCampaign,
+    closeCampaignsOfAccount,
     campaignItems,
     campaignAction,
     findAnotherDonor,

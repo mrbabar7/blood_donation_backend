@@ -11,6 +11,7 @@ const { requestAccess, peopleOf, typeOf, CARD_POPULATE, same, oid } = require(".
 const { stateView, reference } = require("./hub");
 const keys = require("./keys");
 const live = require("./live");
+const { absentPeople } = require("../../utils/deletedAccount");
 
 const MAX = 500; // conversations considered, the most recent ones
 const PAGE = 20;
@@ -62,7 +63,9 @@ async function requestEntries(userId, states) {
     if (access.block === "NOT_OPEN") continue;
     const key = keys.ofRequest(c._id);
     const st = states.get(key) || {};
-    const oldCut = old.size ? old.get(same(c.seekerId, userId) ? other.get(String(c.donorId)) : String(c.seekerId)) : null;
+    // A deleted donor is found through the messages
+    const wrote = c.last[0] ? String(same(c.last[0].senderId, userId) ? c.last[0].receiverId : c.last[0].senderId) : null;
+    const oldCut = old.size ? old.get(same(c.seekerId, userId) ? other.get(String(c.donorId)) || wrote : String(c.seekerId)) : null;
     const cleared = Math.max(ms(st.clearedAt), ms(oldCut));
     const hidden = Math.max(ms(st.hiddenAt), ms(oldCut));
     let last = c.last[0] || null;
@@ -136,10 +139,14 @@ async function requestRows(user, list) {
   const blocked = new Set(blockedAny.map(String));
   const byMe = new Set(mine.map((b) => String(b.blockedId)));
   const people = new Map();
-  for (const e of list) {
-    const p = peopleOf(byId.get(String(e.id)) || {});
+  const place = (e, absent) => {
+    const p = peopleOf(byId.get(String(e.id)) || {}, absent);
     people.set(e.key, same(p.seeker.userId, user._id) ? { me: p.seeker, other: p.donor } : { me: p.donor, other: p.seeker });
-  }
+  };
+  for (const e of list) place(e);
+  const alone = list.filter((e) => !people.get(e.key).other.userId);
+  const absent = await absentPeople(alone.map((e) => e.id), user._id);
+  for (const e of alone) place(e, absent.get(String(e.id)));
   const ids = [...new Set([...people.values()].map((p) => p.other.userId).filter((id) => id && !blocked.has(id)))];
   const shares = new Set((await User.find({ _id: { $in: ids } }).select("notificationPrefs").lean()).filter((u) => readPrefs(u).onlineStatus !== false).map((u) => String(u._id)));
   const online = new Map(await Promise.all([...shares].map(async (id) => [id, await live.isConnected(id)])));
@@ -147,11 +154,11 @@ async function requestRows(user, list) {
     const { me, other } = people.get(e.key);
     const lc = e.card.lc;
     const isBlocked = !!other.userId && blocked.has(other.userId);
-    const access = e.access.write && (isBlocked || !other.userId) ? { ...e.access, write: false, block: byMe.has(other.userId) ? "BLOCKED_BY_ME" : "UNAVAILABLE" } : e.access;
+    const access = other.deleted && e.access.read ? { ...e.access, write: false, block: "ACCOUNT_DELETED" } : e.access.write && (isBlocked || !other.userId) ? { ...e.access, write: false, block: byMe.has(other.userId) ? "BLOCKED_BY_ME" : "UNAVAILABLE" } : e.access;
     return {
       key: e.key,
       kind: "blood_request",
-      other: { userId: other.userId, name: other.name, photo: other.photo, role: other.role, online: online.get(other.userId) || false },
+      other: { userId: other.userId, name: other.name, photo: other.photo, role: other.role, online: online.get(other.userId) || false, ...(other.deleted ? { deleted: true } : {}) },
       myRole: me.role,
       reference: reference(lc.parentRequestId || e.id),
       request: { cardId: String(e.id), method: lc.method, bloodGroup: e.card.requestedBloodType, stage: lc.stage || null, holdReasons: lc.holdReasons || [], final: lc.final && lc.final.status ? { status: lc.final.status } : null },

@@ -1,5 +1,4 @@
 const User = require("../../models/userMode");
-const { purgeUserSessions } = require("../../utils/sessionService");
 const { langFor, sendTemplate } = require("../../email-sender/mailer");
 const { localize } = require("../../utils/localizedMessages");
 
@@ -9,29 +8,8 @@ const deleteAccount = async (req, res) => {
     const user = await User.findById(userId);
     if (!user) return res.status(404).json({ message: "User not found!" });
 
-    // Request Lifecycle (RL-51, Q-LOCK-6): refused while the user is part of a
-    // commitment (Choose the Seeker to the final outcome); otherwise the user's open
-    // cards end as Account Closed and the other party is notified.
-    const { closeAccountForUser } = require("../requestLifecycleController");
-    const closure = await closeAccountForUser(userId);
-    if (!closure.ok) {
-      return res.status(409).json({
-        success: false,
-        code: "ACCOUNT_COMMITTED",
-        cardId: closure.cardId || null,
-        message: localize(req, "accountDeleteCommitted"),
-      });
-    }
-
-    const { Donor } = require("../../models/formModel");
-    await Donor.findOneAndDelete({ userId: userId });
-
-    // Organization applications: drafts and their private files are deleted, and a
-    // submitted application is withdrawn, so nothing stays under review for a closed account.
-    await require("../../services/organizations/applications").closeForAccount(userId);
-
-    await User.findByIdAndDelete(userId);
-    await purgeUserSessions(userId);
+    const done = await require("../../services/accountDeletion").deleteAccount(user);
+    if (!done.ok) return res.status(409).json({ success: false, code: done.code, cardId: done.cardId, message: localize(req, done.messageKey) });
 
     sendTemplate(user.email, "accountDeleted", { name: user.name, when: new Date() }, langFor(user, req));
 

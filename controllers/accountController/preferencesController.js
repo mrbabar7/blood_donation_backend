@@ -2,6 +2,7 @@ const userModel = require("../../models/userMode");
 const Block = require("../../models/blockModel");
 const { Donor } = require("../../models/formModel");
 const blocking = require("../../services/chat/blocking");
+const { DELETED_NAME } = require("../../utils/deletedAccount");
 const { readPrefs, pushEnabled, DEFAULT_PREFS } = require("../../utils/notificationPrefs");
 
 const donorSwitch = (userId) => Donor.findOne({ userId }).select("pushNotificationsEnabled").lean();
@@ -64,7 +65,7 @@ exports.listBlocked = async (req, res) => {
       const d = dMap.get(String(r.blockedId));
       return {
         userId: r.blockedId,
-        name: (d && d.fullName) || (u && u.name) || "User",
+        name: (d && d.fullName) || (u ? u.name || "User" : DELETED_NAME),
         bloodType: d ? d.bloodType : null,
         city: d ? d.district : null,
         blockedAt: r.createdAt,

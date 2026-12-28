@@ -11,7 +11,7 @@ async function report(user, thread, { messageId = null, reason, note = "" } = {}
   const text = String(note || "").trim().slice(0, 300);
   if (!REASONS.includes(reason)) throw new ApplicationError(400, "BAD_REASON", "Choose a reason.");
   if (reason === "other" && text.length < 5) throw new ApplicationError(400, "NOTE_REQUIRED", "Tell us what happened.");
-  const theirs = { ...thread.base, senderId: thread.other.userId, receiverId: user._id };
+  const theirs = { ...thread.base, senderId: thread.otherId, receiverId: user._id };
   // Reporting the person attaches their latest message, which staff read in context
   const m = messageId ? (isId(messageId) ? await thread.Model.findOne({ ...theirs, _id: messageId }).lean() : null) : await thread.Model.findOne(theirs).sort({ createdAt: -1 }).lean();
   if (!m) throw new ApplicationError(404, messageId ? "NOT_FOUND" : "NOTHING_TO_REPORT", messageId ? "Message not found." : "This person hasn't sent a message yet. Use Report a Problem on the request instead.");

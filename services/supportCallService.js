@@ -57,6 +57,13 @@ async function endCall(call, reason, endedBy) {
   return updated;
 }
 
+/** The caller's account is being deleted: a ringing or running call ends for both sides. */
+async function endForUser(userId) {
+  for (const call of await SupportCall.find({ userId, status: { $in: ["ringing", "active"] } })) {
+    await endCall(call, call.status === "ringing" ? "caller_cancelled" : "account_deleted", "user");
+  }
+}
+
 function register(io, socket) {
   ioRef = io;
 
@@ -198,4 +205,4 @@ function startSweeper(io) {
   }, 10 * 1000).unref();
 }
 
-module.exports = { register, startSweeper, agentsOnline, availableAgents, publicCall };
+module.exports = { register, endForUser, startSweeper, agentsOnline, availableAgents, publicCall };

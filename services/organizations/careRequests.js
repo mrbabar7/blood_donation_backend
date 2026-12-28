@@ -303,6 +303,18 @@ async function cancelByRequester(user, id, body = {}, { now = Date.now() } = {})
   return requesterView(next, { branch });
 }
 
+/** The requester's account is being deleted: their open requests end and staff are told. */
+async function closeForRequester(requesterId, { now = Date.now() } = {}) {
+  for (const r of await CareRequest.find({ requesterId, status: { $in: REQUESTER_CANCELLABLE } }).lean()) {
+    const next = await transition(r, REQUESTER_CANCELLABLE, "cancelled", { by: "system" }, { set: { cancelReason: "account_deleted", cancelledBy: "system" }, note: "account_deleted", now }).catch((err) => {
+      if (err.code !== "STALE") throw err;
+    });
+    if (!next) continue; // it ended or moved on at this moment
+    await notifyStaff(next, { title: "Request cancelled", message: `${next.serviceName}: the requester deleted their account, so this request ended.` });
+    await activity.record({ organizationId: next.organizationId, branchId: next.branchId, type: "care_request_cancelled", data: { requestId: String(next._id), by: "system", reason: "account_deleted" } });
+  }
+}
+
 // ---- shared ------------------------------------------------------------------------------
 
 /** Moves a request on, only if nobody else did first. */
@@ -574,5 +586,6 @@ module.exports = {
   closeWhere,
   closeWaiting,
   closeForBranch,
+  closeForRequester,
   summary,
 };

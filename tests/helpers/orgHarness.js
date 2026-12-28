@@ -139,6 +139,10 @@ module.exports = function orgHarness({ dbName = "orgtest", twoPerson = false, re
     app.get("/chat/:requestId/image/:key", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatImageController").getImage);
     app.post("/chat/:requestId/messages", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatController").sendMessage);
     app.get("/chat/:requestId/messages", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatController").getMessages);
+    app.get("/chat/conversations", require("../../middlewares/authMiddleware").protect, require("../../controllers/chatController").getConversations);
+    app.get("/calls/history", require("../../middlewares/authMiddleware").protect, require("../../controllers/callController").getCallHistory);
+    app.delete("/donors/delete-account", require("../../middlewares/authMiddleware").protect, require("../../controllers/donor&seekerController/deleteAccount").deleteAccount);
+    app.delete("/user/delete-account", require("../../middlewares/authMiddleware").protect, require("../../controllers/accountController/userController").deleteAccount);
     await new Promise((resolve) => { server = app.listen(0, resolve); });
     h.base = `http://127.0.0.1:${server.address().port}`;
   });

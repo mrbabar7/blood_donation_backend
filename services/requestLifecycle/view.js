@@ -9,6 +9,7 @@ const { T } = require("./timers");
 const { formatPktClock, pktDateKey } = require("../../utils/pkt");
 const { haversineKm, validCoord } = require("../../utils/geo");
 const { distanceBand } = require("../../utils/nearbyDonors");
+const { DELETED_NAME } = require("../../utils/deletedAccount");
 
 // Actions the API serves so far. Later Phase 1 steps add to this list; an action
 // not on it is never offered, so the app never shows a button the server refuses.
@@ -86,7 +87,8 @@ function finalView(lc) {
   return { status: f.status, at: iso(f.at), by: f.byKind, reason: declined ? f.cause || null : null };
 }
 
-function cardView(card, role, now = new Date(), { donor = null } = {}) {
+/** `seekerDeleted`: the seeker has no account any more, so nothing personal of theirs is shown. */
+function cardView(card, role, now = new Date(), { donor = null, seekerDeleted = false, donorDeleted = !!card.donorAccountDeletedAt } = {}) {
   const lc = card.lc || {};
   const revealed = !!card.contactRevealedAt;
   const loc = card.seekerLocation || {};
@@ -150,15 +152,16 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
     requestAgainAt: seekerSees && final === FINAL.REJECTED && lc.final.at ? iso(new Date(new Date(lc.final.at).getTime() + T.REJECTION_BLOCK)) : null,
     availableAgainAt: !seekerSees && [...COMPLETED, FINAL.CLOSED_UNVERIFIED].includes(final) && donor ? iso(donor.nextAvailableDate) : null,
     // The seeker may rate the donor once, after a completed donation.
-    rating: seekerSees && COMPLETED.includes(final) ? { stars: card.isRated ? card.rating : null } : null,
+    rating: seekerSees && COMPLETED.includes(final) && (card.isRated || !donorDeleted) ? { stars: card.isRated ? card.rating : null } : null,
     seeker: {
       id: String(card.seekerId),
-      name: card.seekerName || "",
+      name: seekerDeleted ? DELETED_NAME : card.seekerName || "",
+      ...(seekerDeleted ? { deleted: true } : {}),
     },
     location: {
       province: loc.province || "",
       city: loc.city || "",
-      addressLine: seekerSees || revealed ? loc.addressLine || "" : "",
+      addressLine: (seekerSees || revealed) && !seekerDeleted ? loc.addressLine || "" : "",
     },
     distance: final ? null : distanceOf(loc, donor),
     donor: donor
@@ -168,7 +171,7 @@ function cardView(card, role, now = new Date(), { donor = null } = {}) {
           bloodType: donor.bloodType || "",
           area: areaOf(donor),
         }
-      : { id: String(card.donorId) },
+      : { id: String(card.donorId), ...(donorDeleted ? { name: DELETED_NAME, deleted: true } : {}) },
   };
 }
 

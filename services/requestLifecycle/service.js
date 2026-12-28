@@ -84,7 +84,8 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
     const donor = await repo.getDonor(card.donorId);
     const userOf = { seeker: card.seekerId, donor: donor ? donor.userId : null };
     // The other party's name, for the In-App list only (UI/UX 25): never in a Push
-    const party = { seeker: donor ? donor.fullName : "", donor: card.seekerName };
+    // and never someone whose account was just deleted
+    const party = event === "account_closed" ? {} : { seeker: donor ? donor.fullName : "", donor: card.seekerName };
     const d = card.lc.deadline || {};
     const texts = { ...vars, by: !sm.isFinal(card.lc) && d.at && d.pausedRemainingMs == null ? d.at : null };
     for (const role of p.inApp) {
@@ -147,9 +148,13 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
   }
 
   async function view(card, role, now, { inList = false } = {}) {
-    const [donor, request] = await Promise.all([repo.getDonor(card.donorId), repo.getRequest(card.lc.parentRequestId)]);
-    const v = cardView(card, role, now, { donor });
-    v.notes = request ? request.notes || "" : "";
+    const [donor, request, seekerThere] = await Promise.all([
+      repo.getDonor(card.donorId),
+      repo.getRequest(card.lc.parentRequestId),
+      role === "donor" && repo.hasAccount ? repo.hasAccount(card.seekerId) : true,
+    ]);
+    const v = cardView(card, role, now, { donor, seekerDeleted: !seekerThere });
+    v.notes = request && seekerThere ? request.notes || "" : "";
     // RL-77: what the seeker's "Edit notes and location" screen needs (seeker only).
     v.requestEdit =
       role === "seeker" && request
@@ -763,12 +768,14 @@ function createRequestLifecycleService({ repo, inApp, push = null, support = nul
       (donor && donor.commitmentCardId && String(donor.commitmentCardId)) ||
       (asSeeker.find((c) => sm.isCommitted(c.lc)) || asDonor.find((c) => sm.isCommitted(c.lc)) || {})._id;
     if (committed) return err(409, "ACCOUNT_COMMITTED", { cardId: String(committed) });
+    const campaigns = donorOnly ? null : await campaign.closeCampaignsOfAccount(userId, now);
     const ended = [];
     for (const c of [...asSeeker, ...asDonor]) {
       const other = asSeeker.includes(c) ? "donor" : "seeker";
       const saved = await changeCard(c._id, (lc) => sm.endBySystem(lc, "account_closed", now, other), "v2_end_account_closed", now);
       if (saved) ended.push(String(saved._id));
     }
+    if (campaigns) await campaigns.finish();
     // Other people's notifications keep no name of a person whose account is gone
     await repo.forgetPartyName({ seekerUserId: donorOnly ? null : userId, donorId: donor ? donor._id : null });
     return { ok: true, status: 200, ended };
