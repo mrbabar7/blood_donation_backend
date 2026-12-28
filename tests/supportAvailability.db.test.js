@@ -374,3 +374,28 @@ it("a caller who deletes their account mid-call frees the agent", async () => {
   child.send({ deleted: String((await M.Call.findById(callId)).userId) });
   await sees(other, "available");
 });
+
+it("a caller whose phone changes network keeps ringing and gets the answer; one who stays away stops ringing", async () => {
+  const { url } = await startServer({ SUPPORT_CALLER_GRACE_MS: "500" });
+  const a = await agent();
+  const tab = await a.open(url);
+  const user = await caller(url);
+  const { callId } = await user.ask("support_call:request", {});
+  user.close();
+  const back = connect(url, user.auth);
+  await until(() => back.connected, "connected again");
+  assert.equal((await back.ask("support_call:resume", { callId })).status, "ringing");
+  await wait(700);
+  assert.equal((await tab.ask("support_call:accept", { callId })).ok, true);
+  await until(() => back.of("support_call:accepted").length === 1, "answered");
+  assert.equal((await back.ask("support_call:resume", { callId })).status, "active");
+  const stranger = await caller(url);
+  assert.equal((await stranger.ask("support_call:resume", { callId })).ok, false);
+  back.emit("support_call:end", { callId });
+  await until(() => back.of("call:history:update").at(-1)?.call.outcome === "answered", "the call history follows");
+  assert.equal((await back.ask("support_call:resume", { callId })).ok, false);
+
+  await until(async () => (await stranger.ask("support_call:request", {})).ok, "free again");
+  stranger.close();
+  await until(async () => (await M.Call.findOne({ status: "cancelled" }))?.endReason === "caller_cancelled", "given up");
+});

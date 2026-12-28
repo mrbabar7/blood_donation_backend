@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const SupportCall = require("../models/supportCallModel");
+const Call = require("../models/callModel");
 const User = require("../models/userMode");
 const Admin = require("../models/adminModel");
 const { Donor } = require("../models/formModel");
@@ -28,6 +29,8 @@ const AGENT_GRACE_MS = Number(process.env.SUPPORT_AGENT_GRACE_MS) || 10 * 1000;
 const AGENT_LOST_MS = SWEEP_MS * 4;
 // How long callers keep ringing after the last free agent went (a dashboard refresh takes a moment).
 const RING_GRACE_MS = Number(process.env.SUPPORT_RING_GRACE_MS) || 4000;
+// A caller whose phone changes network while it rings has this long to come back (support_call:resume).
+const CALLER_GRACE_MS = Number(process.env.SUPPORT_CALLER_GRACE_MS) || 12 * 1000;
 
 let ioRef = null;
 const emitAdmins = (event, payload) => { if (ioRef) ioRef.to(ADMIN_ROOM).emit(event, payload); };
@@ -52,6 +55,7 @@ async function endCall(call, reason, endedBy) {
   emitUserRoom(updated.userId, "support_call:ended", payload);
   if (updated.agentSocketId && ioRef) ioRef.to(updated.agentSocketId).emit("support_call:ended", payload);
   emitAdmins("support_call:updated", payload);
+  require("./callHistory").publishSupport(updated);
   if (wasActive) availability.refresh();
   return updated;
 }
@@ -150,6 +154,8 @@ function register(io, socket) {
         await endCall(existing, "superseded", "system");
       }
 
+      if (await Call.exists({ liveUsers: userId })) return reply({ ok: false, reason: "in_call", message: "You are already in a call." });
+
       const isDonor = !!(await Donor.exists({ userId }));
       const now = new Date();
       const call = await SupportCall.create({
@@ -183,6 +189,20 @@ function register(io, socket) {
       const call = await SupportCall.findOne({ _id: callId, userId: socket.userId });
       if (call) await endCall(call, "caller_cancelled", "user");
     } catch (err) { console.error("[support_call] cancel failed:", err.message); }
+  });
+
+  // The phone connected again during a call: which state it is in now, and where to reach it.
+  socket.on("support_call:resume", async ({ callId } = {}, ack) => {
+    const reply = typeof ack === "function" ? ack : () => {};
+    try {
+      if (!socket.userId || !mongoose.isValidObjectId(callId)) return reply({ ok: false });
+      const call = await SupportCall.findOneAndUpdate(
+        { _id: callId, userId: socket.userId, status: { $in: ["ringing", "active"] } }, { $set: { userSocketId: socket.id } }, { new: true });
+      reply(call ? { ok: true, status: call.status, agentName: call.agentName } : { ok: false });
+    } catch (err) {
+      console.error("[support_call] resume failed:", err.message);
+      reply({ ok: false, reason: "error" });
+    }
   });
 
   // ---------------------------------------------------------------- agent side
@@ -256,10 +276,14 @@ function register(io, socket) {
 
   socket.on("disconnect", async () => {
     try {
-      // Caller dropped while still ringing -> cancel. A live call survives a signalling blip (media is P2P).
+      // Caller dropped while still ringing and stays away -> cancel. A live call survives a signalling blip (media is P2P).
       if (socket.userId) {
-        const ringing = await SupportCall.findOne({ userId: socket.userId, status: "ringing", userSocketId: socket.id });
-        if (ringing) await endCall(ringing, "caller_cancelled", "user");
+        setTimeout(async () => {
+          try {
+            const ringing = await SupportCall.findOne({ userId: socket.userId, status: "ringing", userSocketId: socket.id });
+            if (ringing) await endCall(ringing, "caller_cancelled", "user");
+          } catch (err) { console.error("[support_call] disconnect cleanup failed:", err.message); }
+        }, CALLER_GRACE_MS).unref();
       }
       // The agent's dashboard went away mid-call. If it doesn't come back (agentJoined moves the
       // call to the new connection), end it so the caller isn't left hanging.

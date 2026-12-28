@@ -1,296 +1,156 @@
-const mongoose = require("mongoose");
-const Call = require("../models/callModel");
-const userModel = require("../models/userMode");
-const { DELETED_NAME } = require("../utils/deletedAccount");
+// REST side of in-app calls. The app, and the notification buttons while the app is closed,
+// change a call only through these routes; the state itself is in services/callStateService.js.
+const calls = require("../services/callLifecycleService");
 const callState = require("../services/callStateService");
-const callLifecycle = require("../services/callLifecycleService");
-const {
-  CALL_PAGE,
-  parseLimit,
-  decodeCursor,
-  olderThanFilter,
-  buildDescPage,
-} = require("../utils/chatPagination");
+const callHistory = require("../services/callHistory");
+const callDevices = require("../services/callDevices");
+const { CALL_PAGE, parseLimit, decodeCursor } = require("../utils/chatPagination");
 
-// Shapes one Call document into the row the Calls tab renders, from the point
-// of view of `userId` (a call the callee never answered shows as "Missed" for
-// them and "outgoing" for the caller — same as any phone app).
-//
-// Shared by getCallHistory below AND by the live "call:history:update" socket
-// push in services/socketService.js (publishCallUpdate), so a row that arrives
-// over the socket is byte-for-byte the same shape as one that arrives from
-// GET /calls/history. `usersById` is a Map of userId -> { name, profilePicture }.
-const serializeCallForUser = (c, userId, usersById) => {
-  const me = userId.toString();
-  const isOutgoing = c.callerId.toString() === me;
-  const otherUserId = (isOutgoing ? c.calleeId : c.callerId).toString();
-  const other = usersById.get(otherUserId);
-  // "Missed", from this user's point of view, only ever applies to the
-  // callee side of a call that was never answered — an outgoing call
-  // nobody picked up shows as "No answer" for the caller, not "Missed".
-  const missed = !isOutgoing && (c.status === "missed" || c.status === "rejected");
+const uid = (req) => String(req.user._id || req.user.id);
+const OBJECT_ID = /^[a-f0-9]{24}$/i;
+const CLIENT_KEY = /^[\w-]{8,64}$/;
 
-  return {
-    _id: c._id,
-    requestId: c.requestId,
-    otherUserId,
-    otherName: other ? other.name || "Unknown" : DELETED_NAME,
-    // No account to call back any more
-    otherDeleted: !other,
-    otherProfilePicture: other?.profilePicture || "",
-    direction: isOutgoing ? "outgoing" : "incoming",
-    status: c.status,
-    missed,
-    durationSeconds: c.durationSeconds || 0,
-    createdAt: c.createdAt,
-    // Lets the client keep whichever copy of a row is newest when a live
-    // socket update and an HTTP fetch for the same call cross paths.
-    updatedAt: c.updatedAt,
-  };
-};
-
-// GET /calls/history — powers the "Calls" tab (WhatsApp-style call log).
-// Every row is one call attempt this user was either the caller or callee
-// on, newest first, with the direction and "missed" state computed relative
-// to *this* user.
-exports.getCallHistory = async (req, res) => {
+const fail = (res, status, code, message, extra = {}) => res.status(status).json({ success: false, code, message, ...extra });
+const handle = (fn) => async (req, res) => {
   try {
-    const userId = (req.user.id || req.user._id).toString();
-
-    // Paginated mode (?limit=N[&cursor=...]): newest `limit` calls, then older
-    // pages by cursor. Without `limit` the original 200-row response is kept.
-    const pageLimit = parseLimit(req.query.limit, CALL_PAGE);
-    let cursor = null;
-    if (pageLimit !== null && req.query.cursor !== undefined && req.query.cursor !== "") {
-      cursor = decodeCursor(String(req.query.cursor));
-      if (!cursor) {
-        return res.status(400).json({ success: false, message: "Invalid pagination cursor." });
-      }
-    }
-
-    const filter = {
-      $or: [{ callerId: userId }, { calleeId: userId }],
-      deletedFor: { $ne: userId },
-    };
-    if (cursor) {
-      filter.$and = [olderThanFilter(cursor, (id) => new mongoose.Types.ObjectId(id))];
-    }
-
-    let query = Call.find(filter).sort(
-      pageLimit === null ? { createdAt: -1 } : { createdAt: -1, _id: -1 },
-    );
-    query = query.limit(pageLimit === null ? 200 : pageLimit + 1);
-    let calls = await query.lean();
-
-    let pagination;
-    if (pageLimit !== null) {
-      const page = buildDescPage(calls, pageLimit);
-      calls = page.items;
-      pagination = { limit: pageLimit, hasMore: page.hasMore, nextCursor: page.nextCursor };
-    }
-
-    const otherIds = [
-      ...new Set(
-        calls.map((c) => (c.callerId.toString() === userId ? c.calleeId : c.callerId).toString()),
-      ),
-    ];
-    const users = await userModel.find({ _id: { $in: otherIds } }).select("name profilePicture");
-    const byId = new Map(users.map((u) => [u._id.toString(), u]));
-
-    const history = calls.map((c) => serializeCallForUser(c, userId, byId));
-
-    res.status(200).json({
-      success: true,
-      calls: history,
-      ...(pagination ? { pagination } : {}),
-    });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    await fn(req, res);
+  } catch (err) {
+    console.error("[call] request failed:", err.message);
+    fail(res, 500, "SERVER_ERROR", "Something went wrong. Please try again.");
   }
 };
+/** Routes about one call. The id is checked here, the person in every query. */
+const onCall = (fn) => handle(async (req, res) => (OBJECT_ID.test(req.params.id) ? fn(req, res) : fail(res, 400, "INVALID_ID", "Invalid call id")));
+const notFound = (res) => fail(res, 404, "CALL_NOT_FOUND", "Call not found");
+const view = (req, call) => calls.describeFor(call, uid(req), req.sessionId || null);
 
-// DELETE /calls/:id — removes ONE call from the current user's own history.
-// Soft, per-user hide (see deletedFor in models/callModel.js): the other
-// participant still sees the call. Only a participant of the call can do it.
-exports.deleteCall = async (req, res) => {
-  try {
-    const userId = (req.user.id || req.user._id).toString();
-    const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ success: false, message: "Invalid call id" });
-    }
-    const result = await Call.updateOne(
-      { _id: id, $or: [{ callerId: userId }, { calleeId: userId }] },
-      { $addToSet: { deletedFor: userId } },
-    );
-    if (!result.matchedCount) {
-      return res.status(404).json({ success: false, message: "Call not found" });
-    }
-    res.status(200).json({ success: true });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+const START_ERRORS = {
+  BUSY: [409, "They are on another call."],
+  IN_CALL: [409, "You are already in a call."],
+  BLOCKED: [403, "You can't call this person."],
+  ACCOUNT_DELETED: [403, "This account no longer exists."],
+  NOT_AVAILABLE: [403, "Calls are closed for this request."],
+  NOT_ALLOWED: [403, "You can't call this person."],
+};
+
+// POST /calls { requestId, toUserId, key } - `key` names one press of the call button, so
+// sending it again is safe. `answered`: they were calling at the same moment and the two
+// calls became one.
+exports.startCall = handle(async (req, res) => {
+  const { requestId, toUserId, key } = req.body || {};
+  if (!OBJECT_ID.test(String(requestId)) || !OBJECT_ID.test(String(toUserId)) || !CLIENT_KEY.test(String(key))) {
+    return fail(res, 400, "INVALID_REQUEST", "Invalid call request");
   }
-};
+  const r = await calls.start({ callerId: uid(req), sessionId: req.sessionId || null, requestId: String(requestId), toUserId: String(toUserId), clientKey: String(key) });
+  const call = r.call ? await view(req, r.call) : null;
+  if (!r.ok) return fail(res, ...[START_ERRORS[r.code][0], r.code, START_ERRORS[r.code][1]], { call });
+  res.status(201).json({ success: true, answered: !!r.answered, call });
+});
 
-// DELETE /calls — "Clear all": hides every call in the current user's history
-// (again per-user only). Calls genuinely ringing are kept so a live call never
-// vanishes from under the person while it is happening.
-exports.clearCallHistory = async (req, res) => {
-  try {
-    const userId = (req.user.id || req.user._id).toString();
-    await Call.updateMany(
-      {
-        $and: [
-          { $or: [{ callerId: userId }, { calleeId: userId }] },
-          // Keep only calls that are genuinely ringing right now; a "ringing"
-          // row older than 90s is stale (never resolved) and is cleared too.
-          { $or: [{ status: { $ne: "ringing" } }, { createdAt: { $lt: new Date(Date.now() - 90_000) } }] },
-        ],
-        deletedFor: { $ne: userId },
-      },
-      { $addToSet: { deletedFor: userId } },
-    );
-    res.status(200).json({ success: true });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+// GET /calls/:id/state
+exports.getState = onCall(async (req, res) => {
+  const call = await callState.getCallForParticipant({ callId: req.params.id, userId: uid(req) });
+  if (!call) return notFound(res);
+  res.json({ success: true, call: await view(req, call) });
+});
+
+// POST /calls/:id/ringing - this device shows the call. Answers with the state, so one request
+// both checks the call and confirms it.
+exports.ringing = onCall(async (req, res) => {
+  await calls.ringing({ callId: req.params.id, userId: uid(req) });
+  return exports.getState(req, res);
+});
+
+// POST /calls/:id/accept - 409 when the call can't be answered any more, also when another
+// device of the same person answered it. Repeating it from the same device succeeds.
+exports.accept = onCall(async (req, res) => {
+  const r = await calls.accept({ callId: req.params.id, userId: uid(req), sessionId: req.sessionId || null });
+  if (!r.call) return notFound(res);
+  const call = await view(req, r.call);
+  if (r.changed || (r.call.status === "accepted" && !r.answeredElsewhere)) return res.json({ success: true, changed: r.changed, call });
+  const code = r.answeredElsewhere ? "ANSWERED_ELSEWHERE" : "CALL_OVER";
+  fail(res, 409, code, "This call can no longer be answered.", { call });
+});
+
+// POST /calls/:id/decline - rejecting a call that is already over succeeds and changes nothing.
+exports.decline = onCall(async (req, res) => {
+  const r = await calls.decline({ callId: req.params.id, userId: uid(req) });
+  if (!r.call) return notFound(res);
+  res.json({ success: true, changed: r.changed, call: await view(req, r.call) });
+});
+
+// POST /calls/:id/end
+exports.end = onCall(async (req, res) => {
+  const r = await calls.end({ callId: req.params.id, userId: uid(req), sessionId: req.sessionId || null });
+  if (!r.call) return notFound(res);
+  if (r.reason === "other_device") return fail(res, 409, "OTHER_DEVICE", "This call is on another device.");
+  res.json({ success: true, changed: r.changed, call: await view(req, r.call) });
+});
+
+// POST /calls/:id/connected - audio is flowing; the duration counts from the first report.
+exports.connected = onCall(async (req, res) => {
+  await calls.connected({ callId: req.params.id, userId: uid(req), sessionId: req.sessionId || null });
+  return exports.getState(req, res);
+});
+
+// POST /calls/device { fcmToken?, voipToken?, platform, hasKey } - this phone can ring. `key`
+// is returned once; the notification buttons use it while the app is closed.
+exports.registerDevice = handle(async (req, res) => {
+  if (!req.sessionId) return fail(res, 409, "SIGN_IN_AGAIN", "Sign in again to receive calls on this phone.");
+  const { fcmToken, voipToken, platform, hasKey } = req.body || {};
+  const r = await callDevices.register({ sessionId: req.sessionId, fcmToken, voipToken, platform, hasKey: hasKey === true });
+  if (!r) return fail(res, 409, "SIGN_IN_AGAIN", "Sign in again to receive calls on this phone.");
+  res.set("Cache-Control", "no-store");
+  res.json({ success: true, sessionId: req.sessionId, key: r.key });
+});
+
+// GET /calls/missed - the missed calls not seen yet
+exports.getMissed = handle(async (req, res) => {
+  res.json({ success: true, digest: await calls.missedDigest(uid(req)) });
+});
+
+// POST /calls/missed/seen { before? } - `before` (ms) is the time of the digest on screen, so a
+// call missed after it still counts.
+exports.missedSeen = handle(async (req, res) => {
+  const before = Number(req.body && req.body.before);
+  const seen = await calls.missedSeen({ userId: uid(req), before: new Date(before > 0 ? Math.min(before, Date.now()) : Date.now()) });
+  res.json({ success: true, seen });
+});
+
+// GET /calls/history?limit=&cursor=&missed=1
+exports.getHistory = handle(async (req, res) => {
+  let cursor = null;
+  if (req.query.cursor) {
+    cursor = decodeCursor(String(req.query.cursor));
+    if (!cursor) return fail(res, 400, "INVALID_CURSOR", "Invalid pagination cursor.");
   }
-};
+  const limit = parseLimit(req.query.limit, CALL_PAGE) || CALL_PAGE.fallback;
+  res.json({ success: true, ...(await callHistory.page(uid(req), { limit, cursor, missed: req.query.missed === "1" })) });
+});
 
-// ---------------------------------------------------------------------------
-// Backend-authoritative call state for notifications (push is only a signal).
-// Used by the app when it is woken by an incoming_call push / notification
-// action: it must ask here — "is this call still ringing?" — before showing,
-// accepting or declining anything. All transitions are atomic + idempotent
-// (services/callStateService.js).
-// ---------------------------------------------------------------------------
-const uid = (req) => (req.user.id || req.user._id).toString();
-
-const describeCall = async (call, now = new Date()) => {
-  const caller = await userModel.findById(call.callerId).select("name");
-  return {
-    callId: String(call._id),
-    requestId: String(call.requestId),
-    callerId: String(call.callerId),
-    calleeId: String(call.calleeId),
-    callerName: caller?.name || "",
-    status: call.status,
-    ringing: callState.isRinging(call, now),
-    expiresAt: callState.effectiveExpiry(call),
-    remainingMs: callState.isRinging(call, now) ? callState.remainingMs(call, now) : 0,
-  };
-};
-
-const validCallId = (req, res) => {
-  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-    res.status(400).json({ success: false, code: "INVALID_ID", message: "Invalid call id" });
-    return false;
-  }
-  return true;
-};
+// DELETE /calls/:id and DELETE /calls - from this person's own list only
+exports.hideCall = onCall(async (req, res) => {
+  if (!(await callHistory.hide(uid(req), req.params.id))) return notFound(res);
+  res.json({ success: true });
+});
+exports.hideAll = handle(async (req, res) => {
+  await callHistory.hideAll(uid(req));
+  res.json({ success: true });
+});
 
 // GET /calls/ice-config - STUN/TURN servers for THIS user's call. TURN credentials are
 // time-limited and per user (services/iceConfigService.js); never cached by clients/proxies.
-exports.getIceConfig = async (req, res) => {
-  try {
-    const { buildIceConfig } = require("../services/iceConfigService");
-    const cfg = buildIceConfig({ userId: uid(req) });
-    res.set("Cache-Control", "no-store");
-    res.status(200).json({ success: true, iceServers: cfg.iceServers, ttlSec: cfg.ttlSec });
-  } catch (error) {
-    res.status(500).json({ success: false, message: "Could not load call configuration" });
-  }
-};
+exports.getIceConfig = handle(async (req, res) => {
+  const { buildIceConfig } = require("../services/iceConfigService");
+  const cfg = buildIceConfig({ userId: uid(req) });
+  res.set("Cache-Control", "no-store");
+  res.json({ success: true, iceServers: cfg.iceServers, ttlSec: cfg.ttlSec });
+});
 
-// GET /calls/:id/state
-exports.getCallState = async (req, res) => {
-  try {
-    if (!validCallId(req, res)) return;
-    const call = await callState.getCallForParticipant({ callId: req.params.id, userId: uid(req) });
-    if (!call) return res.status(404).json({ success: false, code: "CALL_NOT_FOUND", message: "Call not found" });
-    res.status(200).json({ success: true, call: await describeCall(call) });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// POST /calls/:id/accept — callee accepts (e.g. from a notification action).
-// 200 when the call was ringing (or this user already accepted it); 409 when it
-// can no longer be answered (expired / cancelled / declined / answered).
-exports.acceptCallRest = async (req, res) => {
-  try {
-    if (!validCallId(req, res)) return;
-    const userId = uid(req);
-    const result = await callState.acceptCall({ callId: req.params.id, calleeId: userId });
-    if (result.changed) {
-      await callLifecycle.onCallAcceptedViaRest(result.call);
-      return res.status(200).json({ success: true, changed: true, call: await describeCall(result.call) });
-    }
-    if (!result.call || result.reason === "not_found" || result.reason === "not_participant") {
-      return res.status(404).json({ success: false, code: "CALL_NOT_FOUND", message: "Call not found" });
-    }
-    if (result.call.status === "accepted") {
-      return res.status(200).json({ success: true, changed: false, call: await describeCall(result.call) });
-    }
-    const code = result.reason === "expired" || result.call.status === "missed" ? "CALL_EXPIRED" : "CALL_NOT_RINGING";
-    return res.status(409).json({ success: false, code, status: result.call.status, message: "This call is no longer ringing" });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// POST /calls/:id/ring-ack — the callee's app confirms it has drawn the incoming-call ring, so the
-// server does not need to send the visible fallback notification.
-exports.ringAckCall = async (req, res) => {
-  try {
-    if (!validCallId(req, res)) return;
-    const call = await callState.getCallForParticipant({ callId: req.params.id, userId: uid(req) });
-    if (!call) return res.status(404).json({ success: false, code: "CALL_NOT_FOUND", message: "Call not found" });
-    const stage = ["woke", "error"].includes(req.body?.stage) ? req.body.stage : "displayed";
-    if (stage === "error") {
-      console.log("[call] app woke but FAILED to show ring for call", req.params.id);
-    } else if (stage === "woke") {
-      // Diagnostics only: the app started its background handler. Do NOT cancel the fallback yet;
-      // only a displayed ring counts as confirmation.
-      console.log("[call] app woke for call", req.params.id, "(background handler started)");
-    } else {
-      console.log("[call] ring displayed on device for call", req.params.id);
-      require("../services/callPushService").markRingAcked(req.params.id);
-    }
-    res.status(200).json({ success: true });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// POST /calls/:id/decline — callee declines. Idempotent: declining a call that
-// already ended is a successful no-op (the notification just needs to go away).
-exports.declineCallRest = async (req, res) => {
-  try {
-    if (!validCallId(req, res)) return;
-    const userId = uid(req);
-    const result = await callState.declineCall({ callId: req.params.id, calleeId: userId });
-    if (result.changed) {
-      await callLifecycle.onCallDeclined(result.call, { relay: true });
-      return res.status(200).json({ success: true, changed: true, status: result.call.status });
-    }
-    if (!result.call || result.reason === "not_found" || result.reason === "not_participant") {
-      return res.status(404).json({ success: false, code: "CALL_NOT_FOUND", message: "Call not found" });
-    }
-    return res.status(200).json({ success: true, changed: false, status: result.call.status });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// Cron entry point for hosts without a long-running process (Vercel Cron /
-// Cloud Scheduler) — same contract as the other cron endpoints. Expires every
-// overdue ringing call (idempotent). Protected by CRON_SECRET.
+// Cron entry point for hosts without a long-running process, protected by CRON_SECRET.
 exports.tick = async (req, res) => {
   const secret = process.env.CRON_SECRET;
   const given = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || req.query.secret;
   if (!secret || given !== secret) return res.status(401).json({ success: false, message: "Unauthorized" });
-  const expired = await callLifecycle.sweepOnce();
-  res.json({ success: true, expired });
+  res.json({ success: true, expired: await calls.sweepOnce() });
 };
-
-exports.serializeCallForUser = serializeCallForUser;

@@ -1,13 +1,10 @@
 const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 const JWT_SECRET = require("../config/jwtSecret");
-const { callPushAllowed } = require("../utils/notificationPrefs");
 const { messaging } = require("../config/firebaseAdmin");
-const callState = require("./callStateService");
-const callPush = require("./callPushService");
 const callLifecycle = require("./callLifecycleService");
+const callSignalling = require("./callSignalling");
 const callAuth = require("./callAuthService");
-const apnsVoip = require("./apnsVoipService");
 const presenceFactory = require("./presence");
 const redisConfig = require("../config/redis");
 const socketAuth = require("./socketAuth");
@@ -85,28 +82,6 @@ const cancelPendingOffline = (userRoom) => {
     return true;
   }
   return false;
-};
-
-// Reconnect reconciliation: a callee whose socket was down while a call came in
-// (or who just woke up from a notification) is told about a call that is STILL
-// ringing and unexpired — the same call:invite the live path emits. The client
-// de-duplicates by requestId, so a replay never rings twice.
-const replayRingingCall = async (socket, userId) => {
-  try {
-    const call = await callState.findRingingForCallee({ calleeId: userId });
-    if (!call) return;
-    const caller = await getUserModel().findById(call.callerId).select("name");
-    socket.emit("call:invite", {
-      requestId: String(call.requestId),
-      fromName: caller?.name || "",
-      fromUserId: String(call.callerId),
-      callId: String(call._id),
-      expiresAt: call.expiresAt ? call.expiresAt.toISOString() : undefined,
-      replay: true,
-    });
-  } catch (err) {
-    console.error("Error replaying ringing call:", err.message);
-  }
 };
 
 // Fastest legitimate typing-event cadence is ~2.5 s (client throttle); 800 ms leaves headroom.
@@ -233,7 +208,9 @@ const initSocket = (server) => {
       require("./chat/hub").delivered(userRoom).catch((err) =>
         console.error("Error marking messages delivered:", err.message),
       );
-      replayRingingCall(socket, userRoom);
+      callLifecycle.replayIncoming(socket, userRoom).catch((err) =>
+        console.error("Error replaying a ringing call:", err.message),
+      );
     };
 
     if (verifiedUserId) {
@@ -242,6 +219,9 @@ const initSocket = (server) => {
       if (socket.data.sessionId) socket.join(SESSION_ROOM_PREFIX + socket.data.sessionId);
       handleUserConnect().catch((err) => console.error("Error registering socket user:", err.message));
     }
+
+    // Calls between users: the state changes over REST, only the audio set-up runs here.
+    if (verifiedUserId) callSignalling.register(io, socket, verifiedUserId);
 
     // In-app support calls (user -> support team), see services/supportCallService.js
     require("./supportCallService").register(io, socket);
@@ -371,7 +351,7 @@ const initSocket = (server) => {
     // client-side) and `stop_typing` when they pause / blur / leave. We relay
     // both to the peer's personal room as `user_typing` so it works for the
     // open thread AND for the Chats list, which has no chat room joined.
-    // Same routing guard as the call signaling below: sender must be
+    // Sender must be
     // registered and the target must be somebody else.
     // Server-side guard: the app already throttles to one "typing" per 2.5 s, so
     // anything faster than TYPING_MIN_GAP_MS is a buggy or abusive client and is
@@ -454,229 +434,6 @@ const initSocket = (server) => {
       }
     });
 
-    // ---- In-app call signaling relay (PDF screen 28) ----
-    // Pure relay: forwards whatever payload the caller sends to the other
-    // participant's room. Enough to ring/notify and to carry WebRTC
-    // offer/answer/ICE payloads once a WebRTC layer is wired in on the client.
-    //
-    // REQUIREMENT 3.2 also asks this layer to keep an accurate call history
-    // across both devices — every call:invite below creates a Call
-    // document (models/callModel.js) that call:accept / call:reject /
-    // call:end / the safety-net timeout further down then update in place.
-    // getCallHistory (controllers/callController.js) is what the Calls tab
-    // reads back out. This bookkeeping is deliberately best-effort: it never
-    // throws into the socket handler and never blocks the relay/push above
-    // it, so a DB hiccup degrades to "history entry missing", not "the call
-    // itself breaks".
-    //
-    // Routing guard shared by every signaling event below. A signal is only
-    // relayed when (a) the sending socket has actually registered a user id —
-    // otherwise `fromUserId` would be undefined and the receiving side could
-    // not tell who it came from — and (b) it is addressed to somebody OTHER
-    // than the sender. Relaying a self-addressed signal delivers the caller's
-    // own offer/ICE straight back to the caller's own room, i.e. the caller
-    // ends up "in a call" with themselves and hears their own microphone
-    // while the real recipient hears nothing.
-    const canRelaySignal = (toUserId) =>
-      !!socket.userId && !!toUserId && String(toUserId) !== socket.userId;
-
-    // Membership guard for every call:* event: the two users must be exactly the seeker and
-    // the donor of that request (services/callAuthService.js). Cached per request, so ICE
-    // bursts don't cost a query each. Lookup failure = deny (and log), never relay.
-    const pairOk = async (toUserId, requestId) => {
-      if (!canRelaySignal(toUserId)) return false;
-      try {
-        return await callAuth.isCallPair({ requestId, userA: socket.userId, userB: String(toUserId) });
-      } catch (err) {
-        console.error("[call] authorization lookup failed:", err.message);
-        return false;
-      }
-    };
-
-    socket.on("call:invite", async ({ toUserId, requestId } = {}) => {
-      // The caller's display name comes from the database, never from the client.
-      let fromName = "";
-      try {
-        const me = socket.userId ? await getUserModel().findById(socket.userId).select("name").lean() : null;
-        fromName = (me && me.name) || "";
-      } catch (_) {}
-      let allowed = false;
-      if (canRelaySignal(toUserId)) {
-        try {
-          allowed = (await callAuth.canInvite({ requestId, callerId: socket.userId, calleeId: String(toUserId) })).ok;
-        } catch (err) {
-          console.error("[call] invite authorization failed:", err.message);
-        }
-      }
-      if (!allowed) {
-        // Tell the caller straight away (their call screen leaves on call:end)
-        // instead of letting them ring for the full no-answer window.
-        socket.emit("call:end", { requestId, fromUserId: toUserId });
-        return;
-      }
-      // Foreground ring first, exactly as before — never delayed by the DB.
-      emitToUser(toUserId, "call:invite", { requestId, fromName, fromUserId: socket.userId });
-
-      // Backend-authoritative record: status "ringing" with expiresAt =
-      // now + 45 s (services/callStateService.js). Expiry is NOT an in-memory
-      // timer any more — the durable sweeper (callLifecycleService) turns an
-      // unanswered call into "missed" even across restarts/instances.
-      let created = null;
-      try {
-        // A re-dial / duplicate invite closes the earlier ringing attempt.
-        const superseded = await callState.supersedeRinging({ callerId: socket.userId, calleeId: toUserId });
-        superseded.forEach((c) => publishCallUpdate(c));
-        created = await callState.createRingingCall({ requestId, callerId: socket.userId, calleeId: toUserId });
-        // Not awaited on purpose: pushing the new row to both Calls tabs must
-        // never delay the ring/push notification below it.
-        publishCallUpdate(created);
-        callLifecycle.scheduleExpiry(created);
-      } catch (err) {
-        console.error("Error creating call history entry:", err.message);
-      }
-
-      // The emit above only reaches an already-connected socket. For a
-      // backgrounded / killed / offline callee send a push too:
-      //  - iOS with a PushKit token  -> VoIP push (CallKit), falling back to a
-      //    normal alert push if that send fails;
-      //  - everyone else             -> HIGH-priority data-only FCM that the
-      //    app turns into a Notifee notification with Accept / Decline.
-      // The push is re-validated against the DB immediately before sending
-      // (still ringing, unexpired) and carries a TTL <= the ring window.
-      try {
-        const User = getUserModel();
-        const callee = await User.findById(toUserId).select("fcmToken pushToken voipPushToken notificationPrefs");
-        if (callee && !callPushAllowed(callee)) {
-          // Recipient turned off "Incoming calls" push: the live socket ring above
-          // still reaches an open app; only the app-closed push is skipped.
-        } else if (created) {
-          let voipSent = false;
-          if (callee?.voipPushToken) {
-            const voipRes = await sendVoipPushNotification(callee.voipPushToken, {
-              requestId,
-              fromName: fromName || "",
-              fromUserId: socket.userId,
-              callId: created._id,
-              expiresAt: created.expiresAt.toISOString(),
-            });
-            voipSent = !!voipRes;
-          }
-          if (!voipSent) {
-            const pushRes = await callPush.sendIncomingCallPush({
-              callId: created._id,
-              callee,
-              callerName: fromName || "",
-            });
-            console.log("[call] incoming-call push result for", String(toUserId), JSON.stringify(pushRes));
-          }
-        }
-      } catch (err) {
-        console.error("Error sending call push notification:", err.message);
-      }
-    });
-    // Callee -> server, once they tap "Accept" (native CallKit answer or the
-    // in-app IncomingCallOverlay — see SocketContext.tsx). The server decides:
-    // only a call that is still ringing and unexpired can be accepted. A late
-    // accept (expired / caller cancelled / answered elsewhere) gets
-    // "call:invalid" instead of being relayed to the caller.
-    socket.on("call:accept", async ({ toUserId, requestId }) => {
-      if (!(await pairOk(toUserId, requestId))) {
-        socket.emit("call:invalid", { requestId, reason: "forbidden" });
-        return;
-      }
-      let invalidReason = null;
-      try {
-        const call = await callState.findLatestForPair({ requestId, callerId: toUserId, calleeId: socket.userId });
-        if (call) {
-          const res = await callState.acceptCall({ callId: call._id, calleeId: socket.userId });
-          if (res.changed) publishCallUpdate(res.call);
-          // A repeat accept of a call this user already answered is harmless.
-          else if (!(res.call && res.call.status === "accepted")) invalidReason = res.reason || "not_ringing";
-        }
-        // The record could not be written (database hiccup): let the live call go on.
-      } catch (err) {
-        console.error("Error recording call:accept:", err.message);
-      }
-      if (invalidReason) {
-        socket.emit("call:invalid", { requestId, reason: invalidReason });
-        return;
-      }
-      emitToUser(toUserId, "call:accept", { requestId, fromUserId: socket.userId });
-    });
-    // Callee -> server, once they tap "Decline". Relayed to the caller as
-    // call:end — the exact same event/effect a decline has always had on the
-    // caller's screen — while the authoritative state becomes "rejected".
-    socket.on("call:reject", async ({ toUserId, requestId }) => {
-      if (!(await pairOk(toUserId, requestId))) return;
-      emitToUser(toUserId, "call:end", { requestId, fromUserId: socket.userId });
-      try {
-        const call = await callState.findLatestForPair({ requestId, callerId: toUserId, calleeId: socket.userId });
-        if (!call) return;
-        const res = await callState.declineCall({ callId: call._id, calleeId: socket.userId });
-        if (res.changed) await callLifecycle.onCallDeclined(res.call, { relay: false });
-      } catch (err) {
-        console.error("Error recording call:reject:", err.message);
-      }
-    });
-    // Callee -> caller: "my call screen has mounted and is listening for an
-    // offer now". The caller waits for this before creating/sending its SDP
-    // offer, so the offer is never emitted into a screen that isn't open yet
-    // to receive it (which was silently dropping the call before).
-    socket.on("call:ready", async ({ toUserId, requestId }) => {
-      if (!(await pairOk(toUserId, requestId))) return;
-      emitToUser(toUserId, "call:ready", { requestId, fromUserId: socket.userId });
-    });
-    socket.on("call:offer", async ({ toUserId, requestId, sdp }) => {
-      if (!(await pairOk(toUserId, requestId))) return;
-      emitToUser(toUserId, "call:offer", { requestId, sdp, fromUserId: socket.userId });
-    });
-    socket.on("call:answer", async ({ toUserId, requestId, sdp }) => {
-      if (!(await pairOk(toUserId, requestId))) return;
-      emitToUser(toUserId, "call:answer", { requestId, sdp, fromUserId: socket.userId });
-    });
-    socket.on("call:ice-candidate", async ({ toUserId, requestId, candidate }) => {
-      if (!(await pairOk(toUserId, requestId))) return;
-      emitToUser(toUserId, "call:ice-candidate", { requestId, candidate, fromUserId: socket.userId });
-    });
-    socket.on("call:end", async ({ toUserId, requestId }) => {
-      if (!(await pairOk(toUserId, requestId))) return;
-      emitToUser(toUserId, "call:end", { requestId, fromUserId: socket.userId });
-      // Finalize the authoritative record. Accepted -> completed (+duration);
-      // still ringing -> missed when the CALLER cancels (and the callee gets a
-      // cancel push + MISSED_CALL), or rejected when the CALLEE ends it from
-      // the native call UI. Already-terminal calls are left untouched.
-      try {
-        const open = await callState.findLatestOpenForUser({ requestId, userId: socket.userId });
-        if (!open) return;
-        const res = await callState.endCall({ callId: open._id, userId: socket.userId });
-        if (!res.changed) return;
-        publishCallUpdate(res.call);
-        if (res.outcome === "missed") await callLifecycle.onCallMissed(res.call, { reason: "caller_cancelled" });
-        else if (res.outcome === "rejected") await callLifecycle.onCallDeclined(res.call, { relay: false });
-      } catch (err) {
-        console.error("Error finalizing call on call:end:", err.message);
-      }
-    });
-    // Callee -> caller: "I'm already on another call". Lets the caller find
-    // out immediately instead of ringing uselessly for the full no-answer
-    // window — matters more here than in a typical chat app, since this is
-    // blood-donation/emergency calling and the caller may need to move on to
-    // another donor right away.
-    socket.on("call:busy", async ({ toUserId, requestId }) => {
-      if (!(await pairOk(toUserId, requestId))) return;
-      emitToUser(toUserId, "call:busy", { requestId, fromUserId: socket.userId });
-      // Neither side emits call:end for a busy response, so record it here —
-      // otherwise the entry would sit at "ringing" until expiry mislabels it.
-      try {
-        const call = await callState.findLatestForPair({ requestId, callerId: toUserId, calleeId: socket.userId });
-        if (!call) return;
-        const res = await callState.busyCall({ callId: call._id, calleeId: socket.userId });
-        if (res.changed) publishCallUpdate(res.call);
-      } catch (err) {
-        console.error("Error recording call:busy:", err.message);
-      }
-    });
-
     socket.on("disconnect", async () => {
       const userId = socket.userId;
       if (userId) {
@@ -720,51 +477,6 @@ const emitToAdmins = (event, payload) => {
 const emitToAdminPerm = (permission, event, payload) => {
   if (!io) return;
   io.to(permission ? ADMIN_PERM_ROOM_PREFIX + permission : ADMIN_ROOM).emit(event, payload);
-};
-
-// Real-time call history (Calls tab). Called AFTER a Call document has been
-// created/updated in the database, and pushes the finished row to BOTH
-// participants over their personal socket rooms — each one shaped from their
-// own point of view (direction / "missed" differ per side) by the same
-// serializer GET /calls/history uses.
-//
-// Why this exists instead of the client just re-fetching on call:* events:
-// those events are relayed to the peer before the DB write lands, so a
-// re-fetch triggered by them raced the write and returned stale data. This
-// event is only ever emitted once the write is done, and it also reaches the
-// side that *caused* the change (the caller on invite, whoever hangs up or
-// declines), which never receives its own call:* events.
-//
-// Best-effort like the rest of the call-history bookkeeping: it never throws
-// into a socket handler, so a failure here can't affect the call itself.
-const publishCallUpdate = async (call) => {
-  try {
-    if (!io || !call) return;
-    const { serializeCallForUser } = require("../controllers/callController");
-    const User = getUserModel();
-    const callerId = call.callerId.toString();
-    const calleeId = call.calleeId.toString();
-    const users = await User.find({ _id: { $in: [callerId, calleeId] } }).select(
-      "name profilePicture",
-    );
-    const byId = new Map(users.map((u) => [u._id.toString(), u]));
-    const plain = typeof call.toObject === "function" ? call.toObject() : call;
-    // A user who deleted this call from their own history must not have it
-    // pop back when a later state change (e.g. hang-up) is pushed.
-    const hiddenFor = (plain.deletedFor || []).map((x) => x.toString());
-    if (!hiddenFor.includes(callerId)) {
-      emitToUser(callerId, "call:history:update", {
-        call: serializeCallForUser(plain, callerId, byId),
-      });
-    }
-    if (!hiddenFor.includes(calleeId)) {
-      emitToUser(calleeId, "call:history:update", {
-        call: serializeCallForUser(plain, calleeId, byId),
-      });
-    }
-  } catch (err) {
-    console.error("Error publishing call history update:", err.message);
-  }
 };
 
 // True if `userId` currently has at least one live socket connected (i.e. the
@@ -931,81 +643,6 @@ const notifyUser = async ({
   }
 };
 
-// A regular push (sendPushNotification above) is what's used everywhere else
-// in this app, and it works for calls too *while iOS still has some process
-// time left* (backgrounded but not yet suspended/killed). It does NOT reliably
-// wake an iOS app that's already been killed — which is exactly when an
-// incoming call notification matters most. PushKit VoIP pushes are Apple's
-// mechanism for that specific case: the OS wakes the app for a VoIP push even
-// from fully killed, no matter what, provided the payload is actually used to
-// report a call via CallKit (Apple can throttle/revoke VoIP push privileges
-// for an app that accepts VoIP pushes without displaying a CallKit call, so
-// the client-side CallKeep wiring in src/services/callKeepService.ts must
-// stay in lock-step with this).
-//
-// IMPORTANT — this depends on the Firebase project's APNs credentials being a
-// token-based .p8 Auth Key (Firebase Console → Project Settings → Cloud
-// Messaging → Apple app configuration). A .p8 key can send to any APNs topic
-// for the app, including the required "<bundleId>.voip" VoIP topic used below.
-// A legacy .p12 certificate is typically scoped to standard push only and
-// won't deliver this. This is the one piece of this integration that cannot
-// be verified without an actual VoIP-registered iOS build on a real device —
-// confirm it end-to-end there before relying on it.
-const sendVoipPushNotification = async (voipToken, data = {}) => {
-  if (!voipToken) return;
-
-  const formattedData = {};
-  for (const key of Object.keys(data)) {
-    if (data[key] !== undefined && data[key] !== null) {
-      formattedData[key] =
-        typeof data[key] === "object" ? JSON.stringify(data[key]) : String(data[key]);
-    }
-  }
-
-  const bundleId = process.env.IOS_BUNDLE_ID || "com.blooddonation.app";
-
-  // Preferred path: talk to APNs directly (a PushKit token is not an FCM token,
-  // so FCM can't deliver it). Active only once the APNS_* env vars are set — see
-  // services/apnsVoipService.js. On any failure fall through to the previous
-  // behaviour; the caller then falls back to a normal alert push.
-  if (apnsVoip.isConfigured()) {
-    const direct = await apnsVoip.sendVoip(voipToken, formattedData);
-    if (direct.sent) {
-      console.log("📞 VoIP push sent via APNs");
-      return direct;
-    }
-    console.error("❌ APNs VoIP push failed:", direct.reason);
-  }
-
-  try {
-    const response = await messaging.send({
-      token: voipToken,
-      data: formattedData,
-      apns: {
-        headers: {
-          "apns-push-type": "voip",
-          "apns-topic": `${bundleId}.voip`,
-          "apns-priority": "10",
-          "apns-expiration": "0",
-        },
-        payload: {
-          aps: {
-            // VoIP payloads carry no visible "notification" of their own —
-            // the app is woken silently and is responsible for calling
-            // RNCallKeep.displayIncomingCall itself (see callKeepService.ts),
-            // which is what actually produces the native ringing UI.
-            "content-available": 1,
-          },
-        },
-      },
-    });
-    console.log("📞 VoIP push sent:", response);
-    return response;
-  } catch (error) {
-    console.error("❌ Error sending VoIP push notification:", error.message || error);
-  }
-};
-
 // ---- Revocation: end live sockets when a session or account loses access ----
 // Called from utils/sessionService.js (logout, revoke, password change, ban,
 // account deletion). Works across instances through the Redis adapter.
@@ -1051,15 +688,14 @@ module.exports = {
   emitToAdmins,
   emitToAdminPerm,
   emitToRoom,
-  publishCallUpdate,
   isUserInChatRoom,
   isUserConnected,
   // Cluster-aware versions (correct across several server instances) — prefer these.
   isUserConnectedAsync: (userId) => presence.userConnected(userId),
+  isSessionConnectedAsync: async (sessionId) => (await presence.count(SESSION_ROOM_PREFIX + sessionId)) > 0,
   isUserViewingChat: (userId, key) => presence.inRoom(userId, `view_${key}`),
   isUserInChatRoomAsync: (userId, requestId) => presence.inChatRoom(userId, requestId),
   markMessagesRead,
   sendPushNotification,
-  sendVoipPushNotification,
   notifyUser,
 };

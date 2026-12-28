@@ -198,7 +198,7 @@ test("calls end for the other person, no new call can start, and call history sa
   const Call = model("callModel");
   const auth = require("../services/callAuthService");
   const at = new Date(Date.now() - 60000);
-  const running = await Call.create({ requestId: p.id, callerId: p.donor._id, calleeId: p.seeker._id, status: "accepted", startedAt: at, answeredAt: at });
+  const running = await Call.create({ requestId: p.id, callerId: p.donor._id, calleeId: p.seeker._id, status: "accepted", startedAt: at, answeredAt: at, connectedAt: at, liveUsers: [p.donor._id, p.seeker._id] });
   const ringing = await Call.create({ requestId: q.id, callerId: q.seeker._id, calleeId: q.donor._id, status: "ringing", startedAt: new Date(), expiresAt: new Date(Date.now() + 40000) });
   const share = await h.M.ChatMessage.create({ requestId: p.id, senderId: p.seeker._id, receiverId: p.donor._id, location: { latitude: 31, longitude: 74, isLive: true, expiresAt: new Date(Date.now() + 3600000) } });
   const signal = { requestId: p.id, userA: String(p.seeker._id), userB: String(p.donor._id) };
@@ -213,12 +213,12 @@ test("calls end for the other person, no new call can start, and call history sa
   assert.equal(a.status, "completed");
   assert.ok(a.durationSeconds >= 59);
   assert.equal(b.status, "missed");
-  assert.deepEqual(got(p.donor, "call:end").map((e) => e.payload), [{ requestId: p.id, fromUserId: String(p.seeker._id), callId: String(running._id) }]);
-  assert.equal(got(q.donor, "call:end").length, 1);
+  assert.deepEqual(got(p.donor, "call:state").map((e) => [e.payload.call.callId, e.payload.call.status]), [[String(running._id), "completed"]]);
+  assert.deepEqual(got(q.donor, "call:state").map((e) => e.payload.call.status), ["missed"]);
   assert.equal((await h.M.ChatMessage.findById(share._id).lean()).location, undefined, "the shared place is gone");
   assert.equal((await auth.canInvite({ requestId: p.id, callerId: String(p.donor._id), calleeId: String(p.seeker._id) })).ok, false);
   const log = (await h.call(p.donor, "GET", "/calls/history")).body.calls;
-  assert.deepEqual(log.map((c) => [c.otherName, c.otherDeleted, c.otherProfilePicture, c.status]), [[NAME, true, "", "completed"]]);
+  assert.deepEqual(log.map((c) => [c.otherName, c.otherDeleted, c.otherProfilePicture, c.outcome]), [[NAME, true, "", "answered"]]);
   // Even a request that is somehow still open refuses a call to someone without an account
   const r = await pair(["Kiran", "Waleed"]);
   await h.M.User.deleteOne({ _id: r.seeker._id });
@@ -466,34 +466,34 @@ test("access: other devices are out before the cleanup, push tokens are gone, a 
   const push = require("../services/callPushService");
   const care = require("../services/organizations/careRequests");
   const p = await pair(["Tahira", "Bilal"]);
-  await h.M.User.updateOne({ _id: p.donor._id }, { $set: { fcmToken: "fcm-1", pushToken: "fcm-1", expoPushToken: "expo-1", voipPushToken: "voip-1" } });
+  await h.M.User.updateOne({ _id: p.donor._id }, { $set: { fcmToken: "fcm-1", pushToken: "fcm-1", expoPushToken: "expo-1" } });
   const user = await h.M.User.findById(p.donor._id);
   const [mine, other] = [await sessions.startSession(user, { headers: {} }), await sessions.startSession(user, { headers: {} })];
   const sid = require("jsonwebtoken").decode(mine.token).sid;
+  await model("sessionModel").updateOne({ _id: require("jsonwebtoken").decode(other.token).sid }, { $set: { callFcmToken: "other-phone" } });
   await model("callModel").create({ requestId: p.id, callerId: p.seeker._id, calleeId: p.donor._id, status: "ringing", startedAt: new Date(), expiresAt: new Date(Date.now() + 40000) });
 
-  const real = { disconnectUser: sockets.disconnectUser, cancel: push.sendCallCancelledPush, close: care.closeForRequester };
+  const real = { disconnectUser: sockets.disconnectUser, close: care.closeForRequester };
   const [cut, cancelled] = [[], []];
   let during = null;
   sockets.disconnectUser = async (id, o) => { cut.push([String(id), o.reason, o.exceptSessionId || null]); };
-  push.sendCallCancelledPush = async ({ callee }) => { cancelled.push(callee.fcmToken); };
+  push.setSender(async (m) => { if (m.data.type === "CALL_CANCELLED") cancelled.push(m.token); });
   // The first step of the cleanup
   care.closeForRequester = async (...a) => {
     const u = await h.M.User.findById(user._id).lean();
-    during = { mine: (await sessions.authenticateAccessToken(mine.token)).ok, other: (await sessions.authenticateAccessToken(other.token)).code, refresh: (await sessions.rotateRefreshToken(other.refreshToken, { headers: {} })).ok, tokens: [u.fcmToken, u.pushToken, u.expoPushToken, u.voipPushToken] };
+    during = { mine: (await sessions.authenticateAccessToken(mine.token)).ok, other: (await sessions.authenticateAccessToken(other.token)).code, refresh: (await sessions.rotateRefreshToken(other.refreshToken, { headers: {} })).ok, tokens: [u.fcmToken, u.pushToken, u.expoPushToken] };
     return real.close(...a);
   };
   try {
     assert.deepEqual(await require("../services/accountDeletion").deleteAccount(user, { sessionId: sid }), { ok: true });
   } finally {
     Object.assign(sockets, { disconnectUser: real.disconnectUser });
-    push.sendCallCancelledPush = real.cancel;
     care.closeForRequester = real.close;
   }
-  assert.deepEqual(during, { mine: true, other: "SESSION_REVOKED", refresh: false, tokens: [null, null, null, null] });
+  assert.deepEqual(during, { mine: true, other: "SESSION_REVOKED", refresh: false, tokens: [null, null, null] });
   const id = String(user._id);
   assert.deepEqual(cut, [[id, "account_closed", sid], [id, "account_deleted", null]], "live connections too");
-  assert.deepEqual(cancelled, ["fcm-1"]);
+  assert.deepEqual(cancelled, ["other-phone"], "the phone that was signed out a moment ago stops ringing");
   for (const s of [mine, other]) {
     assert.equal((await sessions.authenticateAccessToken(s.token)).code, "SESSION_REVOKED");
     assert.equal((await sessions.rotateRefreshToken(s.refreshToken, { headers: {} })).ok, false);

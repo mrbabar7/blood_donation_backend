@@ -23,11 +23,6 @@ const userSchema = new mongoose.Schema(
     // 2: this person's app draws chat notifications itself (one per conversation), so the
     // server sends it data only. Set when the app registers its push token.
     chatPushVersion: { type: Number, default: 0 },
-    // Apple PushKit VoIP token — distinct from fcmToken/pushToken above.
-    // Regular push can't reliably wake a killed iOS app for an incoming call;
-    // PushKit is the mechanism Apple provides specifically for that. See
-    // services/socketService.js's sendVoipPushNotification.
-    voipPushToken: { type: String, default: null },
     isOnline: { type: Boolean, default: false }, // Syncs with Socket.io connections
     // Admin account controls (Users screen of the admin dashboard). Additive and
     // defaulted: every existing account is simply "not banned".
