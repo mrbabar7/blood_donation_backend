@@ -134,6 +134,18 @@ const messages = {
     en: "Enter the house, street, village or area. A map code or coordinates are not enough.",
     ur: "مکان، گلی، گاؤں یا علاقہ لکھیں۔ نقشے کا کوڈ یا کوآرڈینیٹس کافی نہیں۔",
   },
+  fullNameNeeded: {
+    en: "Enter the full name.",
+    ur: "پورا نام لکھیں۔",
+  },
+  phoneNotValid: {
+    en: "Enter a valid phone number.",
+    ur: "درست فون نمبر لکھیں۔",
+  },
+  bloodGroupNotListed: {
+    en: "Choose a blood group from the list.",
+    ur: "فہرست میں سے بلڈ گروپ منتخب کریں۔",
+  },
   donorProfileNotFound: {
     en: "Donor profile not found",
     ur: "عطیہ دہندہ پروفائل نہیں ملی",
