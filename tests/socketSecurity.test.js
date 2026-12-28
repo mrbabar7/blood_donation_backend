@@ -99,7 +99,7 @@ const stubs = {
   [abs("config/firebaseAdmin.js")]: { messaging: null },
   [abs("config/redis.js")]: { createPubSub: () => null },
   [abs("config/adminPermissions.js")]: { permissionsFor: () => [], ensureRolesFresh: async () => {} },
-  [abs("services/supportCallService.js")]: { startSweeper() {}, register() {} },
+  [abs("services/supportCallService.js")]: { startSweeper() {}, register() {}, agentJoined: async () => ({}) },
   [abs("services/callStateService.js")]: {
     findRingingForCallee: async () => null,
     supersedeRinging: async () => [],
