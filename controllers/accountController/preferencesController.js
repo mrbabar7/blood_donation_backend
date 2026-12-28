@@ -2,16 +2,18 @@ const userModel = require("../../models/userMode");
 const Block = require("../../models/blockModel");
 const { Donor } = require("../../models/formModel");
 const blocking = require("../../services/chat/blocking");
-const { readPrefs, DEFAULT_PREFS } = require("../../utils/notificationPrefs");
+const { readPrefs, pushEnabled, DEFAULT_PREFS } = require("../../utils/notificationPrefs");
 
-const shape = (user) => ({ notificationPrefs: readPrefs(user) });
+const donorSwitch = (userId) => Donor.findOne({ userId }).select("pushNotificationsEnabled").lean();
+const shape = (user, donor) => ({ notificationPrefs: { ...readPrefs(user), pushEnabled: pushEnabled(user, donor) } });
 
 // GET /user/preferences
 exports.getPreferences = async (req, res) => {
   try {
-    const user = await userModel.findById(req.user.id || req.user._id).select("notificationPrefs");
+    const userId = req.user.id || req.user._id;
+    const [user, donor] = await Promise.all([userModel.findById(userId).select("notificationPrefs"), donorSwitch(userId)]);
     if (!user) return res.status(404).json({ success: false, message: "User not found." });
-    res.status(200).json({ success: true, ...shape(user) });
+    res.status(200).json({ success: true, ...shape(user, donor) });
   } catch (error) {
     res.status(500).json({ success: false, message: "Failed to load preferences." });
   }
@@ -31,10 +33,15 @@ exports.updatePreferences = async (req, res) => {
     if (Object.keys($set).length === 0) {
       return res.status(400).json({ success: false, message: "Nothing to update." });
     }
-    const user = await userModel
-      .findByIdAndUpdate(req.user.id || req.user._id, { $set }, { new: true })
-      .select("notificationPrefs");
-    res.status(200).json({ success: true, ...shape(user) });
+    const userId = req.user.id || req.user._id;
+    if ("notificationPrefs.pushEnabled" in $set) {
+      await Donor.updateOne({ userId }, { $set: { pushNotificationsEnabled: prefs.pushEnabled } });
+    }
+    const [user, donor] = await Promise.all([
+      userModel.findByIdAndUpdate(userId, { $set }, { new: true }).select("notificationPrefs"),
+      donorSwitch(userId),
+    ]);
+    res.status(200).json({ success: true, ...shape(user, donor) });
   } catch (error) {
     res.status(500).json({ success: false, message: "Failed to save preferences." });
   }

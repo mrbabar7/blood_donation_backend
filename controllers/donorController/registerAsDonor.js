@@ -4,6 +4,7 @@ const UserRestriction = require("../../models/userRestrictionModel");
 const { checkPlace } = require("../../services/places");
 const { localize } = require("../../utils/localizedMessages");
 const { sendToUser } = require("../../email-sender/mailer");
+const { readPrefs } = require("../../utils/notificationPrefs");
 const { createNotification } = require("../notificationController");
 
 /**
@@ -46,7 +47,9 @@ exports.registerAsDonor = async (req, res) => {
       if (!place.ok) return res.status(400).json({ success: false, field: place.field, message: localize(req, `${place.field}NotListed`) });
       Object.assign(body, { province: place.province, district: place.city });
     }
-    const newDonor = new Donor({ ...body, userId: userIdFromToken });
+    // The main push switch moves with the person: off before registering stays off
+    const account = await User.findById(userIdFromToken).select("notificationPrefs").lean();
+    const newDonor = new Donor({ pushNotificationsEnabled: readPrefs(account).pushEnabled, ...body, userId: userIdFromToken });
     await newDonor.save();
     await continueLimits(userIdFromToken, newDonor);
 

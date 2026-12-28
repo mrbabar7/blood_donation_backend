@@ -2,6 +2,8 @@
 // a state and never loses the In-App record). Uses the app's existing push channel
 // and the recipient's notification preferences. The payload holds
 // identifiers only.
+const { pushEnabled } = require("../../utils/notificationPrefs");
+
 function createPush({ loadUser, loadDonorPrefs, decide, sendPushNotification, emitToUser } = {}) {
   const deps = () => ({
     loadUser: loadUser || ((id) => require("../../models/userMode").findById(id).select("fcmToken pushToken notificationPrefs").lean()),
@@ -28,7 +30,7 @@ function createPush({ loadUser, loadDonorPrefs, decide, sendPushNotification, em
       if (!user) return false;
       const verdict = d.decide(user, category, false);
       const donor = await d.loadDonorPrefs(userId);
-      const allowed = donor ? donor.pushNotificationsEnabled !== false : true;
+      const allowed = pushEnabled(user, donor);
       const token = user.fcmToken || user.pushToken;
       if (!token || !allowed || !verdict.push) return false;
       await d.send(token, title, message, data);

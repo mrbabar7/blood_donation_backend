@@ -17,6 +17,7 @@ const signUp = require("../controllers/authController/signUp");
 const savePushToken = require("../controllers/authController/savePushToken");
 const saveVoipPushToken = require("../controllers/authController/saveVoipPushToken");
 const saveExpoPushToken = require("../controllers/authController/saveExpoPushToken");
+const releasePushTokens = require("../controllers/authController/releasePushTokens");
 const { protect } = require("../middlewares/authMiddleware");
 const {
   verifyOTP,
@@ -146,6 +147,8 @@ router.post("/logout", async (req, res) => {
         // Legacy (pre-session) token.
         await userModel.updateOne({ _id: decoded.id, token }, { $set: { token: null } });
       }
+      // This phone must not keep receiving the account's private notifications.
+      if (decoded?.id) await releasePushTokens(decoded.id, req.body);
     }
     if (req.body?.refreshToken) await revokeByRefreshToken(req.body.refreshToken);
 

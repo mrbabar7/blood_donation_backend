@@ -29,6 +29,8 @@ const deleteProfile = async (req, res) => {
     }
 
     const donor = await Donor.findOneAndDelete({ userId });
+    // The main push switch stays as it was, now on the account
+    if (donor) await userModel.updateOne({ _id: userId }, { $set: { "notificationPrefs.pushEnabled": donor.pushNotificationsEnabled !== false } });
     // The 90 days follow the person, not the profile
     if (isResting(donor)) {
       await userModel.updateOne({ _id: userId }, { $set: { donorRest: { until: donor.nextAvailableDate, lastDonationDate: donor.lastDonationDate } } });

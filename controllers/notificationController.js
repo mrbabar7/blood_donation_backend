@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 const Notification = require("../models/notificationModel");
 const userModel = require("../models/userMode"); // Ensure correct model path
 const { Donor } = require("../models/formModel");
-const { decide } = require("../utils/notificationPrefs");
+const { decide, pushEnabled } = require("../utils/notificationPrefs");
 const { emailActivity } = require("../email-sender/mailer");
 const {
   emitToUser,
@@ -83,7 +83,7 @@ exports.createNotification = async ({
     // push channel is suppressed; the in-app notification above still saves
     // and still emits over the socket either way.
     const donorProfile = await Donor.findOne({ userId }).select("pushNotificationsEnabled");
-    const pushAllowed = donorProfile ? donorProfile.pushNotificationsEnabled !== false : true;
+    const pushAllowed = pushEnabled(targetUser, donorProfile);
 
     if (push && tokenToSend && pushAllowed && verdict.push) {
       // Explicit allow-list: no arbitrary data goes into the push.
