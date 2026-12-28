@@ -1,4 +1,5 @@
 const { Donor } = require("../../models/formModel");
+const { shapeNearbyDonor } = require("../../utils/nearbyDonors");
 
 exports.showLandingPageDonors = async (req, res) => {
   try {
@@ -36,17 +37,14 @@ exports.showLandingPageDonors = async (req, res) => {
     // a few hundred but turns into a huge, slow response (and memory spike)
     // once the donor base grows. Adjustable via HERO_SEARCH_MAX.
     const HERO_MAX = Number(process.env.HERO_SEARCH_MAX) || 1000;
-    const donors = await Donor.find(query).limit(HERO_MAX);
+    const donors = await Donor.find(query).limit(HERO_MAX).lean();
 
-    const donorsWithStatus = donors.map((donor) => {
-      const next = donor.nextAvailableDate ? new Date(donor.nextAvailableDate) : null;
-      return {
-        ...donor.toObject(),
-        daysRemaining: next && next > today ? Math.ceil((next - today) / (1000 * 60 * 60 * 24)) : 0,
-        // Never sent: seekers use the in-app Chat and Calls.
-        mobileNumber: null,
-      };
-    });
+    // This list is open to people who aren't signed in: only what a donor card shows, never the
+    // donor's position, age, phone number or account flags.
+    const donorsWithStatus = donors.map((donor) => ({
+      ...shapeNearbyDonor(donor, { now: today, distanceKmValue: null }),
+      livesSaved: donor.livesSaved || 0,
+    }));
 
     res.status(200).json(donorsWithStatus);
   } catch (error) {
