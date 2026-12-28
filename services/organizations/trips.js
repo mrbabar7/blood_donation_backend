@@ -576,6 +576,23 @@ async function expireDue({ now = Date.now(), requesterId = null, organizationId 
   return n;
 }
 
+/**
+ * The requester's account is being deleted: their open request ends, the vehicle and
+ * driver are free, and the station is told. Nothing changes once the patient is on board.
+ */
+async function closeForRequester(requesterId, { now = Date.now() } = {}) {
+  for (const t of await Trip.find({ requesterId, status: { $in: REQUESTER_CANCELLABLE } }).lean()) {
+    const next = await transition(t, REQUESTER_CANCELLABLE, "cancelled", { by: "system" }, { set: { cancelReason: "account_deleted", cancelledBy: "system" }, note: "account_deleted", now }).catch((err) => {
+      if (err.code !== "STALE") throw err;
+    });
+    if (!next) continue; // it ended or moved on at this moment
+    await release(next);
+    await notifyDispatchers(next, { title: "Ambulance request cancelled", message: "The requester deleted their account, so this request ended." });
+    if (next.driverUserId) await notifyDriver(next, "Trip cancelled", "The requester deleted their account, so this trip ended. You're free for the next one.");
+    await activity.record({ organizationId: next.organizationId, branchId: next.branchId, type: "trip_cancelled", data: { tripId: String(next._id), by: "system", reason: "account_deleted" } });
+  }
+}
+
 /** Ends requests of a suspended service that nobody answered yet. */
 async function closeWaiting(organizationId, reason, { now = Date.now() } = {}) {
   return closeWhere({ organizationId, status: "requested" }, reason, { now });
@@ -628,5 +645,6 @@ module.exports = {
   driverTrips,
   expireDue,
   closeForBranch,
+  closeForRequester,
   closeWaiting,
 };

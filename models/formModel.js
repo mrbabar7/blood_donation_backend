@@ -242,6 +242,9 @@ const requestSchema = new mongoose.Schema(
     // the donor sees the seeker's full address (FD §15, Q-DISC-2). Phone numbers are
     // never shared (services/requestLifecycle/view.js).
     contactRevealedAt: { type: Date, default: null },
+    // The donor deleted their whole account, not only the donor profile
+    // (services/accountDeletion.js). The seeker's side needs no flag: seekerId is a User.
+    donorAccountDeletedAt: { type: Date, default: undefined },
 
     isRated: { type: Boolean, default: false }, // Tracks if seeker gave rating for this donation
     rating: { type: Number, default: 0 }, // Rating score given for this request

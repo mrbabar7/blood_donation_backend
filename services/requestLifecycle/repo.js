@@ -35,6 +35,7 @@ function createMongoRepo() {
       const u = await User.findById(userId).select("language").lean();
       return u && u.language === "ur" ? "ur" : "en";
     },
+    hasAccount: async (userId) => !!(await User.exists({ _id: userId })),
     /** Removes the name of a closed account from the other parties' notifications. */
     forgetPartyName: async ({ seekerUserId, donorId }) => {
       // On a card, the seeker's notifications name the donor and the donor's name the seeker
@@ -168,6 +169,8 @@ function createMongoRepo() {
     // A Streak card is listed inside its campaign, never on its own (N-6).
     listCampaignsOfSeeker: (seekerUserId, limit) =>
       BloodRequest.find({ seekerId: seekerUserId, method: "streak", campaign: { $ne: null }, seekerHiddenAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
+    listOpenCampaignsOfSeeker: (seekerUserId) =>
+      BloodRequest.find({ seekerId: seekerUserId, "campaign.status": { $in: ["active", "awaiting_decision", "closing"] } }).select("_id").lean(),
     listCardsOfSeeker: (seekerUserId, limit) =>
       DonationRequest.find({ ...V2, seekerId: seekerUserId, "lc.method": { $ne: "streak" }, seekerHiddenAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),
     listCardsOfDonor: (donorId, limit) => DonationRequest.find({ ...V2, donorId, donorDismissedAt: null }).sort({ createdAt: -1 }).limit(limit).lean(),

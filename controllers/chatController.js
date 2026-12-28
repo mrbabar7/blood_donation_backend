@@ -7,7 +7,7 @@ const CHAT_READ_ONLY = "CHAT_READ_ONLY";
 // One rule for every request (TB-2): the card's stage decides.
 const { chatAccess } = require("../services/requestLifecycle/chatAccess");
 const { CARDS } = require("../services/requestLifecycle/queries");
-const isWritable = (row) => chatAccess(row).write;
+const isWritable = (row) => !row.deleted && chatAccess(row).write;
 const readOnlyResponse = (res) =>
   res.status(403).json({
     success: false,
@@ -17,9 +17,9 @@ const readOnlyResponse = (res) =>
   });
 // Gate for anything that changes a conversation (send, react, live location).
 // -> true when a response was sent.
-const rejectUnlessWritable = (res, request) => {
+const rejectUnlessWritable = (res, { request, deleted }) => {
   const access = chatAccess(request);
-  if (access.write) return false;
+  if (access.write && !deleted) return false;
   if (access.read) {
     readOnlyResponse(res);
     return true;
@@ -52,6 +52,7 @@ const {
 const { scanAndFlag } = require("../services/chatModerationService");
 const { readPrefs } = require("../utils/notificationPrefs");
 const { isBlockedBetween } = require("../utils/blocks");
+const { DELETED_NAME, absentPeople } = require("../utils/deletedAccount");
 const {
   isDataUri,
   saveBase64Image,
@@ -187,10 +188,14 @@ const resolveParticipants = async (requestId, currentUserId) => {
   if (me !== donorUserId && me !== seekerUserId) return null;
 
   const meIsSeeker = me === seekerUserId;
+  const otherUserId = meIsSeeker ? donorUserId : seekerUserId;
+  // No account or no donor profile any more: the messages still say who it was
+  const absent = otherUserId ? null : (await absentPeople([request._id], me)).get(String(request._id));
+  if (absent?.deleted) return { request, otherUserId: absent.userId, otherName: DELETED_NAME, otherProfilePicture: "", deleted: true };
 
   return {
     request,
-    otherUserId: meIsSeeker ? donorUserId : seekerUserId,
+    otherUserId: otherUserId || absent?.userId,
     otherName: meIsSeeker
       ? request.donorId?.fullName || request.donorId?.userId?.name || "Donor"
       : request.seekerName || request.seekerId?.name || "Seeker",
@@ -302,6 +307,8 @@ exports.getMessages = async (req, res) => {
     const shared = rows.filter(
       (row) => row.otherUserId.toString() === String(ctx.otherUserId),
     );
+    // Nobody wrote before the other person's account or donor profile went away
+    if (!shared.length) shared.push({ requestId: ctx.request._id, deleted: true });
     const requestIds = shared.map((r) => r.requestId);
     const active = pickActiveRow(shared);
 
@@ -368,7 +375,7 @@ exports.sendMessage = async (req, res) => {
           message: "You are not part of this conversation.",
         });
     }
-    if (rejectUnlessWritable(res, ctx.request)) return;
+    if (rejectUnlessWritable(res, ctx)) return;
     if (await isBlockedBetween(userId, ctx.otherUserId)) {
       return res
         .status(403)
@@ -539,7 +546,7 @@ const getRequestRows = async (userId) => {
         .lean()
     : [];
 
-  return [
+  const rows = [
     ...asSeeker.map((r) => ({
       requestId: r._id,
       otherUserId: r.donorId?.userId?._id,
@@ -556,7 +563,18 @@ const getRequestRows = async (userId) => {
       lc: r.lc,
       updatedAt: r.updatedAt,
     })),
-  ].filter((row) => row.otherUserId && chatAccess(row).read);
+  ].filter((row) => chatAccess(row).read);
+
+  // The other person deleted their account or donor profile: the conversation stays, and
+  // the messages still say who it was with. Without messages there is nothing to show.
+  const absent = await absentPeople(rows.filter((row) => !row.otherUserId).map((row) => row.requestId), userId);
+  for (const row of rows) {
+    if (row.otherUserId) continue;
+    const who = absent.get(String(row.requestId)) || {};
+    row.otherUserId = who.userId;
+    if (who.deleted) Object.assign(row, { otherName: DELETED_NAME, otherProfilePicture: "", deleted: true });
+  }
+  return rows.filter((row) => row.otherUserId);
 };
 
 // One Chats-list row for the conversation with `otherUserId` (all shared
@@ -795,7 +813,7 @@ exports.updateLiveLocation = async (req, res) => {
         });
     }
 
-    if (rejectUnlessWritable(res, ctx.request)) return;
+    if (rejectUnlessWritable(res, ctx)) return;
     if (await isBlockedBetween(userId, ctx.otherUserId)) {
       return res.status(403).json({ success: false, message: "This conversation is unavailable." });
     }
@@ -1021,7 +1039,7 @@ exports.reactToMessage = async (req, res) => {
           message: "You are not part of this conversation.",
         });
     }
-    if (rejectUnlessWritable(res, ctx.request)) return;
+    if (rejectUnlessWritable(res, ctx)) return;
     if (await isBlockedBetween(userId, ctx.otherUserId)) {
       return res.status(403).json({ success: false, message: "This conversation is unavailable." });
     }

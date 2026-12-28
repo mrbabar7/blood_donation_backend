@@ -26,6 +26,7 @@ const { isOld, ids: oldIds } = require("../bloodBank/oldRecords");
 const live = require("./live");
 const members = require("../organizations/members");
 const { ApplicationError } = require("../organizations/applications");
+const { DELETED_NAME, missingUsers } = require("../../utils/deletedAccount");
 
 const LIMITS = Object.freeze({
   textMax: 2000,
@@ -106,7 +107,8 @@ async function accessFor(user, ctx, { as = null, now = Date.now() } = {}) {
     throw new ApplicationError(403, "BLOCKED", "You and this person have blocked each other. Someone else in your team can answer.");
   }
   let writeBlock = null;
-  if (!canWriteRole) writeBlock = "VIEW_ONLY";
+  if (side === "org" && (await missingUsers([ctx.userId])).size) writeBlock = "ACCOUNT_DELETED";
+  else if (!canWriteRole) writeBlock = "VIEW_ONLY";
   else if (ctx.org.status === "suspended") writeBlock = "ORGANIZATION_SUSPENDED";
   else if (!contexts.inWritableWindow(ctx, now)) writeBlock = "CLOSED";
   else if (await OrgBlock.exists({ userId: ctx.userId, organizationId: ctx.organizationId })) writeBlock = "BLOCKED";
@@ -131,6 +133,7 @@ async function conversationFor(user, id, opts = {}) {
 // ---- views -------------------------------------------------------------------------------
 
 const WRITE_BLOCK_TEXT = {
+  ACCOUNT_DELETED: "This user has deleted their account. You can still view your previous conversation, but you can no longer message or call this user.",
   VIEW_ONLY: "Your role can read this conversation but not reply.",
   ORGANIZATION_SUSPENDED: "This organization is suspended, so messages are paused.",
   CLOSED: "This conversation is closed. It stays here to read.",
@@ -164,7 +167,7 @@ function messageView(m, conv) {
 async function requesterName(userId) {
   const User = require("../../models/userMode");
   const u = await User.findById(userId).select("name").lean();
-  return (u && u.name) || "";
+  return u ? u.name || "" : DELETED_NAME;
 }
 
 async function conversationView(conv, ctx, acc, { blockedByMe = null } = {}) {
@@ -544,7 +547,7 @@ async function rowsView(convs, side) {
       title: c.title,
       organization: { id: String(c.organizationId), name: orgName(o), type: c.organizationType, verified: !!o && o.status === "verified" && !old.has(String(o._id)) },
       branchName: ((branches.find((b) => same(b._id, c.branchId)) || {}).name) || "",
-      requesterName: side === "org" ? ((users.find((u) => same(u._id, c.userId)) || {}).name || "") : "",
+      requesterName: side === "org" ? (users.find((u) => same(u._id, c.userId)) || { name: DELETED_NAME }).name || "" : "",
       lastMessageAt: c.lastMessageAt,
       lastMessage: c.lastMessage,
       unread: side === "user" ? c.userUnread : c.orgUnread,

@@ -48,7 +48,7 @@ const bloodRequestSchema = new mongoose.Schema(
           // When the worker must look at the campaign next (CD, decision, check-in)
           nextAt: { type: Date, default: null },
           endedAt: { type: Date, default: null },
-          endedBy: { type: String, default: null }, // seeker | no_answer | checkin
+          endedBy: { type: String, default: null }, // seeker | no_answer | checkin | account_closed
           finalAt: { type: Date, default: null },
           completedUnits: { type: Number, default: 0 },
         },

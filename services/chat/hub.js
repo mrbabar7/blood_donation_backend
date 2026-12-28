@@ -18,6 +18,7 @@ const ChatState = require("../../models/chatStateModel");
 const threads = require("./threads");
 const live = require("./live");
 const push = require("./push");
+const { DELETED_NAME } = require("../../utils/deletedAccount");
 const keys = require("./keys");
 
 const { same, oid, typeOf, notFound, BLOCK_TEXT } = threads;
@@ -46,8 +47,8 @@ const fail = (status, code, message) => new ApplicationError(status, code, messa
 async function stateOf(userId, thread) {
   const st = (await ChatState.findOne({ userId, key: thread.key }).lean()) || {};
   // Chats deleted with an earlier version of the app were hidden per person.
-  if (thread.source === "request" && thread.other.userId) {
-    const old = await require("../../models/chatDeletionModel").findOne({ userId, otherUserId: thread.other.userId }).lean();
+  if (thread.source === "request" && thread.otherId) {
+    const old = await require("../../models/chatDeletionModel").findOne({ userId, otherUserId: thread.otherId }).lean();
     if (old) return { ...st, clearedAt: later(st.clearedAt, old.deletedAt), hiddenAt: later(st.hiddenAt, old.deletedAt) };
   }
   return st;
@@ -62,12 +63,15 @@ const unreadOf = (thread, userId, st) => thread.Model.countDocuments({ ...visibl
 
 // ---- views -----------------------------------------------------------------------------
 
+// Service messages keep the name they were sent with, which a deleted requester loses
+const senderNameOf = (thread, m) => (thread.other.deleted && m.side === "user" ? DELETED_NAME : m.senderName || thread.nameOf(m.senderId));
+
 function replyView(thread, original, id) {
   if (!original || thread.isDeleted(original)) return { id: String(id), deleted: true };
   return {
     id: String(original._id),
     senderId: String(original.senderId),
-    senderName: original.senderName || thread.nameOf(original.senderId),
+    senderName: senderNameOf(thread, original),
     side: original.side || null,
     type: typeOf(original),
     text: String(original.text || "").slice(0, 200),
@@ -81,7 +85,7 @@ function messageView(thread, m, originals = new Map()) {
     key: thread.key,
     clientId: m.clientId || null,
     senderId: String(m.senderId),
-    senderName: m.senderName || thread.nameOf(m.senderId),
+    senderName: senderNameOf(thread, m),
     senderRole: m.senderRole || null,
     // "team": a colleague on the organization's side
     from: mine ? "me" : m.side && m.side === thread.side ? "team" : "them",
@@ -120,7 +124,7 @@ async function views(thread, rows) {
     if (who.length) {
       const users = await require("../../models/userMode").find({ _id: { $in: who } }).select("name").lean();
       const names = new Map(users.map((u) => [String(u._id), u.name || ""]));
-      thread = { ...thread, nameOf: (id) => names.get(String(id)) || "" };
+      thread = { ...thread, nameOf: (id) => names.get(String(id)) ?? DELETED_NAME };
     }
   }
   return rows.map((m) => messageView(thread, m, originals));
@@ -155,7 +159,7 @@ async function requestContext(thread, now) {
   const donor = card.donorId && card.donorId._id ? card.donorId : null;
   const plain = { ...card, seekerId: card.seekerId && card.seekerId._id ? card.seekerId._id : card.seekerId, donorId: donor ? donor._id : card.donorId };
   const donorDoc = donor ? { ...donor, userId: donor.userId && donor.userId._id ? donor.userId._id : donor.userId } : null;
-  const view = cardView(plain, thread.me.role, new Date(now), { donor: donorDoc });
+  const view = cardView(plain, thread.me.role, new Date(now), { donor: donorDoc, seekerDeleted: thread.me.role === "donor" && !!thread.other.deleted, donorDeleted: thread.me.role === "seeker" && !!thread.other.deleted });
   // Actions belong to the request's own screen
   delete view.allowedActions;
   const BloodRequest = require("../../models/bloodRequestModel");

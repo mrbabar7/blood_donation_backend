@@ -134,6 +134,7 @@ function makeWorld() {
       return true;
     },
     listCampaignsOfSeeker: async (uid, limit) => copy(db.requests.filter((r) => String(r.seekerId) === String(uid) && r.campaign && !r.seekerHiddenAt).slice(-limit).reverse()),
+    listOpenCampaignsOfSeeker: async (uid) => copy(db.requests.filter((r) => String(r.seekerId) === String(uid) && r.campaign && ["active", "awaiting_decision", "closing"].includes(r.campaign.status))),
     listCardsOfSeeker: async (uid, limit) => copy(db.cards.filter((c) => c.seekerId === String(uid) && c.lc.method !== "streak" && !c.seekerHiddenAt).slice(-limit).reverse()),
     listCardsOfDonor: async (did, limit) => copy(db.cards.filter((c) => c.donorId === String(did) && !c.donorDismissedAt).slice(-limit).reverse()),
     listDonors: async (ids) => copy(db.donors.filter((d) => ids.includes(d._id))),

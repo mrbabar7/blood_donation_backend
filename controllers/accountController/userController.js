@@ -1,7 +1,7 @@
 const userModel = require("../../models/userMode"); // Adjust path if model name is userModel or userMode
 const { Donor } = require("../../models/formModel");
 const bcrypt = require("bcryptjs");
-const { revokeAllForUser, purgeUserSessions } = require("../../utils/sessionService");
+const { revokeAllForUser } = require("../../utils/sessionService");
 
 // Import your existing email service and template
 const { sendingEmail } = require("../../email-sender/emailService");
@@ -711,29 +711,11 @@ exports.deleteAccount = async (req, res) => {
       });
     }
 
-    // New Request Lifecycle (RL-51, Q-LOCK-6): refused while committed; otherwise
-    // the user's open cards end as Account Closed.
-    const { closeAccountForUser } = require("../requestLifecycleController");
-    const closure = await closeAccountForUser(userId);
-    if (!closure.ok) {
+    const done = await require("../../services/accountDeletion").deleteAccount(user);
+    if (!done.ok) {
       const { localize } = require("../../utils/localizedMessages");
-      return res.status(409).json({
-        success: false,
-        code: "ACCOUNT_COMMITTED",
-        cardId: closure.cardId || null,
-        message: localize(req, "accountDeleteCommitted"),
-      });
+      return res.status(409).json({ success: false, code: done.code, cardId: done.cardId, message: localize(req, done.messageKey) });
     }
-
-    // Cascade Delete Donor Record
-    await Donor.findOneAndDelete({ userId });
-
-    // Applications are withdrawn, team memberships end, and blood bank requests close.
-    await require("../../services/organizations/applications").closeForAccount(userId);
-
-    // Delete User
-    await userModel.findByIdAndDelete(userId);
-    await purgeUserSessions(userId);
 
     sendTemplate(user.email, "accountDeleted", { name: user.name, when: new Date() }, langFor(user, req));
 

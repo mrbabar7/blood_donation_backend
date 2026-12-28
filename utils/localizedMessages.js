@@ -159,6 +159,14 @@ const messages = {
     en: "You can't delete your account while you are part of an active blood-request commitment. Complete or resolve that commitment first.",
     ur: "جب تک آپ خون کی کسی فعال درخواست کے پابند ہیں، آپ اپنا اکاؤنٹ حذف نہیں کر سکتے۔ پہلے اسے مکمل یا حل کریں۔",
   },
+  accountDeletePatientOnBoard: {
+    en: "You can't delete your account while the patient is in the ambulance. You can delete it once the trip has ended.",
+    ur: "جب تک مریض ایمبولینس میں ہے، آپ اپنا اکاؤنٹ حذف نہیں کر سکتے۔ سفر ختم ہونے کے بعد آپ اسے حذف کر سکتے ہیں۔",
+  },
+  accountDeleteDriving: {
+    en: "You can't delete your account while you are the driver of an ambulance trip. Finish the trip first, or ask your dispatcher to assign another driver.",
+    ur: "جب تک آپ کسی ایمبولینس کے سفر کے ڈرائیور ہیں، آپ اپنا اکاؤنٹ حذف نہیں کر سکتے۔ پہلے سفر مکمل کریں، یا ڈسپیچر سے کہیں کہ دوسرا ڈرائیور مقرر کرے۔",
+  },
   donorProfileDeleteCommitted: {
     en: "You can't delete your donor profile while you are part of an active blood-request commitment. Complete or resolve that commitment first.",
     ur: "جب تک آپ خون کی کسی فعال درخواست کے پابند ہیں، آپ اپنا عطیہ دہندہ پروفائل حذف نہیں کر سکتے۔ پہلے اسے مکمل یا حل کریں۔",

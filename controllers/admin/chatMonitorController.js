@@ -8,6 +8,10 @@ const { createNotification } = require("../notificationController");
 const { revokeAllForUser } = require("../../utils/sessionService");
 const { emitToUser } = require("../../services/socketService");
 const { writeAuditLog } = require("./auditLogController");
+const { DELETED_NAME } = require("../../utils/deletedAccount");
+
+// Someone whose account was deleted still has a place in the conversation
+const deletedUser = (id) => ({ _id: id, name: DELETED_NAME, deleted: true });
 
 const { statusNameOf } = require("../../services/requestLifecycle/queries");
 const requestSummary = (r) => ({ requestStatus: r ? statusNameOf(r) : null, bloodType: r ? r.requestedBloodType : null });
@@ -62,7 +66,7 @@ exports.listConversations = async (req, res) => {
       success: true,
       conversations: rows.map((r) => ({
         requestId: r._id, lastAt: r.lastAt, messageCount: r.count,
-        participants: [uMap.get(String(r.a)), uMap.get(String(r.b))].filter(Boolean),
+        participants: [r.a, r.b].map((id) => uMap.get(String(id)) || deletedUser(id)),
         openFlags: fMap.get(String(r._id)) || 0,
         ...requestSummary(rMap.get(String(r._id))),
       })),
@@ -92,7 +96,7 @@ exports.getConversation = async (req, res) => {
     const [users, flags, request, donors] = await Promise.all([
       User.find({ _id: { $in: ids } }).select("name email phone profilePicture isBanned isOnline chatMutedUntil chatMuteReason chatWarnings").lean(),
       ChatFlag.find({ requestId }).sort({ createdAt: -1 }).lean(),
-      DonationRequest.findById(requestId).select("lc requestedBloodType seekerName createdAt").lean(),
+      DonationRequest.findById(requestId).select("lc requestedBloodType seekerId seekerName createdAt").lean(),
       Donor.find({ userId: { $in: ids } }).select("userId bloodType").lean(),
     ]);
     const donorSet = new Set(donors.map((d) => String(d.userId)));
@@ -103,7 +107,10 @@ exports.getConversation = async (req, res) => {
     res.status(200).json({
       success: true,
       messages,
-      users: users.map((u) => ({ ...u, role: donorSet.has(String(u._id)) ? "donor" : "seeker" })),
+      users: [
+        ...users.map((u) => ({ ...u, role: donorSet.has(String(u._id)) ? "donor" : "seeker" })),
+        ...ids.filter((id) => !users.some((u) => String(u._id) === id)).map((id) => ({ ...deletedUser(id), role: request && String(request.seekerId) === id ? "seeker" : "donor" })),
+      ],
       flags,
       request: request
         ? { _id: request._id, status: statusNameOf(request), bloodType: request.requestedBloodType, seekerName: request.seekerName, createdAt: request.createdAt }
