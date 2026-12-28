@@ -23,6 +23,8 @@ const supportCallSchema = new mongoose.Schema(
     // (its server stopped) is closed, so its agent does not stay busy forever.
     agentSeenAt: { type: Date, default: null },
     endReason: { type: String, default: "" }, // ended | caller_cancelled | no_answer | no_agents | agent_disconnected | ...
+    // The caller removed it from their own call history. Staff still see it.
+    hiddenForUser: { type: Boolean },
     // Filled in by the agent after the call.
     notes: { type: String, default: "", maxlength: 2000 },
     disposition: { type: String, enum: ["", "resolved", "follow_up", "escalated", "no_issue", "other"], default: "" },

@@ -15,7 +15,6 @@ const googleExchange = require("../controllers/authController/googleExchange");
 const login = require("../controllers/authController/logIn");
 const signUp = require("../controllers/authController/signUp");
 const savePushToken = require("../controllers/authController/savePushToken");
-const saveVoipPushToken = require("../controllers/authController/saveVoipPushToken");
 const saveExpoPushToken = require("../controllers/authController/saveExpoPushToken");
 const releasePushTokens = require("../controllers/authController/releasePushTokens");
 const { protect } = require("../middlewares/authMiddleware");
@@ -161,7 +160,6 @@ router.post("/resend-otp", ipLimit(60, TEN_MIN), idLimit(byEmail, 5, TEN_MIN, "r
 router.post("/login", ipLimit(300, TEN_MIN), idLimit(byEmail, 10, 15 * 60 * 1000, "login:id"), validateLogin, login);
 router.post("/forgot-password", ipLimit(60, TEN_MIN), idLimit(byEmail, 5, TEN_MIN, "forgot-password:id"), forgotPassword);
 router.post("/save-push-token", protect, savePushToken);
-router.post("/save-voip-token", protect, saveVoipPushToken);
 router.post("/save-expo-push-token", protect, saveExpoPushToken);
 router.post("/reset-password", ipLimit(120, TEN_MIN), idLimit(byEmail, 10, TEN_MIN, "reset-password:id"), resetPassword);
 router.post("/phone/request-otp", ipLimit(60, TEN_MIN), idLimit(byPhone, 5, TEN_MIN, "phone-otp:id"), requestPhoneOtp);

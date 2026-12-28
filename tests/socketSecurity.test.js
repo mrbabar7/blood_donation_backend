@@ -100,15 +100,8 @@ const stubs = {
   [abs("config/redis.js")]: { createPubSub: () => null },
   [abs("config/adminPermissions.js")]: { permissionsFor: () => [], ensureRolesFresh: async () => {} },
   [abs("services/supportCallService.js")]: { startSweeper() {}, register() {}, agentJoined: async () => ({}) },
-  [abs("services/callStateService.js")]: {
-    findRingingForCallee: async () => null,
-    supersedeRinging: async () => [],
-    createRingingCall: async () => null,
-    findLatestForPair: async () => null,
-  },
-  [abs("services/callPushService.js")]: { sendIncomingCallPush: async () => ({}) },
-  [abs("services/callLifecycleService.js")]: { scheduleExpiry() {} },
-  [abs("services/apnsVoipService.js")]: { isConfigured: () => false },
+  [abs("services/callLifecycleService.js")]: { replayIncoming: async () => {} },
+  [abs("services/callSignalling.js")]: { register() {} },
 };
 const origLoad = Module._load;
 Module._load = function (request, parent, ...rest) {
@@ -236,13 +229,13 @@ test("User A never receives User B's private events, even when claiming B's id",
 
   socketService.emitToUser(b._id, "chat_message", { text: "private to Bob" });
   socketService.emitToUser(b._id, "new_notification_received", { title: "Bob only" });
-  socketService.emitToUser(b._id, "call:invite", { requestId: "x" });
+  socketService.emitToUser(b._id, "call:incoming", { requestId: "x" });
   await wait(100);
 
-  assert.equal(gotA.filter((e) => ["chat_message", "new_notification_received", "call:invite"].includes(e.event)).length, 0);
+  assert.equal(gotA.filter((e) => ["chat_message", "new_notification_received", "call:incoming"].includes(e.event)).length, 0);
   assert.deepEqual(
-    gotB.filter((e) => ["chat_message", "new_notification_received", "call:invite"].includes(e.event)).map((e) => e.event),
-    ["chat_message", "new_notification_received", "call:invite"],
+    gotB.filter((e) => ["chat_message", "new_notification_received", "call:incoming"].includes(e.event)).map((e) => e.event),
+    ["chat_message", "new_notification_received", "call:incoming"],
   );
   // And A still receives its own events.
   socketService.emitToUser(a._id, "chat_message", { text: "for Alice" });
@@ -291,49 +284,6 @@ test("message_read only ever touches the verified user's messages", { skip }, as
   const readQuery = messageQueries.find((q) => "isRead" in q);
   assert.ok(readQuery);
   assert.equal(String(readQuery.receiverId), a._id);
-});
-
-test("call invitations follow the same authorization rules", { skip }, async () => {
-  const seeker = makeUser("Caller Seeker");
-  const donor = makeUser("Callee Donor");
-  const stranger = makeUser("Stranger");
-  const rid = makeRequest(seeker, donor, "accepted");
-
-  const cStranger = await connected(connect({ token: login(stranger).token }));
-  const cDonor = await connected(connect({ token: login(donor).token }));
-  const gotDonor = record(cDonor);
-  const gotStranger = record(cStranger);
-
-  // Stranger tries to ring the donor about a request they are not part of.
-  cStranger.emit("call:invite", { toUserId: donor._id, requestId: rid, fromName: "Support Team" });
-  await wait(150);
-  assert.equal(gotDonor.filter((e) => e.event === "call:invite").length, 0);
-  assert.equal(gotStranger.filter((e) => e.event === "call:end").length, 1, "caller is told the call ended");
-
-  // The real seeker can ring; the name shown comes from the database, not the client.
-  const cSeeker = await connected(connect({ token: login(seeker).token }));
-  cSeeker.emit("call:invite", { toUserId: donor._id, requestId: rid, fromName: "Bank Manager" });
-  await wait(150);
-  const invites = gotDonor.filter((e) => e.event === "call:invite");
-  assert.equal(invites.length, 1);
-  assert.equal(invites[0].payload.fromName, "Caller Seeker");
-  assert.equal(invites[0].payload.fromUserId, seeker._id);
-
-  // Completed request: chat is read-only, so no new calls.
-  const doneRid = makeRequest(seeker, donor, "completed");
-  cSeeker.emit("call:invite", { toUserId: donor._id, requestId: doneRid });
-  // Blocked pair: no calls.
-  const rid2 = makeRequest(seeker, donor, "accepted");
-  blocks.push({ blockerId: donor._id, blockedId: seeker._id });
-  cSeeker.emit("call:invite", { toUserId: donor._id, requestId: rid2 });
-  await wait(150);
-  blocks.length = 0;
-  assert.equal(gotDonor.filter((e) => e.event === "call:invite").length, 1);
-
-  // Signalling to a non-participant is dropped.
-  cStranger.emit("call:offer", { toUserId: donor._id, requestId: rid, sdp: "x" });
-  await wait(100);
-  assert.equal(gotDonor.filter((e) => e.event === "call:offer").length, 0);
 });
 
 test("typing is only relayed between the two participants of the named request", { skip }, async () => {

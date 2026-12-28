@@ -29,28 +29,9 @@ async function sharedCards(userId, donor) {
   return cards.map((c) => ({ id: c._id, otherUserId: String(c.seekerId) === String(userId) ? donors.get(String(c.donorId)) || null : c.seekerId }));
 }
 
-/** Ends ringing and running calls. The other phone leaves its call screen on call:end. */
-async function endCalls(user) {
-  const userId = user._id;
-  const Call = require("../models/callModel");
-  const callState = require("./callStateService");
-  const sockets = require("./socketService");
-  const ended = [];
-  for (const c of await Call.find({ $or: [{ callerId: userId }, { calleeId: userId }], status: { $in: ["ringing", "accepted"] } }).lean()) {
-    const ringing = c.status === "ringing";
-    const r = await callState.endCall({ callId: c._id, userId });
-    if (!r.changed) continue;
-    ended.push(r.call);
-    const outgoing = String(c.callerId) === String(userId);
-    const other = String(outgoing ? c.calleeId : c.callerId);
-    sockets.emitToUser(other, "call:end", { requestId: String(c.requestId), fromUserId: String(userId), callId: String(c._id) });
-    if (ringing) {
-      // The app may be closed: take the ringing notification away. When the person was being
-      // called, their other phones may be ringing (`user` still has the tokens lock() removed).
-      const callee = outgoing ? await require("../models/userMode").findById(other).select("fcmToken pushToken").lean() : user;
-      if (callee) await require("./callPushService").sendCallCancelledPush({ call: r.call, callee, reason: "missed" });
-    }
-  }
+/** Ends ringing and running calls, for both sides and on every phone. */
+async function endCalls(userId) {
+  const ended = await require("./callLifecycleService").endForUser(userId);
   await require("./supportCallService").endForUser(userId);
   return ended;
 }
@@ -69,7 +50,7 @@ async function removeProfilePhoto(url) {
 /** Every other device signs out now, so nothing can be sent or accepted while the rest is cleaned up. */
 async function lock(userId, sessionId) {
   await require("../utils/sessionService").revokeAllForUser(userId, "account_closed", sessionId);
-  await require("../models/userMode").updateOne({ _id: userId }, { $set: { token: null, pushToken: null, fcmToken: null, expoPushToken: null, voipPushToken: null } });
+  await require("../models/userMode").updateOne({ _id: userId }, { $set: { token: null, pushToken: null, fcmToken: null, expoPushToken: null } });
 }
 
 /** Open screens and chat lists of everyone who shared a conversation load it again. */
@@ -112,7 +93,7 @@ async function deleteAccount(user, { now = Date.now(), sessionId = null } = {}) 
   const cards = await sharedCards(userId, donor);
   const conversations = await require("../models/conversationModel").find({ userId, messageCount: { $gt: 0 } }).lean();
   // After the requests ended, so no new call can start in between
-  const calls = (await quietly("calls", endCalls(user))) || [];
+  const calls = (await quietly("calls", endCalls(userId))) || [];
   const { DonationRequest } = require("../models/formModel");
   if (donor) await DonationRequest.updateMany({ donorId: donor._id }, { $set: { donorAccountDeletedAt: new Date(now) } }, { timestamps: false });
   const person = { _id: userId, name: user.name, phone: user.phone, email: user.email, contacts: await erasure.contactsOf(user, donor), donorId: donor && donor._id };
@@ -126,7 +107,7 @@ async function deleteAccount(user, { now = Date.now(), sessionId = null } = {}) 
   if (user.profilePicture) quietly("profile photo", removeProfilePhoto(user.profilePicture));
   const { invalidate } = require("../utils/ttlCache");
   for (const c of cards) invalidate(`callauth:${c.id}`);
-  for (const call of calls) await require("./socketService").publishCallUpdate(call);
+  for (const call of calls) await require("./callHistory").publish(call);
   await quietly("open screens", tellOthers(cards, conversations));
   return { ok: true };
 }

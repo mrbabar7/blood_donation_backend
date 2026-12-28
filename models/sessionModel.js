@@ -31,6 +31,14 @@ const sessionSchema = new mongoose.Schema(
     revokedAt: { type: Date, default: null },
     revokedReason: { type: String, default: null },
 
+    // In-app calls on this device (services/callDevices.js): where to ring it, and the hash
+    // of the key its notification buttons use while the app is closed. They stop working
+    // with the session.
+    callFcmToken: { type: String },
+    callVoipToken: { type: String },
+    callPlatform: { type: String },
+    callKeyHash: { type: String },
+
     lastUsedAt: { type: Date, default: Date.now },
     userAgent: { type: String, default: "" },
     ip: { type: String, default: "" },
@@ -39,5 +47,8 @@ const sessionSchema = new mongoose.Schema(
 );
 
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+sessionSchema.index({ callFcmToken: 1 }, { sparse: true });
+sessionSchema.index({ callVoipToken: 1 }, { sparse: true });
 
 module.exports = mongoose.model("Session", sessionSchema);

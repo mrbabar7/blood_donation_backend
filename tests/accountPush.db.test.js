@@ -131,7 +131,7 @@ test("the switch moves with the person when a donor profile is made or deleted",
 
 test("signing out stops notifications to that phone only", async (t) => {
   if (skipReason) return t.skip(skipReason);
-  const who = await account({ expoPushToken: "ExponentPushToken[a]", voipPushToken: "voip-a" });
+  const who = await account({ expoPushToken: "ExponentPushToken[a]" });
   const other = await account();
   const phone = who.user.fcmToken;
   // Another phone registered later: the first one's sign-out must not silence it
@@ -140,9 +140,9 @@ test("signing out stops notifications to that phone only", async (t) => {
   // Somebody else's token is never touched
   await call(who, "POST", "/auth/logout", { pushToken: other.user.fcmToken });
   assert.equal((await User.findById(other.user._id)).fcmToken, other.user.fcmToken);
-  await call(who, "POST", "/auth/logout", { pushToken: phone, expoPushToken: "ExponentPushToken[a]", voipToken: "voip-a" });
+  await call(who, "POST", "/auth/logout", { pushToken: phone, expoPushToken: "ExponentPushToken[a]" });
   const after = await User.findById(who.user._id);
-  assert.deepEqual([after.fcmToken, after.expoPushToken, after.voipPushToken], [null, null, null]);
+  assert.deepEqual([after.fcmToken, after.expoPushToken], [null, null]);
   assert.equal(await reaches(who), false);
 });
 

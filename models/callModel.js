@@ -1,13 +1,8 @@
 const mongoose = require("mongoose");
 
-// Backs the "Calls" tab / call history screen (REQUIREMENT 3). One document
-// per call *attempt* — created the moment call:invite fires (see
-// services/socketService.js), then updated in place as that same call
-// progresses through ringing -> accepted/rejected/missed -> (if accepted)
-// completed. Deliberately a new document per attempt rather than one row per
-// requestId, same "every event is its own row" shape WhatsApp/native phone
-// call logs use — re-calling the same match twice produces two rows, not one
-// row that gets overwritten.
+// One document per call attempt between two users of a blood request. The state machine
+// that changes it is services/callStateService.js; the Calls screen reads it through
+// services/callHistory.js. Support calls have their own model (supportCallModel.js).
 const callSchema = new mongoose.Schema(
   {
     requestId: { type: mongoose.Schema.Types.ObjectId, ref: "DonationRequest", required: true, index: true },
@@ -15,43 +10,58 @@ const callSchema = new mongoose.Schema(
     calleeId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
     status: {
       type: String,
-      enum: ["ringing", "accepted", "rejected", "missed", "busy", "completed"],
+      enum: ["ringing", "accepted", "rejected", "missed", "busy", "failed", "completed"],
       default: "ringing",
     },
+    // Both people while the call is ringing or accepted; removed when it ends. A unique
+    // index over it means nobody can be in two calls, whatever arrives at the same moment.
+    liveUsers: { type: [mongoose.Schema.Types.ObjectId], default: undefined },
+    // The signed-in device on each side. Only these two may exchange call audio signalling.
+    callerSessionId: { type: String },
+    calleeSessionId: { type: String },
+    // Chosen by the caller's app for one press of the call button, so a repeated request
+    // (weak connection) never starts a second call.
+    clientKey: { type: String },
     startedAt: { type: Date, default: Date.now },
+    // End of the ring window. Past it the call can no longer be answered.
+    expiresAt: { type: Date },
+    // First time a device of the callee said that it is ringing.
+    ringingAt: { type: Date },
     answeredAt: { type: Date },
+    // Audio is really flowing. The duration counts from here, not from the tap on Accept.
+    connectedAt: { type: Date },
     endedAt: { type: Date },
     durationSeconds: { type: Number, default: 0 },
-    // Users who removed this call from THEIR OWN history (swipe/long-press
-    // delete or "Clear all" on the Calls History screen). It is a per-user
-    // hide, never a hard delete: the other participant's log is untouched.
-    deletedFor: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
-    // Backend-authoritative ring window: startedAt + 45s (see
-    // services/callStateService.js). A call still "ringing" past this instant
-    // is expired — it can no longer be accepted/declined and the sweeper turns
-    // it into "missed". Optional so documents written before this field existed
-    // keep working (they are treated as expired once older than the window).
-    expiresAt: { type: Date },
-    // Why a call reached its terminal state (expired | caller_cancelled |
-    // declined | busy | ended). Informational; status stays the source of truth.
+    // expired | caller_cancelled | caller_lost | superseded | declined | busy | ended |
+    // not_connected | connection_lost
     endReason: { type: String },
-    // Set exactly once, atomically, when the MISSED_CALL push/notification has
-    // been dispatched — makes the missed-call fan-out idempotent across
-    // duplicate expiry triggers, multiple server instances and restarts.
-    missedNotifiedAt: { type: Date },
+    // The callee has not seen this missed call yet. Removed when they open the call history
+    // or dismiss the notification; the number in the notification counts exactly these.
+    missedUnseen: { type: Boolean },
+    // Users who removed this call from THEIR OWN history. Never a hard delete.
+    deletedFor: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   },
   { timestamps: true },
 );
 
-// Call history (GET /calls/history): $or on caller/callee, newest first.
+// History pages: each side of the caller-OR-callee query walks its own index in
+// (createdAt, _id) order.
 callSchema.index({ callerId: 1, createdAt: -1 });
 callSchema.index({ calleeId: 1, createdAt: -1 });
-// Paginated history (callController.getCallHistory ?limit=&cursor=): each side of
-// the caller-OR-callee query walks its own index already in (createdAt, _id)
-// order, so the newest page is a merge of two short index scans, not a sort.
 callSchema.index({ callerId: 1, createdAt: -1, _id: -1 });
 callSchema.index({ calleeId: 1, createdAt: -1, _id: -1 });
-// Expiry sweeper: "ringing calls whose window has elapsed".
 callSchema.index({ status: 1, expiresAt: 1 });
+callSchema.index(
+  { liveUsers: 1 },
+  { unique: true, partialFilterExpression: { liveUsers: { $exists: true } }, name: "one_live_call_per_user" },
+);
+callSchema.index(
+  { callerId: 1, clientKey: 1 },
+  { unique: true, partialFilterExpression: { clientKey: { $exists: true } }, name: "one_call_per_press" },
+);
+callSchema.index(
+  { calleeId: 1, endedAt: 1 },
+  { partialFilterExpression: { missedUnseen: true }, name: "unseen_missed_calls" },
+);
 
 module.exports = mongoose.model("Call", callSchema);
