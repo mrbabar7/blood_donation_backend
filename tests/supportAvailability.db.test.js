@@ -361,3 +361,16 @@ it("two servers without Redis: neither claims the other's agents, or ends the ot
   await wait(1800);
   assert.equal((await M.Call.findById(callId)).status, "active");
 });
+
+it("a caller who deletes their account mid-call frees the agent", async () => {
+  const { url, child } = await startServer();
+  const tab = await (await agent()).open(url);
+  const user = await caller(url);
+  const other = await caller(url);
+  await other.watch();
+  const { callId } = await user.ask("support_call:request", {});
+  await tab.ask("support_call:accept", { callId });
+  await sees(other, "busy");
+  child.send({ deleted: String((await M.Call.findById(callId)).userId) });
+  await sees(other, "available");
+});

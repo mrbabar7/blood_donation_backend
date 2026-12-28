@@ -8,5 +8,6 @@ const http = require("node:http");
   await require("../../models/supportCallModel").syncIndexes();
   const server = http.createServer();
   require("../../services/socketService").initSocket(server);
+  process.on("message", (m) => require("../../services/supportCallService").endForUser(m.deleted));
   server.listen(0, "127.0.0.1", () => process.send({ port: server.address().port }));
 })();
