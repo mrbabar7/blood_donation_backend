@@ -12,7 +12,7 @@
 // conversations with organizations, which can be about health. Nothing here is logged.
 const User = require("../../models/userMode");
 const ChatState = require("../../models/chatStateModel");
-const { chatPushAllowed, readPrefs } = require("../../utils/notificationPrefs");
+const { chatPushAllowed, pushEnabled, readPrefs } = require("../../utils/notificationPrefs");
 
 const LINES = 5;
 const LINE_CHARS = 160;
@@ -124,7 +124,7 @@ async function pushAllowed(user) {
   if (!chatPushAllowed(user)) return false;
   const { Donor } = require("../../models/formModel");
   const donor = await Donor.findOne({ userId: user._id }).select("pushNotificationsEnabled").lean();
-  return !donor || donor.pushNotificationsEnabled !== false;
+  return pushEnabled(user, donor);
 }
 
 /**

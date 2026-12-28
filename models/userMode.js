@@ -70,6 +70,8 @@ const userSchema = new mongoose.Schema(
       // Chat privacy: message text in notifications, and online status / last seen.
       messagePreviews: { type: Boolean, default: true },
       onlineStatus: { type: Boolean, default: true },
+      // The main push switch of an account without a donor profile (utils/notificationPrefs.js).
+      pushEnabled: { type: Boolean, default: true },
     },
   },
   { timestamps: true },

@@ -13,6 +13,7 @@
     "test:perf": "node --test tests/adminAuthCache.test.js tests/adminPerf.test.js",
     "test:calls": "node --test tests/callState.test.js tests/apnsVoip.test.js tests/callAuth.test.js",
     "test:scale": "node --test tests/ttlCache.test.js tests/clusterReady.test.js",
+    "test:push": "node --test tests/accountPush.db.test.js",
     "test:session": "node --test tests/sessionLogic.test.js tests/sessionService.test.js tests/sessionRenewal.db.test.js",
     "test:heroes": "node --test tests/ourHeroes.test.js",
     "test:places": "node --test tests/places.db.test.js",
