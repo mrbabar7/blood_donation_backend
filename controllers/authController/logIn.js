@@ -1,4 +1,3 @@
-const bcrypt = require("bcrypt");
 const { startSession } = require("../../utils/sessionService");
 const { ACCESS_TOKEN_TTL_MS } = require("../../config/sessionPolicy");
 const userModel = require("../../models/userMode");
@@ -7,6 +6,7 @@ const {
   renderOtpEmail,
 } = require("../../email-sender/otpVerificationEmailTemplate");
 const { langFor, rememberLang, sendLoginAlert, sendTemplate, sendToUser } = require("../../email-sender/mailer");
+const { checkPassword } = require("../../utils/passwords");
 const { issueCode } = require("../../utils/emailCodes");
 const { localize } = require("../../utils/localizedMessages");
 
@@ -43,7 +43,7 @@ const login = async (req, res) => {
     }
 
     // 3. Password check, before anything is sent to the address
-    const isPassEqual = !!user.password && (await bcrypt.compare(password, user.password));
+    const isPassEqual = await checkPassword(password, user.password);
     if (!isPassEqual) {
       return res.status(403).json({
         success: false,

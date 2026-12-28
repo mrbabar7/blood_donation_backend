@@ -4,6 +4,7 @@ const { startSession } = require("../../utils/sessionService");
 const userModel = require("../../models/userMode");
 const phoneOtpModel = require("../../models/phoneOtpModel");
 const smsService = require("../../utils/smsService");
+const { cleanName, nameProblem } = require("../../utils/accountRules");
 const { localize } = require("../../utils/localizedMessages");
 const { createNotification } = require("../notificationController");
 
@@ -269,9 +270,7 @@ exports.verifyPhoneOtp = async (req, res) => {
     const otp = String(req.body?.otp ?? "").trim();
 
     const suppliedName =
-      typeof req.body?.name === "string"
-        ? req.body.name.trim().slice(0, 60)
-        : "";
+      nameProblem(req.body?.name) === null ? cleanName(req.body.name) : "";
 
     if (!phone || !/^\d{6}$/.test(otp)) {
       return res.status(400).json({

@@ -1,17 +1,17 @@
-const bcrypt = require("bcrypt");
 const userModel = require("../../models/userMode");
 const { sendingEmail } = require("../../email-sender/emailService");
 const {
   renderOtpEmail,
 } = require("../../email-sender/otpVerificationEmailTemplate");
 const { langFor, rememberLang, sendTemplate, sendToUser } = require("../../email-sender/mailer");
+const { hashPassword } = require("../../utils/passwords");
 const { issueCode } = require("../../utils/emailCodes");
 const { localize } = require("../../utils/localizedMessages");
 
 const signUp = async (req, res) => {
   try {
     const { name, email, password } = req.body;
-    // 1. Validation Check
+    // 1. The values themselves are checked in middlewares/authValidation.js
     const existingUser = await userModel.findOne({ email });
     if (existingUser) {
       return res.status(400).json({
@@ -21,17 +21,8 @@ const signUp = async (req, res) => {
       });
     }
 
-    if (!password || password.length < 6) {
-      return res.status(400).json({
-        success: false,
-        field: "password",
-        message: localize(req, "passwordTooShort"),
-      });
-    }
-
     // 2. Security: Hash Password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    const hashedPassword = await hashPassword(password);
 
     // 3. Create User (Unverified Status)
     const user = await userModel.create({
@@ -65,6 +56,10 @@ const signUp = async (req, res) => {
       },
     });
   } catch (err) {
+    // Two sign-ups with one address at the same moment
+    if (err?.code === 11000) {
+      return res.status(400).json({ success: false, field: "email", message: localize(req, "userAlreadyExists") });
+    }
     console.error("SignUp Error:", err);
     res.status(500).json({
       success: false,

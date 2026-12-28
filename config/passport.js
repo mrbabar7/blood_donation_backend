@@ -55,7 +55,7 @@ passport.use(
         }
 
         user = await userModel.create({
-          name: profile.displayName,
+          name: profile.displayName || email.split("@")[0],
           email,
           profilePicture: googlePhoto,
           googleId: profile.id,

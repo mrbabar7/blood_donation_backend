@@ -13,8 +13,32 @@ const messages = {
     ur: "صارف پہلے سے موجود ہے",
   },
   passwordTooShort: {
-    en: "Password must be at least 6 characters",
-    ur: "پاس ورڈ کم از کم 6 حروف کا ہونا چاہیے",
+    en: "Use at least 8 characters for your password.",
+    ur: "پاس ورڈ کم از کم 8 حروف کا رکھیں۔",
+  },
+  passwordTooLong: {
+    en: "Use at most 128 characters for your password.",
+    ur: "پاس ورڈ زیادہ سے زیادہ 128 حروف کا رکھیں۔",
+  },
+  passwordRequired: {
+    en: "Enter your password.",
+    ur: "اپنا پاس ورڈ درج کریں۔",
+  },
+  currentPasswordWrong: {
+    en: "That isn't your current password.",
+    ur: "یہ آپ کا موجودہ پاس ورڈ نہیں ہے۔",
+  },
+  emailInvalid: {
+    en: "Enter a full email address, like name@example.com.",
+    ur: "مکمل ای میل ایڈریس درج کریں، جیسے name@example.com۔",
+  },
+  nameTooShort: {
+    en: "Enter your name, with at least 2 characters.",
+    ur: "اپنا نام درج کریں، کم از کم 2 حروف۔",
+  },
+  nameTooLong: {
+    en: "Use at most 60 characters for your name.",
+    ur: "نام زیادہ سے زیادہ 60 حروف کا رکھیں۔",
   },
   signupSuccessOtpSent: {
     en: "Signup Successful! OTP sent to your email.",
