@@ -19,6 +19,9 @@ const supportCallSchema = new mongoose.Schema(
     // Live signalling routes (not meant for display).
     userSocketId: { type: String, default: "" },
     agentSocketId: { type: String, default: "" },
+    // Renewed while the agent's dashboard is connected. A live call that stops being renewed
+    // (its server stopped) is closed, so its agent does not stay busy forever.
+    agentSeenAt: { type: Date, default: null },
     endReason: { type: String, default: "" }, // ended | caller_cancelled | no_answer | no_agents | agent_disconnected | ...
     // Filled in by the agent after the call.
     notes: { type: String, default: "", maxlength: 2000 },
@@ -33,5 +36,7 @@ supportCallSchema.index({ status: 1, expiresAt: 1 });
 supportCallSchema.index({ status: 1, disposition: 1 });
 supportCallSchema.index({ agentId: 1, createdAt: -1 });
 supportCallSchema.index({ userId: 1, createdAt: -1 });
+// An agent can be on one call at a time, even when two tabs or two servers answer at once.
+supportCallSchema.index({ agentId: 1 }, { unique: true, partialFilterExpression: { status: "active" }, name: "one_live_call_per_agent" });
 
 module.exports = mongoose.model("SupportCall", supportCallSchema);
