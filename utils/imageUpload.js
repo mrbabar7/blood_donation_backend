@@ -347,8 +347,7 @@ const deleteStoredImage = async (imageUrl) => {
 
   // New Cloudinary images.
   if (imageUrl.includes("res.cloudinary.com")) {
-    await deleteCloudinaryImage(imageUrl);
-    return;
+    return deleteCloudinaryImage(imageUrl);
   }
 
   // Legacy local images.

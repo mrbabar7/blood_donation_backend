@@ -47,6 +47,7 @@ exports.createNotification = async ({
     const prefUser = await userModel
       .findById(userId)
       .select("fcmToken pushToken notificationPrefs");
+    if (!prefUser) return null; // the account was deleted in the meantime
     const verdict = decide(prefUser, category, critical);
     if (!verdict.inApp) return null;
 

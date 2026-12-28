@@ -7,6 +7,8 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "backfill:donor-geo": "node scripts/backfillDonorGeo.js",
+    "cleanup:deleted-accounts": "node scripts/cleanDeletedAccounts.js",
+    "test:deletion": "node --test tests/accountDeletion.db.test.js tests/lifecycleV2Deletion.db.test.js",
     "test:nearby": "node --test tests/nearbyDonors.test.js",
     "test:email": "node --test tests/emailTemplates.test.js",
     "test:admin": "node --test tests/adminUpgrade.test.js",

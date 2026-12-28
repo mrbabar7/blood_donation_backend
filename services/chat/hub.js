@@ -481,14 +481,15 @@ async function ownMessage(thread, user, id) {
 async function afterChange(thread, m) {
   await broadcast(thread, m, "chat:updated");
   await refreshNotifications(thread, m);
-  if (thread.source === "service") await refreshServicePreview(thread);
+  if (thread.source === "service") await refreshPreview(thread.conv._id);
 }
-async function refreshServicePreview(thread) {
+/** The last message and unread counts of a service conversation, counted again. */
+async function refreshPreview(conversationId) {
   const Conversation = require("../../models/conversationModel");
-  const conversationId = thread.conv._id;
-  const last = await thread.Model.findOne({ conversationId }).sort({ createdAt: -1, _id: -1 }).lean();
+  const { Model } = threads.serviceBase;
+  const last = await Model.findOne({ conversationId }).sort({ createdAt: -1, _id: -1 }).lean();
   if (!last) return;
-  const count = (side) => thread.Model.countDocuments({ conversationId, side, readAt: null, withdrawnAt: null });
+  const count = (side) => Model.countDocuments({ conversationId, side, readAt: null, withdrawnAt: null });
   const [userUnread, orgUnread] = await Promise.all([count("org"), count("user")]);
   await Conversation.updateOne({ _id: conversationId }, { $set: { userUnread, orgUnread, lastMessage: { type: last.withdrawnAt ? "withdrawn" : last.type, side: last.side, text: last.withdrawnAt || last.type !== "text" ? "" : last.text.slice(0, 120) } } });
 }
@@ -813,6 +814,7 @@ async function fromFirstApi(event, { user, requestId, message }) {
 }
 
 module.exports = {
+  refreshPreview,
   LIMITS,
   REACTIONS,
   get,

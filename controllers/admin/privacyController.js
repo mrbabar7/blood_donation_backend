@@ -2,6 +2,7 @@ const DataRequest = require("../../models/dataRequestModel");
 const { Donor } = require("../../models/formModel");
 const User = require("../../models/userMode");
 const PlatformSettings = require("../../models/platformSettingsModel");
+const { DELETED_NAME } = require("../../utils/deletedAccount");
 const { writeAuditLog } = require("./auditLogController");
 
 // GET /admin/privacy — real consent rates computed from actual Donor fields
@@ -95,6 +96,7 @@ exports.fulfillDataRequest = async (req, res) => {
     // real operational step not automated here — marking it completed records
     // that a human did it, same as the PDF's manual "View" + fulfil workflow.
 
+    if (request.type === "deletion") request.requesterName = DELETED_NAME;
     request.status = "completed";
     request.fulfilledAt = new Date();
     request.fulfilledBy = req.admin._id;
@@ -102,7 +104,8 @@ exports.fulfillDataRequest = async (req, res) => {
 
     await writeAuditLog({
       actorId: req.admin._id, actorName: req.admin.name,
-      action: `Fulfilled ${request.type} request for ${request.requesterName}`, category: "donors",
+      // The audit log is never changed, so a deleted person is not named in it
+      action: `Fulfilled ${request.type} request for ${request.type === "deletion" ? `account ${request.userId}` : request.requesterName}`, category: "donors",
     });
 
     res.status(200).json({ success: true, request });
