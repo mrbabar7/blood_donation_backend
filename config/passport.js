@@ -3,6 +3,7 @@ const GoogleStrategy = require("passport-google-oauth20").Strategy;
 const userModel = require("../models/userMode");
 const { cleanEmail } = require("../utils/emailCodes");
 const { sendTemplate } = require("../email-sender/mailer");
+const { callbackUrl } = require("./googleSignIn");
 const dotenv = require("dotenv");
 
 dotenv.config();
@@ -14,12 +15,16 @@ const getGooglePhotoUrl = (profile) => {
   return raw.replace(/=s\d+(-c)?$/i, "=s400-c");
 };
 
+// Google compares this address, letter by letter, with the ones registered for the client.
+if (callbackUrl()) console.log(`Google sign-in returns to ${callbackUrl()}`);
+else console.error("Google sign-in is off: GOOGLE_CALLBACK_URL must be this server's full address, ending in /api/auth/google/callback.");
+
 passport.use(
   new GoogleStrategy(
     {
       clientID: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      callbackURL: process.env.GOOGLE_CALLBACK_URL,
+      callbackURL: callbackUrl() || undefined,
       proxy: true,
     },
     async (accessToken, refreshToken, profile, done) => {

@@ -20,6 +20,21 @@ function returnUrlFor(value) {
   return typeof value === "string" && allowedReturnUrls().includes(value) ? value : null;
 }
 
+const CALLBACK_PATH = "/auth/google/callback";
+
+/**
+ * Where Google sends the person back to: GOOGLE_CALLBACK_URL of this server, and nothing else.
+ * Null when it is missing or could never reach the callback route. There is no default, so one
+ * environment can't send people to another one's server.
+ */
+function callbackUrl() {
+  const value = String(process.env.GOOGLE_CALLBACK_URL || "").trim();
+  if (!URL.canParse(value)) return null;
+  const { protocol, pathname, search, hash } = new URL(value);
+  const reachable = [CALLBACK_PATH, `/api${CALLBACK_PATH}`].includes(pathname);
+  return /^https?:$/.test(protocol) && reachable && !search && !hash ? value : null;
+}
+
 // RFC 7636 (PKCE, S256): the app keeps a secret and sends only its hash with the first request.
 const isChallenge = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 /** The hash that belongs to a secret, or null when it is not a valid secret. */
@@ -45,4 +60,4 @@ function readState(value) {
   }
 }
 
-module.exports = { APP_RETURN_URL, returnUrlFor, isChallenge, challengeFor, signState, readState };
+module.exports = { APP_RETURN_URL, callbackUrl, returnUrlFor, isChallenge, challengeFor, signState, readState };
