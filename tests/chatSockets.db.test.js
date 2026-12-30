@@ -153,3 +153,38 @@ test("messages, ticks, typing, on-screen reading, several devices, reconnecting 
   await wait(80);
   assert.equal(seeker.of("chat:message").length, 0);
 });
+
+test("a phone that loses its network with the chat on screen gets a notification for what it never saw", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const [sara, tariq] = [await person("Sara"), await person("Tariq")];
+  const donor = await M.Donor.create({ userId: tariq.id, fullName: "Tariq", age: 30, gender: "male", bloodType: "O+", mobileNumber: "03112222223", province: "Punjab", district: "Lahore", isAvailable: true });
+  const card = await M.DonationRequest.collection.insertOne({ seekerId: new mongoose.Types.ObjectId(sara.id), donorId: donor._id, engine: "v2", requestedBloodType: "O+", seekerName: "Sara", lc: { method: "simple", stage: "accepted", acceptedAt: new Date(), holdReasons: [], final: { status: null }, version: 1 }, createdAt: new Date(), updatedAt: new Date() });
+  const key = `r_${card.insertedId}`;
+  const seeker = await device(sara);
+  const phone = await device(tariq);
+  const socket = require("../services/socketService");
+  phone.s.emit("chat:view", { key, on: true });
+  await until(() => socket.isUserViewingChat(tariq.id, key), "viewing");
+  await seeker.send(key, "Seen");
+  await until(() => phone.of("chat:message").length === 1, "received");
+  await phone.api("POST", `/${key}/read`, {});
+  await wait(20);
+  pushes.length = 0;
+  // The server has not noticed yet: these count as read and nothing is sent
+  for (const text of ["Lost 1", "Lost 2"]) assert.ok((await seeker.send(key, text)).body.message.readAt);
+  assert.equal(pushes.length, 0);
+  phone.s.io.engine.transport.ws.terminate();
+  await until(() => pushes.some((m) => m.data.type === "chat_v2"), "notification");
+  const { data } = pushes.find((m) => m.data.type === "chat_v2");
+  assert.deepEqual([data.key, data.unread, JSON.parse(data.lines).map((l) => l.t)], [key, "2", ["Lost 1", "Lost 2"]]);
+  assert.equal((await M.Message.find({ requestId: card.insertedId, isRead: true }).lean()).length, 1);
+  // Leaving normally changes nothing
+  const back = await device(tariq);
+  back.s.emit("chat:view", { key, on: true });
+  await until(() => socket.isUserViewingChat(tariq.id, key), "viewing again");
+  pushes.length = 0;
+  await seeker.send(key, "Seen too");
+  back.s.disconnect();
+  await wait(100);
+  assert.equal(pushes.filter((m) => m.data.type === "chat_v2").length, 0);
+});

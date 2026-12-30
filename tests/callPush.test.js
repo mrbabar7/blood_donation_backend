@@ -20,6 +20,12 @@ test("incoming: Android gets data only, for exactly as long as the call rings", 
   assert.equal(push.cancelMessage({ device: android, callId: "c1" }).android.collapseKey, "call", "a phone that was offline gets only the last word");
 });
 
+test("incoming: the photo goes along, so that the phone can show it at once, if it is safe to load", () => {
+  const photo = (callerPhoto) => push.incomingMessage({ device: android, call, callerName: "Ali", callerPhoto, now }).data.photo;
+  assert.equal(photo("https://photos.test/ali.jpg"), "https://photos.test/ali.jpg");
+  for (const bad of ["http://photos.test/a.jpg", "file:///a", `https://${"a".repeat(700)}`, null, undefined]) assert.equal(photo(bad), undefined);
+});
+
 test("incoming: an iPhone without PushKit gets an alert in its language, and no ids beyond the call", () => {
   const m = push.incomingMessage({ device: iphone, call, callerName: "Ali", language: "ur", now });
   assert.match(m.apns.payload.aps.alert.title, /^Ali /);

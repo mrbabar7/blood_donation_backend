@@ -9,11 +9,12 @@
 //
 // Android gets data only and draws everything itself (modules/incoming-calls in the app).
 // iPhones ring through PushKit/CallKit when that is configured, otherwise by an alert.
-// Payloads name the caller and nothing else: no phone number, request or account id.
+// Payloads carry the caller's name and photo and nothing else: no phone number, request or account id.
 // Nothing here throws, and no payload is logged.
 const callState = require("./callStateService");
 const devices = require("./callDevices");
 const apnsVoip = require("./apnsVoipService");
+const fcm = require("./fcm");
 
 // Not worth ringing for less than this.
 const MIN_RING_MS = 3_000;
@@ -30,20 +31,24 @@ const textOf = (language) => TEXT[language === "ur" ? "ur" : "en"];
 const unix = (ms) => String(Math.floor(ms / 1000));
 const clip = (s) => [...String(s || "").replace(/\s+/g, " ").trim()].slice(0, 60).join("");
 
-const incomingData = ({ call, callerName, sessionId, now }) => ({
+// The photo saves the phone a question before it can show who is calling
+const photoOf = (url) => (typeof url === "string" && url.length <= 600 && url.startsWith("https://") ? { photo: url } : {});
+
+const incomingData = ({ call, callerName, callerPhoto, sessionId, now }) => ({
   type: "INCOMING_CALL",
   to: sessionId,
   callId: String(call._id),
   callerName: clip(callerName),
+  ...photoOf(callerPhoto),
   expiresAt: String(new Date(call.expiresAt).getTime()),
   sentAt: String(now.getTime()),
   // The phone's clock may be wrong: how long the call still rings, counted from delivery at most.
   ttlMs: String(callState.remainingMs(call, now)),
 });
 
-function incomingMessage({ device, call, callerName, language, now = new Date() }) {
+function incomingMessage({ device, call, callerName, callerPhoto, language, now = new Date() }) {
   const ttl = callState.remainingMs(call, now);
-  const data = incomingData({ call, callerName, sessionId: device.sessionId, now });
+  const data = incomingData({ call, callerName, callerPhoto, sessionId: device.sessionId, now });
   // One collapse key for ringing and cancelling: a phone that was offline gets only the last word.
   if (device.platform !== "ios") return { token: device.fcmToken, data, android: { priority: "high", ttl, collapseKey: "call" } };
   const T = textOf(language);
@@ -110,44 +115,28 @@ function missedMessage({ device, digest, language }) {
 
 // ---- sending --------------------------------------------------------------------------------
 
-let sender = (message) => {
-  const { messaging } = require("../config/firebaseAdmin");
-  if (!messaging) throw new Error("Firebase is not configured");
-  return messaging.send(message);
-};
+let sender = fcm.viaFirebase;
 /** Tests replace the network with a function. */
 const setSender = (fn) => { sender = fn; };
 
-const DEAD = ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"];
-async function send(message) {
-  if (!message.token) return false;
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await sender(message);
-      return true;
-    } catch (err) {
-      const code = err.code || (err.errorInfo && err.errorInfo.code) || err.message;
-      if (DEAD.includes(code)) { await devices.forgetToken("callFcmToken", message.token).catch(() => {}); return false; }
-      const again = attempt === 0 && /unavailable|internal-error|timeout|network/i.test(code);
-      if (!again) { console.error(`[call] ${message.data.type} push failed:`, code); return false; }
-      await new Promise((r) => setTimeout(r, 500));
-    }
-  }
-}
+const send = (message) =>
+  fcm.deliver(message, { send: (m) => sender(m), onDead: (token) => devices.forgetToken("callFcmToken", token), label: `[call] ${message.data.type} push` });
 
-/** Rings every signed-in device. The call is read again first: only one that rings now is sent. */
-async function ring({ callId, callerName, language }) {
-  const call = await require("../models/callModel").findById(callId);
+/**
+ * Rings these devices of the callee. `call` must have been read just now: only one that rings is
+ * sent, and the phone asks the backend again anyway.
+ */
+async function ring({ call, to, callerName, callerPhoto, language }) {
   const now = new Date();
   if (!callState.isRinging(call, now) || callState.remainingMs(call, now) < MIN_RING_MS) return 0;
-  const sent = await Promise.all((await devices.devicesOf(call.calleeId)).map(async (device) => {
+  const sent = await Promise.all(to.map(async (device) => {
     if (device.voipToken && apnsVoip.isConfigured()) {
-      const r = await apnsVoip.sendVoip(device.voipToken, incomingData({ call, callerName, sessionId: device.sessionId, now }));
+      const r = await apnsVoip.sendVoip(device.voipToken, incomingData({ call, callerName, callerPhoto, sessionId: device.sessionId, now }));
       if (r.sent) return true;
       console.error("[call] VoIP push failed:", r.reason);
       if (["BadDeviceToken", "Unregistered"].includes(r.reason)) await devices.forgetToken("callVoipToken", device.voipToken);
     }
-    return send(incomingMessage({ device, call, callerName, language, now }));
+    return send(incomingMessage({ device, call, callerName, callerPhoto, language, now }));
   }));
   return sent.filter(Boolean).length;
 }

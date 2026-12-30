@@ -15,6 +15,13 @@ const body = (req) => req.body || {};
 
 exports.list = handle((req) => inbox.list(req.user, { filter: req.query.filter, q: req.query.q, cursor: req.query.cursor || null, limit: req.query.limit }));
 exports.summary = handle((req) => inbox.summary(req.user));
+/** For the phone itself, also while the app is closed (services/chat/push.js). */
+exports.notifications = handle(async (req) => {
+  const list = await hub.notifications(req.user);
+  // They have reached the phone now. It does not wait for the senders to be told.
+  hub.delivered(req.user._id).catch(() => {});
+  return list;
+});
 exports.get = handle(async (req) => ({ conversation: await hub.get(req.user, req.params.key) }));
 exports.messages = handle((req) => hub.messages(req.user, req.params.key, { before: req.query.before || null, until: req.query.until || null, limit: req.query.limit }));
 exports.send = handle((req) => hub.send(req.user, req.params.key, body(req), req.file || null), 201);

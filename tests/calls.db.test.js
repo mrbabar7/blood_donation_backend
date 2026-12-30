@@ -138,7 +138,8 @@ it("rings, answers, connects and ends, with the time counted from the connection
   assert.deepEqual([incoming.call.callId, incoming.call.peer.name, incoming.call.role], [id, "Ali", "callee"]);
   assert.ok(!JSON.stringify([incoming, r]).includes("0300"), "no phone number anywhere");
 
-  await sana.rest("POST", `/${id}/ringing`);
+  // The phone says when it showed the call, and nonsense changes nothing
+  await sana.rest("POST", `/${id}/ringing`, { after: "x", since: -5, via: "?" });
   await until(() => ali.last() && ali.last().ringingAt, "the caller sees that it rings");
   const a = await sana.rest("POST", `/${id}/accept`);
   assert.deepEqual([a.status, a.changed, a.call.mine], [200, true, true]);
@@ -306,7 +307,7 @@ it("someone in a call is busy, also for calls that start at the same moment", as
   // They called while she was busy, so she missed them
   await until(async () => (await sana.rest("GET", "/missed")).digest.total === 2, "two missed calls");
   // Sana can't start a call of her own while one rings
-  const busyOne = res.find((r) => r.status === 409) === res[1] ? [omar, r2] : [zara, r3];
+  const busyOne = res[1].status === 409 ? [omar, r2] : [zara, r3];
   assert.equal((await dial(sana, busyOne[0], busyOne[1])).code, "IN_CALL");
 });
 

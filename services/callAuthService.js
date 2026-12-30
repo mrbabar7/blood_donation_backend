@@ -58,8 +58,9 @@ function createCallAuth({ DonationRequest, Donor, cache = cached, isBlocked = as
     // Calls follow the chat rules: only while the chat is writable (a final
     // status makes the conversation read-only, so no new calls either).
     if (!p.access.write) return { ok: false, reason: "request_not_open" };
-    if (await isBlocked(caller, callee)) return { ok: false, reason: "blocked" };
-    if (!(await hasAccount(callee))) return { ok: false, reason: "account_deleted" };
+    const [blocked, account] = await Promise.all([isBlocked(caller, callee), hasAccount(callee)]);
+    if (blocked) return { ok: false, reason: "blocked" };
+    if (!account) return { ok: false, reason: "account_deleted" };
     return { ok: true };
   }
 

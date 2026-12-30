@@ -1,9 +1,10 @@
-// The signed-in devices of a person that can ring, and the key each one uses to answer or
-// reject a call from its notification while the app itself is not running.
+// The signed-in devices of a person, for calls and chat notifications, and the key each one
+// uses while the app itself is not running: to answer or reject a call, and to ask which chat
+// notifications it should show.
 //
 // Both live on the login session: signing out, a password change, a ban or deleting the
-// account ends them together with it. The key only opens the few call routes that use
-// `callKeyOrLogin`, and every action is still checked against the state of the call.
+// account ends them together with it. The key only opens the few routes that use
+// `callKeyOrLogin`, and every action is still checked as for a normal login.
 const Session = require("../models/sessionModel");
 const User = require("../models/userMode");
 const { hashSecret, newOpaqueSecret, formatRefreshToken, parseRefreshToken, safeEqualHex } = require("../utils/refreshTokenLogic");

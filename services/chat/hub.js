@@ -340,6 +340,36 @@ async function snapshot(thread, r) {
   return { messages: rows.reverse(), unread, title: other.name, photo: other.photo, otherUserId: other.userId || null, ...(forRequest ? {} : { serviceTitle: thread.ctx.title }) };
 }
 
+/** This person's notifications as they should be now, for a phone that was offline. */
+const notifications = (user) => push.current(user._id, async (key) => {
+  const thread = await threads.load(user, key);
+  return thread.access.read ? snapshot(thread, { userId: String(user._id), key: thread.key }) : null;
+});
+
+/**
+ * A phone with this conversation on screen lost its connection. Until the server noticed, new
+ * messages counted as read at once: those after `since`, the last sign of life, were never seen
+ * unless the app itself said so. They become unread again and are notified.
+ */
+async function viewLost(userId, key, since) {
+  if (await live.isViewing(userId, key)) return; // back already, or open on another phone
+  const user = await require("../../models/userMode").findById(userId);
+  if (!user) return;
+  const thread = await threads.load(user, key);
+  const st = await ChatState.findOne({ userId, key }).select("readAt").lean();
+  const created = { $gt: new Date(Math.max(since, ms(st && st.readAt))) };
+  if (thread.source === "request") {
+    // Read by the server itself: both times are the same
+    const { modifiedCount } = await thread.Model.updateMany(
+      { ...thread.base, ...thread.incoming, isRead: true, createdAt: created, $expr: { $eq: ["$readAt", "$createdAt"] } },
+      { $set: { isRead: false, readAt: null, deliveredAt: null } },
+    );
+    if (!modifiedCount) return;
+    live.emit(userId, "chat:state", { key });
+  } else if (!(await thread.Model.exists({ ...thread.base, ...thread.unreadFilter, ...thread.notDeleted, createdAt: created }))) return;
+  await push.notify({ userId, key, snapshot: () => snapshot(thread, { userId: String(userId), key }) });
+}
+
 /** A changed or removed message must not stay readable in a notification. */
 async function refreshNotifications(thread, message) {
   for (const r of await thread.recipients()) {
@@ -611,6 +641,7 @@ async function read(user, key, { now = Date.now() } = {}) {
     live.emit(thread.other.userId, "chat:receipt", { key: thread.key, type: "read", at: at.toISOString() });
     legacy.read(thread, ids, at);
   }
+  await ChatState.updateOne({ userId: user._id, key: thread.key }, { $set: { readAt: at } }, { upsert: true });
   await ownRead(user._id, thread.key);
   return { ok: true };
 }
@@ -827,6 +858,8 @@ module.exports = {
   stopLive,
   read,
   delivered,
+  notifications,
+  viewLost,
   setState,
   clear,
   setBlock,

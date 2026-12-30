@@ -1,3 +1,4 @@
+const { Agent } = require("node:https");
 const { initializeApp, cert, getApps } = require("firebase-admin/app");
 const { getMessaging } = require("firebase-admin/messaging");
 const { getStorage } = require("firebase-admin/storage");
@@ -51,6 +52,8 @@ if (getApps().length === 0) {
   if (serviceAccount && serviceAccount.project_id) {
     initializeApp({
       credential: cert(serviceAccount),
+      // An open connection to Google is used again: an incoming call must not wait for a new one
+      httpAgent: new Agent({ keepAlive: true, keepAliveMsecs: 30_000, maxFreeSockets: 8 }),
       // Needed by Firebase Storage (utils/imageUpload.js). Harmless for FCM.
       ...(process.env.FIREBASE_STORAGE_BUCKET
         ? { storageBucket: process.env.FIREBASE_STORAGE_BUCKET }
