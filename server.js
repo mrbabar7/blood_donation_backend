@@ -177,8 +177,10 @@ app.use("/feature-flags", (req, res, next) => {
     res,
   );
 });
+// Google sign-in answers with and without /api: a proxy that serves this API under /api may
+// remove that part before the request arrives here (/auth/google/exchange is in authRouter).
 app.use("/api/auth", googleExchangeRouter);
-app.use("/api/auth", googleSignup);
+app.use(["/api/auth", "/auth"], googleSignup);
 
 const { log404 } = require("./middlewares/redirectMiddleware");
 app.use(log404);

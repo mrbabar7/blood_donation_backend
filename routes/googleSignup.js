@@ -6,7 +6,7 @@ const {
 } = require("../utils/sessionService");
 const { ACCESS_TOKEN_TTL_MS } = require("../config/sessionPolicy");
 const { sendLoginAlert, rememberLang } = require("../email-sender/mailer");
-const { returnUrlFor, isChallenge, signState, readState } = require("../config/googleSignIn");
+const { callbackUrl, returnUrlFor, isChallenge, signState, readState } = require("../config/googleSignIn");
 const router = express.Router();
 const dotenv = require("dotenv");
 dotenv.config();
@@ -23,6 +23,8 @@ router.get("/google", (req, res, next) => {
   if (returnUrl === null || (challenge !== undefined && !isChallenge(challenge))) {
     return res.status(400).json({ success: false, code: "INVALID_SIGN_IN_REQUEST", message: "This sign-in link is not valid. Please start again from the app." });
   }
+
+  if (!callbackUrl()) return sendBack({ platform, returnUrl }, res, "failed");
 
   passport.authenticate("google", {
     scope: ["profile", "email"],
