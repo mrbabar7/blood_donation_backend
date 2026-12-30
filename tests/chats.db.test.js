@@ -438,7 +438,7 @@ test("notifications: one per conversation with the unread lines, no second one w
   reset();
   await h.call(p.donor, "POST", `/chats/${p.key}/read`, {});
   await tick();
-  assert.deepEqual(h.pushes.map(({ data: { at, ...rest } }) => ({ ...rest, timed: Number(at) > 0 })), [{ type: "chat_read", key: p.key, timed: true }]);
+  assert.deepEqual(h.pushes.map(({ data: { at, seq, ...rest } }) => ({ ...rest, timed: Number(at) > 0 && Number(seq) > Number(c.data.seq) - 60000 })), [{ type: "chat_read", key: p.key, timed: true }]);
   // On screen
   h.viewing.add(`${p.donor._id}:${p.key}`);
   reset();
@@ -470,6 +470,109 @@ test("notifications: one per conversation with the unread lines, no second one w
   await say(p.seeker, p.key, "Nothing");
   await tick();
   assert.equal(h.pushes.length, 0);
+});
+
+test("notifications: every signed-in phone gets them, under its own session, and a signed-out one doesn't", async (t) => {
+  if (h.skip(t)) return;
+  const p = await pair(["Farah", "Gul"]);
+  const sessions = require("../utils/sessionService");
+  const devices = require("../services/callDevices");
+  const Session = require("../models/sessionModel");
+  const add = async (token, platform) => {
+    const s = await sessions.startSession(p.donor, { headers: {} });
+    const { sid } = require("jsonwebtoken").decode(s.token);
+    const { key } = await devices.register({ sessionId: sid, fcmToken: token, platform });
+    return { sid: String(sid), key };
+  };
+  const [a, b, c] = [await add("phone-aaaa", "android"), await add("tablet-bbbb", "android"), await add("iphone-cccc", "ios")];
+  // The account's own token is one of these phones: not a second notification there
+  await phone(p.donor, { fcmToken: "tablet-bbbb", chatPushVersion: 0 });
+  reset();
+  await say(p.seeker, p.key, "Hello all");
+  await tick(150);
+  const by = (token) => h.pushes.filter((m) => m.token === token);
+  assert.deepEqual([by("phone-aaaa").length, by("tablet-bbbb").length, by("iphone-cccc").length], [1, 1, 1]);
+  assert.deepEqual([by("phone-aaaa")[0].data.to, by("tablet-bbbb")[0].data.to], [a.sid, b.sid]);
+  assert.equal(by("phone-aaaa")[0].notification, undefined);
+  assert.equal(by("phone-aaaa")[0].android.priority, "high");
+  assert.equal(by("iphone-cccc")[0].notification.body, "Hello all");
+  // The session of the tablet ends: nothing goes there, although the account still names its token
+  await Session.updateOne({ _id: b.sid }, { $set: { revokedAt: new Date() } });
+  reset();
+  await say(p.seeker, p.key, "Second");
+  await tick(150);
+  assert.deepEqual([by("phone-aaaa").length, by("tablet-bbbb").length, by("iphone-cccc").length], [1, 0, 1]);
+  assert.equal((await fetch(`${h.base}/chats/notifications`, { headers: { "x-call-key": b.key } })).status, 401);
+  // A phone that Google no longer knows is forgotten
+  require("../services/chat/push").setSenders({ fcm: async (m) => { if (m.token === "phone-aaaa") throw Object.assign(new Error("gone"), { code: "messaging/registration-token-not-registered" }); h.pushes.push(m); } });
+  await say(p.seeker, p.key, "Third");
+  await tick(150);
+  assert.equal((await Session.findById(a.sid).lean()).callFcmToken, undefined);
+  require("../services/chat/push").setSenders({ fcm: async (m) => h.pushes.push(m) });
+});
+
+test("notifications: a push that fails for a moment is sent again, and later ones always have a higher number", async (t) => {
+  if (h.skip(t)) return;
+  const p = await pair(["Iqra", "Junaid"]);
+  await phone(p.donor);
+  reset();
+  let fails = 1;
+  require("../services/chat/push").setSenders({ fcm: async (m) => { if (fails-- > 0) throw Object.assign(new Error("later"), { code: "messaging/server-unavailable" }); h.pushes.push(m); } });
+  await say(p.seeker, p.key, "One");
+  await tick(1300);
+  assert.equal(h.pushes.length, 1);
+  await Promise.all([1, 2, 3, 4].map((n) => say(p.seeker, p.key, `At once ${n}`)));
+  await tick(200);
+  const pushes = h.pushes.slice().sort((x, y) => Number(x.data.seq) - Number(y.data.seq));
+  assert.equal(new Set(pushes.map((m) => m.data.seq)).size, 5);
+  assert.equal(pushes.at(-1).data.unread, "5", "the highest number knows every message");
+  assert.equal(h.pushes.filter((m) => m.data.alert === "1").length, 1, "one sound for messages that arrive together");
+  require("../services/chat/push").setSenders({ fcm: async (m) => h.pushes.push(m) });
+});
+
+test("notifications: when the newest of several unread messages is deleted, a newer push takes it away", async (t) => {
+  if (h.skip(t)) return;
+  const p = await pair(["Kiran", "Laiba"]);
+  await phone(p.donor);
+  await say(p.seeker, p.key, "Stays");
+  const m = await say(p.seeker, p.key, "Wrong chat, sorry");
+  await tick(150);
+  const before = h.pushes.at(-1).data;
+  await h.call(p.seeker, "DELETE", `/chats/${p.key}/messages/${m.id}?scope=everyone`);
+  await tick(150);
+  const after = h.pushes.at(-1).data;
+  assert.ok(Number(after.seq) > Number(before.seq) && Number(after.at) < Number(before.at));
+  assert.deepEqual([JSON.parse(after.lines).map((l) => l.t), after.unread, after.alert], [["Stays"], "1", "0"]);
+});
+
+test("after being offline a phone gets its unread conversations as they are now, and only those it may see", async (t) => {
+  if (h.skip(t)) return;
+  const p = await pair(["Mina", "Nadeem"]);
+  const [omar, parveen, qasim] = [await person("Omar"), await person("Parveen"), await person("Qasim")];
+  const [q, r, s] = [await request(omar, p.donorDoc), await request(parveen, p.donorDoc), await request(qasim, p.donorDoc)];
+  await phone(p.donor);
+  await say(p.seeker, p.key, "One");
+  await say(p.seeker, p.key, "Two");
+  await say(omar, q.key, "Read elsewhere");
+  await say(parveen, r.key, "Muted later");
+  const gone = await say(qasim, s.key, "Taken back");
+  await tick(150);
+  await h.call(p.donor, "POST", `/chats/${q.key}/read`, {});
+  await h.call(p.donor, "PATCH", `/chats/${r.key}/state`, { mute: "always" });
+  await h.call(qasim, "DELETE", `/chats/${s.key}/messages/${gone.id}?scope=everyone`);
+  await tick(150);
+  const now = async () => (await h.call(p.donor, "GET", "/chats/notifications")).body;
+  const got = await now();
+  assert.deepEqual(got.items.map((i) => [i.type, i.key, i.name, i.unread, JSON.parse(i.lines).map((l) => l.t)]), [["chat_v2", p.key, "Mina", "2", ["One", "Two"]]]);
+  assert.ok(Number(got.items[0].seq) > 0 && got.at > 0);
+  await tick(100);
+  assert.equal((await h.call(p.seeker, "GET", `/chats/${p.key}/messages`)).body.items.every((m) => m.deliveredAt), true, "the sender sees that they arrived");
+  assert.deepEqual((await h.call(p.seeker, "GET", "/chats/notifications")).body.items, []);
+  // Hidden previews hold here too, and switching chat notifications off leaves nothing
+  await phone(p.donor, { "notificationPrefs.messagePreviews": false });
+  assert.ok(!JSON.stringify(await now()).includes("Two"));
+  await phone(p.donor, { "notificationPrefs.chatMessages": false });
+  assert.deepEqual((await now()).items, []);
 });
 
 test("app versions before the shared chat: their messages arrive here, get one grouped notification, and see ours", async (t) => {

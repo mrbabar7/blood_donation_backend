@@ -9,6 +9,7 @@
 //   call:missed    { digest } the missed calls not seen yet
 const callState = require("./callStateService");
 const callPush = require("./callPushService");
+const devices = require("./callDevices");
 const callAuth = require("./callAuthService");
 const callHistory = require("./callHistory");
 const callSignalling = require("./callSignalling");
@@ -49,7 +50,7 @@ async function tellBoth(call) {
   for (const id of [call.callerId, call.calleeId]) sockets().emitToUser(str(id), "call:state", { call: describe(call, id, users) });
 }
 
-const PUSH_FIELDS = "name language notificationPrefs";
+const PUSH_FIELDS = "name profilePicture language notificationPrefs";
 const person = (id) => User.findById(id).select(PUSH_FIELDS).lean();
 
 // ---- starting -------------------------------------------------------------------------------
@@ -61,13 +62,16 @@ const inSupportCall = (userId) =>
 const REFUSED = { blocked: "BLOCKED", account_deleted: "ACCOUNT_DELETED", request_not_open: "NOT_AVAILABLE" };
 
 /** Returns { ok, call, answered } or { ok: false, code, call? }. */
-async function start({ callerId, sessionId, requestId, toUserId, clientKey }) {
-  const allowed = await callAuth.canInvite({ requestId, callerId, calleeId: toUserId });
+async function start({ callerId, sessionId, requestId, toUserId, clientKey, receivedAt = Date.now() }) {
+  // Everything that needs no other answer is asked at the same time: the other phone waits for this
+  const target = readTarget(callerId, toUserId);
+  target.catch(() => {}); // a refused call never looks at it
+  const [allowed, callerBusy, calleeBusy] = await Promise.all([
+    callAuth.canInvite({ requestId, callerId, calleeId: toUserId }), inSupportCall(callerId), inSupportCall(toUserId),
+  ]);
   if (!allowed.ok) return { ok: false, code: REFUSED[allowed.reason] || "NOT_ALLOWED" };
-  if (await inSupportCall(callerId)) return { ok: false, code: "IN_CALL" };
-  const r = await callState.startCall({
-    requestId, callerId, calleeId: toUserId, sessionId, clientKey, calleeBusy: !!(await inSupportCall(toUserId)),
-  });
+  if (callerBusy) return { ok: false, code: "IN_CALL" };
+  const r = await callState.startCall({ requestId, callerId, calleeId: toUserId, sessionId, clientKey, calleeBusy: !!calleeBusy });
   for (const c of r.ended) quietly("closing an earlier call", onEnded(c));
   if (r.repeated) return r.ok ? { ok: true, call: r.call } : { ok: false, code: "BUSY", call: r.call };
   if (!r.ok) {
@@ -77,7 +81,7 @@ async function start({ callerId, sessionId, requestId, toUserId, clientKey }) {
   if (r.answered) await onAccepted(r.call, sessionId);
   else {
     quietly("history", callHistory.publish(r.call));
-    quietly("ringing", ringCallee(r.call));
+    quietly("ringing", ringCallee(r.call, target, receivedAt));
     expireOnTime(r.call);
   }
   return { ok: true, call: r.call, answered: !!r.answered };
@@ -85,20 +89,28 @@ async function start({ callerId, sessionId, requestId, toUserId, clientKey }) {
 
 const RING_AGAIN_MS = (process.env.CALL_RING_AGAIN_MS || "5000,12000").split(",").map(Number).filter((n) => n > 0);
 
-async function ringCallee(call) {
-  const users = await callHistory.usersOf([call.callerId, call.calleeId]);
+/** Who calls, who is called and on which phones: all that ringing needs. */
+async function readTarget(callerId, calleeId) {
+  const [caller, callee, to] = await Promise.all([person(callerId), person(calleeId), devices.devicesOf(calleeId)]);
+  return { caller, callee, to };
+}
+
+async function ringCallee(call, target, receivedAt) {
+  const { caller, callee, to } = await target.catch(() => readTarget(call.callerId, call.calleeId));
+  const users = new Map([caller, callee].filter(Boolean).map((u) => [str(u._id), u]));
   sockets().emitToUser(str(call.calleeId), "call:incoming", { call: describe(call, call.calleeId, users) });
-  const [caller, callee] = await Promise.all([person(call.callerId), person(call.calleeId)]);
   // "Incoming calls" is switched off: only an open app rings
   if (!callee || !callPushAllowed(callee)) return;
-  const ring = () => callPush.ring({ callId: call._id, callerName: caller && caller.name, language: callee.language });
-  await ring();
+  const ring = (now, phones) => callPush.ring({ call: now, to: phones, callerName: caller && caller.name, callerPhoto: caller && caller.profilePicture, language: callee.language });
+  const pushedAt = Date.now();
+  const sent = await ring(call, to);
+  console.log(`[call] ${call._id} timing: created ${ms(call.createdAt) - receivedAt} ms, push started ${pushedAt - receivedAt} ms, accepted by Google ${Date.now() - receivedAt} ms after the request, ${sent} of ${to.length} phones`);
   // A phone that has not said it is ringing gets the push again. The app shows one call once,
   // however many pushes arrive.
   for (const wait of RING_AGAIN_MS) {
     setTimeout(() => quietly("ringing again", (async () => {
-      const now = await callState.getCallForParticipant({ callId: call._id, userId: call.calleeId });
-      if (now && callState.isRinging(now) && !now.ringingAt) await ring();
+      const [now, phones] = await Promise.all([callState.getCallForParticipant({ callId: call._id, userId: call.calleeId }), devices.devicesOf(call.calleeId)]);
+      if (now && callState.isRinging(now) && !now.ringingAt) await ring(now, phones);
     })()), wait).unref();
   }
 }
@@ -109,9 +121,19 @@ async function replayIncoming(socket, userId) {
   if (call) socket.emit("call:incoming", { call: await describeFor(call, userId) });
 }
 
-async function ringing({ callId, userId }) {
+/**
+ * A phone shows the call. `shown` is what it measured, in ms: `after` from receiving the push (or
+ * the socket message) to showing it, and `since` from receiving it to this request.
+ */
+async function ringing({ callId, userId, shown = null }) {
+  const now = Date.now();
   const call = await callState.markRinging({ callId, calleeId: userId });
-  if (call) await tellBoth(call);
+  if (!call) return;
+  if (shown) {
+    const total = now - ms(call.startedAt);
+    console.log(`[call] ${call._id} timing: reached the phone ${Math.max(0, total - shown.since)} ms after the call was created (${shown.via}), shown ${shown.after} ms later`);
+  }
+  await tellBoth(call);
 }
 
 // ---- answering and ending -------------------------------------------------------------------

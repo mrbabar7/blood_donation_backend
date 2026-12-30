@@ -5,6 +5,7 @@ const multer = require("multer");
 const router = express.Router();
 const { protect } = require("../middlewares/authMiddleware");
 const { rateLimit } = require("../middlewares/rateLimitMiddleware");
+const { callKeyOrLogin } = require("../services/callDevices");
 const c = require("../controllers/chatsController");
 const { ApplicationError } = require("../services/organizations/applications");
 const { sendError } = require("../controllers/organizationController");
@@ -21,6 +22,10 @@ const optionalPhoto = (req, res, next) =>
     return sendError(res, new ApplicationError(400, "BAD_UPLOAD", "Please send one photo."));
   });
 
+// Also used by the phone's notifications while the app is closed, with the key of its session
+router.get("/notifications", callKeyOrLogin, limit("notifications", 30), c.notifications);
+router.post("/:key/delivered", callKeyOrLogin, limit("read", 120), c.delivered);
+
 router.use(protect);
 router.get("/", limit("list", 120), c.list);
 router.get("/summary", limit("summary", 120), c.summary);
@@ -35,7 +40,6 @@ router.get("/:key/messages/:id/image", limit("image", 240), c.image);
 router.patch("/:key/messages/:id/location", limit("live", 60), c.moveLive);
 router.post("/:key/messages/:id/stop-location", limit("change", 60), c.stopLive);
 router.post("/:key/read", limit("read", 120), c.read);
-router.post("/:key/delivered", limit("read", 120), c.delivered);
 router.patch("/:key/state", limit("change", 60), c.state);
 router.post("/:key/clear", limit("change", 60), c.clear);
 router.post("/:key/block", limit("block", 20, 10 * MINUTE), c.block);

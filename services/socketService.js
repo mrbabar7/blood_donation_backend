@@ -434,8 +434,15 @@ const initSocket = (server) => {
       }
     });
 
-    socket.on("disconnect", async () => {
+    // The last sign of life of this connection
+    let heardAt = Date.now();
+    socket.conn.on("packet", () => { heardAt = Date.now(); });
+    socket.on("disconnect", async (reason) => {
       const userId = socket.userId;
+      // Gone without a goodbye: the network was lost with a conversation on screen
+      if (socket.data.chatView && ["ping timeout", "transport error", "transport close"].includes(reason)) {
+        require("./chat/hub").viewLost(verifiedUserId, socket.data.chatView, heardAt).catch((err) => console.error("Error after a lost connection:", err.message));
+      }
       if (userId) {
         if ((await presence.count(userId)) === 0) {
           // Wait out brief reconnect blips before telling everyone (and the

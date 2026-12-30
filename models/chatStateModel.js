@@ -22,6 +22,13 @@ const chatStateSchema = new mongoose.Schema(
     },
     // The last time this conversation's notification was sent; null once it was read.
     notifiedAt: { type: Date, default: null },
+    // The last time it made a sound.
+    alertedAt: { type: Date, default: null },
+    // Counts up with every push about this conversation, so that a phone never replaces a
+    // newer notification with an older one, whatever order they arrive in.
+    notifySeq: { type: Number, default: 0 },
+    // The last time this person's app said that it read the conversation.
+    readAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

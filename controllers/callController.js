@@ -37,11 +37,12 @@ const START_ERRORS = {
 // sending it again is safe. `answered`: they were calling at the same moment and the two
 // calls became one.
 exports.startCall = handle(async (req, res) => {
+  const receivedAt = Date.now();
   const { requestId, toUserId, key } = req.body || {};
   if (!OBJECT_ID.test(String(requestId)) || !OBJECT_ID.test(String(toUserId)) || !CLIENT_KEY.test(String(key))) {
     return fail(res, 400, "INVALID_REQUEST", "Invalid call request");
   }
-  const r = await calls.start({ callerId: uid(req), sessionId: req.sessionId || null, requestId: String(requestId), toUserId: String(toUserId), clientKey: String(key) });
+  const r = await calls.start({ callerId: uid(req), sessionId: req.sessionId || null, requestId: String(requestId), toUserId: String(toUserId), clientKey: String(key), receivedAt });
   const call = r.call ? await view(req, r.call) : null;
   if (!r.ok) return fail(res, ...[START_ERRORS[r.code][0], r.code, START_ERRORS[r.code][1]], { call });
   res.status(201).json({ success: true, answered: !!r.answered, call });
@@ -55,9 +56,12 @@ exports.getState = onCall(async (req, res) => {
 });
 
 // POST /calls/:id/ringing - this device shows the call. Answers with the state, so one request
-// both checks the call and confirms it.
+// both checks the call and confirms it. { after, since, via } are the phone's own timings, for the log.
+const duration = (v) => (Number.isFinite(Number(v)) ? Math.min(600_000, Math.max(0, Math.round(Number(v)))) : 0);
 exports.ringing = onCall(async (req, res) => {
-  await calls.ringing({ callId: req.params.id, userId: uid(req) });
+  const b = req.body || {};
+  const shown = b.after === undefined ? null : { after: duration(b.after), since: duration(b.since), via: b.via === "socket" ? "socket" : "push" };
+  await calls.ringing({ callId: req.params.id, userId: uid(req), shown });
   return exports.getState(req, res);
 });
 
